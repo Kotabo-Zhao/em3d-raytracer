@@ -626,19 +626,189 @@ static void draw_formula_inspector_window() {
             const char *et_br[4] = { "未触发", "干扰分支A", "非干扰B1(均跌)", "非干扰B2(极差)" };
             const char *pm_nm[3] = { "Puncturing (打孔)", "Shortening (缩短)", "Repetition (重复)" };
             draw_formula_line("1) 搜索空间哈希:  Y_p = (39827 · Y_{p-1}) mod 65537  (Y_{-1} = RNTI)");
-            snprintf(vbuf, sizeof(vbuf), "= %.1f (K=64, AL=4)", g_nr.pdcch_et_cr_eq);
+            snprintf(vbuf, sizeof(vbuf), "= %.1f (K=64, AL=2)", g_nr.pdcch_et_cr_eq);
             draw_math_frac("2) Candi-ET 免除法码率 CR_eq = ", "K", "2^(log2 AL)  (即 K >> al_type)", vbuf);
             ImGui::Separator();
             ImGui::BulletText("OB & Non-ovlp CCE: RNTI=%d → Y_p=%d | 唯一CCE=%d/48 | 去重节省=%d次",
                               g_pdcch_rnti, g_pdcch_yp, g_pdcch_uniq, g_pdcch_saved);
             ImGui::BulletText("NR Candi-SNR 早停: %s (分支: %s)", g_nr.pdcch_et_triggered ? "已触发早停" : "正常译码", et_br[g_nr.pdcch_et_branch & 3]);
-            ImGui::BulletText("Polar 32子块解速率匹配: %s | 母码 N=%d | FA Checker 虚警 IBC=%d",
-                              pm_nm[g_nr.pdcch_polar_mode % 3], g_nr.pdcch_polar_N, g_nr.pdcch_fa_ibc);
+            ImGui::BulletText("Polar 32子块解速率匹配: %s (N=%d) | CRC24C=%s (误码=%d) | FA IBC=%d",
+                              pm_nm[g_nr.pdcch_polar_mode % 3], g_nr.pdcch_polar_N, g_nr.pdcch_crc_ok ? "PASS" : "FAIL", g_nr.pdcch_bit_errors, g_nr.pdcch_fa_ibc);
             ImGui::BulletText("闭环 CSI 反馈: CQI=%d (0..15) | RI=%d | 推荐 MCS=%d", g_nr.csi_cqi, g_nr.csi_ri, g_nr.csi_rec_mcs);
         }
     }
     ImGui::End();
     if (!open) g_formula_stage = 0;
+}
+
+
+static bool g_show_sc_probe = false;
+static void fmt_c2(char *buf, size_t n, float re, float im) {
+    snprintf(buf, n, "%+.4f%+.4fj", re, im);
+}
+
+static void draw_sc_probe_window() {
+    if (!g_show_sc_probe) return;
+    ImGui::SetNextWindowSize(ImVec2(760, 620), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("单子载波全链路逐级算子透视 (任意子载波 k 真实数值追踪)", &g_show_sc_probe, ImGuiWindowFlags_NoCollapse)) {
+        int max_sc = std::max(1, g_nrcfg.n_prb * 12) - 1;
+        if (g_nrcfg.probe_sc > max_sc) g_nrcfg.probe_sc = max_sc;
+        if (g_nrcfg.probe_sc < 0) g_nrcfg.probe_sc = 0;
+
+        bool changed = false;
+        ImGui::TextColored(ImVec4(0.35f, 0.88f, 1.0f, 1.0f), "选择子载波 k:");
+        ImGui::SameLine();
+        if (ImGui::Button("-1")) { if (g_nrcfg.probe_sc > 0) { g_nrcfg.probe_sc--; changed = true; } }
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(220);
+        if (ImGui::SliderInt("##probe_sc_sl", &g_nrcfg.probe_sc, 0, max_sc, "SC k = %d")) changed = true;
+        ImGui::SameLine();
+        if (ImGui::Button("+1")) { if (g_nrcfg.probe_sc < max_sc) { g_nrcfg.probe_sc++; changed = true; } }
+        ImGui::SameLine();
+        if (ImGui::Button("RB-1")) { g_nrcfg.probe_sc = std::max(0, g_nrcfg.probe_sc - 12); changed = true; }
+        ImGui::SameLine();
+        if (ImGui::Button("RB+1")) { g_nrcfg.probe_sc = std::min(max_sc, g_nrcfg.probe_sc + 12); changed = true; }
+        if (changed) start_nr();
+
+        const NrScProbe &sp = g_nr.sc_probe;
+        if (!sp.valid) {
+            ImGui::TextDisabled("尚未运行基带仿真，请先刷新链路。");
+            ImGui::End();
+            return;
+        }
+        ImGui::Text("当前追踪: SC k=%d  |  PRB #%d (RB内RE #%d)  |  相对频偏 %+.3f MHz  |  %dx%d MIMO Qm=%d  |  干扰:%s  色噪检测:%s",
+                    sp.sc, sp.rb, sp.re_in_rb, sp.freq_offset_mhz, sp.n_rx, sp.n_lay, sp.qm,
+                    sp.rb_has_intf ? "有" : "无", sp.rb_is_colored ? "色噪" : "白噪");
+        ImGui::Separator();
+
+        char a00[36], a01[36], a10[36], a11[36];
+        ImGui::BeginChild("##ScProbeScroll", ImVec2(0, 0), false);
+
+        /* Step 0 */
+        if (ImGui::CollapsingHeader("Step 0 · 发端 Gray-QAM 符号 s(k) & 3D 射线追踪真值信道 H_true(k)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::BulletText("发端复符号: s_0(k) = %+.4f%+.4fj%s",
+                              sp.tx_sym_re[0], sp.tx_sym_im[0], (sp.n_lay >= 2) ? "" : "  (单层)");
+            if (sp.n_lay >= 2) {
+                ImGui::SameLine();
+                ImGui::Text(" |  s_1(k) = %+.4f%+.4fj", sp.tx_sym_re[1], sp.tx_sym_im[1]);
+            }
+            fmt_c2(a00, sizeof(a00), sp.h_true_re[0], sp.h_true_im[0]);
+            fmt_c2(a01, sizeof(a01), sp.h_true_re[1], sp.h_true_im[1]);
+            fmt_c2(a10, sizeof(a10), sp.h_true_re[2], sp.h_true_im[2]);
+            fmt_c2(a11, sizeof(a11), sp.h_true_re[3], sp.h_true_im[3]);
+            draw_math_mat2("H_true(k) = ", a00, a01, a10, a11);
+        }
+
+        /* Step 1 */
+        if (ImGui::CollapsingHeader("Step 1 · 过信道 + 噪声/干扰 → RF/DFE (CFO 相位旋转 + ADC 定点量化)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::BulletText("过信道接收 y_ch(k):   Rx0 = %+.4f%+.4fj   |   Rx1 = %+.4f%+.4fj",
+                              sp.y_ch_re[0], sp.y_ch_im[0], sp.y_ch_re[1], sp.y_ch_im[1]);
+            ImGui::BulletText("残余 CFO/多普勒相移 Δφ = %+.5f rad (%.2f°)  |  ADC 位宽 = %d-bit (0=浮点)",
+                              sp.cfo_phi_rad, sp.cfo_phi_rad * 57.29578f,
+                              g_nrcfg.adc_bits);
+            ImGui::BulletText("DFE 输出 y_DFE(k):    Rx0 = %+.4f%+.4fj   |   Rx1 = %+.4f%+.4fj",
+                              sp.y_dfe_re[0], sp.y_dfe_im[0], sp.y_dfe_re[1], sp.y_dfe_im[1]);
+        }
+
+        /* Step 2 */
+        if (ImGui::CollapsingHeader("Step 2 · ALL RAWCE (最近 DM-RS 导频解扰 + CDM2 DeOCC + DC-MMSE)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::BulletText("最近导频 SC=%d | Gold(c_I=%u, c_Q=%u) | 导频接收 y_pil = [%+.4f%+.4fj, %+.4f%+.4fj]",
+                              sp.pil_sc, sp.pil_gold_i, sp.pil_gold_q,
+                              sp.pil_y_re[0], sp.pil_y_im[0], sp.pil_y_re[1], sp.pil_y_im[1]);
+            fmt_c2(a00, sizeof(a00), sp.pil_raw_re[0], sp.pil_raw_im[0]);
+            fmt_c2(a01, sizeof(a01), sp.pil_raw_re[1], sp.pil_raw_im[1]);
+            fmt_c2(a10, sizeof(a10), sp.pil_raw_re[2], sp.pil_raw_im[2]);
+            fmt_c2(a11, sizeof(a11), sp.pil_raw_re[3], sp.pil_raw_im[3]);
+            draw_math_mat2("H_raw(p_near) = ", a00, a01, a10, a11);
+        }
+
+        /* Step 3 */
+        if (ImGui::CollapsingHeader("Step 3 · 信道估计 CE (LMMSE / DFT / LS 插值) 输出 H_est(k)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            fmt_c2(a00, sizeof(a00), sp.h_est_re[0], sp.h_est_im[0]);
+            fmt_c2(a01, sizeof(a01), sp.h_est_re[1], sp.h_est_im[1]);
+            fmt_c2(a10, sizeof(a10), sp.h_est_re[2], sp.h_est_im[2]);
+            fmt_c2(a11, sizeof(a11), sp.h_est_re[3], sp.h_est_im[3]);
+            draw_math_mat2("H_est(k) = ", a00, a01, a10, a11);
+            ImGui::BulletText("该子载波估计误差 NMSE(k) = %.2f dB", sp.ce_nmse_db);
+        }
+
+        /* Step 4 */
+        if (ImGui::CollapsingHeader("Step 4 · Fused NE (RB 噪声协方差 R_nn 平滑 + 补偿 + 色噪检测)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::BulletText("平滑前原始残差对角: R_raw_00 = %.5f, R_raw_11 = %.5f  |  色噪判定: %s",
+                              sp.rn_raw_00, sp.rn_raw_11, sp.rb_is_colored ? "有色干扰 (IRC白化)" : "白噪声");
+            snprintf(a00, sizeof(a00), "%.5f", sp.rn_fin_00);
+            fmt_c2(a01, sizeof(a01), sp.rn_fin_01_re, sp.rn_fin_01_im);
+            fmt_c2(a10, sizeof(a10), sp.rn_fin_01_re, -sp.rn_fin_01_im);
+            snprintf(a11, sizeof(a11), "%.5f", sp.rn_fin_11);
+            draw_math_mat2("R_nn(RB) = ", a00, a01, a10, a11);
+        }
+
+        /* Step 5 */
+        if (ImGui::CollapsingHeader("Step 5 · Cholesky 白化分解 L & 空间白化 H_w = L^-1 H_est, y_w = L^-1 y_DFE", ImGuiTreeNodeFlags_DefaultOpen)) {
+            snprintf(a00, sizeof(a00), "%.4f", sp.chol_l00);
+            snprintf(a01, sizeof(a01), "0");
+            fmt_c2(a10, sizeof(a10), sp.chol_l10_re, sp.chol_l10_im);
+            snprintf(a11, sizeof(a11), "%.4f", sp.chol_l11);
+            draw_math_mat2("L(RB) = ", a00, a01, a10, a11);
+
+            fmt_c2(a00, sizeof(a00), sp.hw_re[0], sp.hw_im[0]);
+            fmt_c2(a01, sizeof(a01), sp.hw_re[1], sp.hw_im[1]);
+            fmt_c2(a10, sizeof(a10), sp.hw_re[2], sp.hw_im[2]);
+            fmt_c2(a11, sizeof(a11), sp.hw_re[3], sp.hw_im[3]);
+            draw_math_mat2("H_w(k) = L^-1 H_est = ", a00, a01, a10, a11);
+            ImGui::BulletText("白化接收向量 y_w(k) = [%+.4f%+.4fj, %+.4f%+.4fj]  |  真实 SVD 条件数 κ(H_est) = %.3f",
+                              sp.yw_re[0], sp.yw_im[0], sp.yw_re[1], sp.yw_im[1], sp.sc_cond_num);
+        }
+
+        /* Step 6 */
+        if (ImGui::CollapsingHeader("Step 6 · PDS-MIMO 均衡 s_hat(k) & Gray-QAM 折叠 LLR 逐比特核对", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::BulletText("均衡软符号 s_hat_0(k) = %+.4f%+.4fj (误差 |e|=%.4f)",
+                              sp.s_hat_re[0], sp.s_hat_im[0], sp.sym_err_mag[0]);
+            if (sp.n_lay >= 2) {
+                ImGui::SameLine();
+                ImGui::Text(" | s_hat_1(k) = %+.4f%+.4fj (|e|=%.4f)",
+                            sp.s_hat_re[1], sp.s_hat_im[1], sp.sym_err_mag[1]);
+            }
+            int n_bits = std::min(16, sp.n_lay * sp.qm);
+            if (ImGui::BeginTable("##ScBitTbl", 7, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+                ImGui::TableSetupColumn("Bit");
+                ImGui::TableSetupColumn("层");
+                ImGui::TableSetupColumn("发端原码");
+                ImGui::TableSetupColumn("Gold加扰");
+                ImGui::TableSetupColumn("均衡LLR_raw");
+                ImGui::TableSetupColumn("解扰LLR");
+                ImGui::TableSetupColumn("硬判/校验");
+                ImGui::TableHeadersRow();
+                for (int b = 0; b < n_bits; b++) {
+                    bool ok = (sp.hard_bits[b] == sp.tx_coded_bits[b]);
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0); ImGui::Text("b%d", b);
+                    ImGui::TableSetColumnIndex(1); ImGui::Text("L%d", b / sp.qm);
+                    ImGui::TableSetColumnIndex(2); ImGui::Text("%u", sp.tx_coded_bits[b]);
+                    ImGui::TableSetColumnIndex(3); ImGui::Text("%u", sp.scram_bits[b]);
+                    ImGui::TableSetColumnIndex(4); ImGui::Text("%+.3f", sp.llr_raw[b]);
+                    ImGui::TableSetColumnIndex(5); ImGui::Text("%+.3f", sp.llr_descr[b]);
+                    ImGui::TableSetColumnIndex(6);
+                    ImGui::TextColored(ok ? ImVec4(0.3f, 0.95f, 0.5f, 1.0f) : ImVec4(1.0f, 0.35f, 0.35f, 1.0f),
+                                       "%u (%s)", sp.hard_bits[b], ok ? "OK" : "ERR");
+                }
+                ImGui::EndTable();
+            }
+        }
+
+        /* Step 7 */
+        if (ImGui::CollapsingHeader("Step 7 · HARQ-IR / LDPC & 独立 PDCCH Polar 闭环 CRC 校验", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::TextColored(g_nr.crc_ok ? ImVec4(0.3f, 0.95f, 0.5f, 1.0f) : ImVec4(1.0f, 0.35f, 0.35f, 1.0f),
+                               "PDSCH TB CRC24A/B: %s  (误比特=%d, HARQ次数=%d, LDPC均迭代=%.1f)",
+                               g_nr.crc_ok ? "PASS" : "FAIL", g_nr.bit_errors, g_nr.tx_used, g_nr.avg_iters);
+            ImGui::TextColored(g_nr.pdcch_crc_ok ? ImVec4(0.3f, 0.95f, 0.5f, 1.0f) : ImVec4(1.0f, 0.35f, 0.35f, 1.0f),
+                               "PDCCH DCI CRC24C:  %s  (误比特=%d, Polar N=%d, FA Checker IBC=%d)",
+                               g_nr.pdcch_crc_ok ? "PASS" : "FAIL", g_nr.pdcch_bit_errors, g_nr.pdcch_polar_N, g_nr.pdcch_fa_ibc);
+        }
+
+        ImGui::EndChild();
+    }
+    ImGui::End();
 }
 
 /* ==================== 单屏一体化全环节主界面 ==================== */
@@ -662,6 +832,11 @@ static void draw_studio_ui() {
         ImGui::PopStyleColor();
         ImGui::SameLine();
         ImGui::Text("三维电磁射线追踪 → 5G NR 融合基带全环节一体化工作台");
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, g_show_sc_probe ? ImVec4(0.85f, 0.45f, 0.10f, 1.0f) : ImVec4(0.18f, 0.48f, 0.32f, 1.0f));
+        char scbtn[64]; snprintf(scbtn, sizeof(scbtn), "单子载波逐级透视 (SC k=%d)", g_nrcfg.probe_sc);
+        if (ImGui::Button(scbtn, ImVec2(215, 24))) g_show_sc_probe = !g_show_sc_probe;
+        ImGui::PopStyleColor();
         ImGui::SameLine();
         ImGui::TextDisabled(" | %s", g_status);
 
@@ -1108,6 +1283,8 @@ static void draw_studio_ui() {
                 if (g_nr_ok && g_nr.n_sc_vis > 0) {
                     ImPlotSpec s1; s1.LineColor = ImVec4(0.06f, 0.78f, 0.52f, 0.95f); s1.LineWeight = 1.8f;
                     ImPlot::PlotLine("真值", g_sc_x, g_nr.h_true_mag, g_nr.n_sc_vis, s1);
+                    float probe_x = (float)g_nrcfg.probe_sc;
+                    ImPlot::PlotInfLines("选中SC", &probe_x, 1);
                     ImPlotSpec s2; s2.LineColor = ImVec4(0.13f, 0.83f, 0.93f, 0.95f); s2.LineWeight = 2.0f;
                     ImPlot::PlotLine("估计", g_sc_x, g_nr.h_est_mag, g_nr.n_sc_vis, s2);
                 }
@@ -1297,7 +1474,7 @@ static void draw_studio_ui() {
         if (ImGui::DragInt("##rnti8", &g_pdcch_rnti, 1, 1, 4095, "RNTI:%d")) compute_pdcch_live();
         ImGui::SameLine(); if (ImGui::SmallButton("公式##f8")) g_formula_stage = 8;
         draw_formula_line("Yp=(39827·Y_{p-1}) mod 65537 | CR=K>>log2(AL)");
-        ImGui::Text("Yp=%d | 省%dCCE | ET:%s | Polar N=%d IBC=%d", g_pdcch_yp, g_pdcch_saved, g_nr.pdcch_et_triggered ? "早停" : "全译", g_nr.pdcch_polar_N, g_nr.pdcch_fa_ibc);
+        ImGui::Text("Yp=%d | 省%dCCE | ET:%s | CRC24C:%s | IBC=%d", g_pdcch_yp, g_pdcch_saved, g_nr.pdcch_et_triggered ? "早停" : "全译", g_nr.pdcch_crc_ok ? "OK" : "FAIL", g_nr.pdcch_fa_ibc);
         ImGui::TextDisabled("CORESET 48-CCE (青:占用  绿:Non-ovlp复用命中)");
 
         /* 绘制 48-CCE 物理资源占用矩阵 (12列 × 4行) */
@@ -1328,6 +1505,7 @@ static void draw_studio_ui() {
 
     ImGui::End();
     draw_formula_inspector_window();
+    draw_sc_probe_window();
 }
 
 /* ==================== Win32 消息与 OpenGL 3.3 入口 ==================== */

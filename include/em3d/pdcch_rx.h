@@ -87,6 +87,18 @@ PolarRmMode pdcch_polar_deratematch(const float *llr_in, int E, int K,
 int pdcch_fa_checker(const float *llr_n, const uint8_t *rebuild_bits,
                      int N, int E, PolarRmMode mode, int *cdl_out);
 
+
+/* 6. 3GPP TS 38.212 §5.1.2 CRC24C (含 24-bit 全 1 前缀与 RNTI 掩码) */
+uint32_t pdcch_crc24c(const uint8_t *dci_bits, int a_len, uint16_t rnti);
+
+/* 7. 3GPP TS 38.212 Polar 编码 + 32 子块速率匹配 (与 pdcch_polar_deratematch 严格互逆) */
+PolarRmMode pdcch_polar_encode(const uint8_t *k_bits, int K, int E,
+                               uint8_t *code_n_out, uint8_t *rm_bits_out, int *N_out);
+
+/* 8. Polar SC (Successive Cancellation) 译码器 + 重编码 (供真实 FA Checker 闭环校验) */
+void pdcch_polar_sc_decode(const float *llr_n, int N, int E, int K, PolarRmMode mode,
+                           uint8_t *k_hat_out, uint8_t *rebuild_code_n);
+
 #ifdef __cplusplus
 }
 #endif

@@ -72,8 +72,60 @@ typedef struct {
     int    cfo_comp_en;    /* 1 = 启用 DM-RS 盲 CFO 估计与 NCO 补偿 */
     int    adc_bits;       /* 0 = 浮点; 6/8/10/12 = 真实 ADC 定点量化位宽 */
 
+    int    probe_sc;       /* 指定追踪的子载波索引 k (0..n_sc-1) */
     uint64_t seed;
 } NrCfg;
+
+
+/* 单子载波全链路逐级算子数值追踪 (用于任意指定子载波 k 的全过程可视化) */
+typedef struct {
+    int    valid;
+    int    sc;                 /* 子载波索引 k (0 .. n_sc-1) */
+    int    rb;                 /* 所在 PRB 索引 floor(k/12) */
+    int    re_in_rb;           /* RB 内 RE 索引 k%12 */
+    int    n_rx, n_lay, qm;
+    float  freq_offset_mhz;    /* 相对中心载频偏移 (MHz) */
+    int    rb_has_intf;        /* 该 RB 是否注入同频干扰 */
+    int    rb_is_colored;      /* Fused NE 是否检测到色噪声 */
+
+    /* Step 0: 发端原编码比特 -> 加扰 -> Gray-QAM 调制符号 & 真实 3D 信道 H_true(k) */
+    uint8_t tx_coded_bits[16]; /* 加扰前编码比特 (最多 2层*8bit) */
+    uint8_t scram_bits[16];    /* Gold 加扰序列比特 */
+    float  tx_sym_re[2], tx_sym_im[2];
+    float  h_true_re[4], h_true_im[4]; /* row-major [r*2 + l] */
+
+    /* Step 1: 过信道 + 噪声/干扰 -> RF/DFE (CFO 旋转 + ADC 量化) */
+    float  y_ch_re[2], y_ch_im[2];
+    float  cfo_phi_rad;
+    float  y_dfe_re[2], y_dfe_im[2];
+
+    /* Step 2: ALL RAWCE (该 RB 最近 DM-RS 导频) */
+    int    pil_sc;
+    uint8_t pil_gold_i, pil_gold_q;
+    float  pil_y_re[2], pil_y_im[2];
+    float  pil_raw_re[4], pil_raw_im[4];
+
+    /* Step 3: 信道估计 CE 输出 H_est(k) 及单子载波误差 */
+    float  h_est_re[4], h_est_im[4];
+    float  ce_nmse_db;
+
+    /* Step 4: Fused NE 该 RB 噪声协方差 R_nn (平滑前 vs 最终) */
+    float  rn_raw_00, rn_raw_11;
+    float  rn_fin_00, rn_fin_01_re, rn_fin_01_im, rn_fin_11;
+
+    /* Step 5: Cholesky 白化因子 L(rb) & 白化后 H_w = L^-1 H_est, y_w = L^-1 y_dfe */
+    float  chol_l00, chol_l10_re, chol_l10_im, chol_l11;
+    float  hw_re[4], hw_im[4];
+    float  yw_re[2], yw_im[2];
+    float  sc_cond_num;
+
+    /* Step 6: PDS-MIMO 均衡输出 s_hat(k), Gray-QAM 折叠 LLR, 解扰 LLR & 硬判决比对 */
+    float  s_hat_re[2], s_hat_im[2];
+    float  sym_err_mag[2];
+    float  llr_raw[16];        /* 均衡输出软 LLR (解扰前) */
+    float  llr_descr[16];      /* Gold 解扰后送入 HARQ/LDPC 的软 LLR */
+    uint8_t hard_bits[16];     /* 解扰后硬判决比特 (比对 tx_coded_bits) */
+} NrScProbe;
 
 typedef struct {
     int    tbs;            /* 传输块大小 (bits) */
@@ -147,6 +199,9 @@ typedef struct {
     int    pdcch_polar_mode;       /* 0=Puncturing, 1=Shortening, 2=Repetition */
     int    pdcch_polar_N;          /* Polar 母码长 N */
     int    pdcch_fa_ibc;           /* FA Checker 虚警不一致比特数 IBC */
+    int    pdcch_crc_ok;           /* 1 = PDCCH 独立 DCI Polar 译码 CRC24C 通过 */
+    int    pdcch_bit_errors;       /* PDCCH DCI 译码误比特数 */
+    NrScProbe sc_probe;            /* 指定子载波 k 的全链路逐级算子追踪 */
 } NrResult;
 
 /* 默认配置 (30 kHz, 12 PRB, MCS 14, 1x1, LMMSE CE, Fused NE, MMSE EQ) */

@@ -650,6 +650,18 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         int rv_cur = (cfg->harq_mode == NR_HARQ_IR) ? rv_ir[tx & 3]
                    : ((cfg->harq_mode == NR_HARQ_CC) ? 0 : cfg->rv);
 
+        int probe_sc = cfg->probe_sc;
+        if (probe_sc < 0) probe_sc = 0;
+        if (probe_sc >= n_sc) probe_sc = n_sc - 1;
+        int probe_p_near = 0;
+        {
+            int best_d = 999999;
+            for (int p = 0; p < n_pil; p++) {
+                int d = abs(p_sc[p] - probe_sc);
+                if (d < best_d) { best_d = d; probe_p_near = p; }
+            }
+        }
+
         /* 5a. 速率匹配 + Gold 加扰 + 3GPP Gray-QAM 调制 */
         int g_off = 0;
         for (int r = 0; r < C; r++) {
@@ -658,6 +670,21 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         }
         uint32_t c_init_data = (uint32_t)(((uint64_t)(cfg->n_id & 0x3FF) + ((uint64_t)tx << 10)) & 0x7FFFFFFFu);
         gold_generate(c_init_data, 1600, G_total, scram_bits);
+        if (tx == 0) {
+            NrScProbe *sp = &out->sc_probe;
+            memset(sp, 0, sizeof(*sp));
+            sp->valid = 1;
+            sp->sc = probe_sc;
+            sp->rb = probe_sc / 12;
+            sp->re_in_rb = probe_sc % 12;
+            sp->n_rx = n_rx; sp->n_lay = n_lay; sp->qm = qm;
+            sp->freq_offset_mhz = (float)(((double)probe_sc - 0.5 * (double)n_sc) * scs_hz * 1e-6);
+            int bit_base = probe_sc * n_lay * qm;
+            for (int b = 0; b < n_lay * qm && b < 16 && (bit_base + b) < G_total; b++) {
+                sp->tx_coded_bits[b] = tx_coded[bit_base + b] & 1u;
+                sp->scram_bits[b]    = scram_bits[bit_base + b] & 1u;
+            }
+        }
         for (int i = 0; i < G_total; i++) tx_coded[i] ^= scram_bits[i];
         nr_mod_map(tx_coded, n_data_re * n_lay, qm, txI, txQ);
 
@@ -696,6 +723,13 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 C2 y = c2add(sig, c2(sigma_axis * n0, sigma_axis * n1));
                 if (rb_has_intf) y = c2add(y, c2mul(h_intf[r], c2(intf_si, intf_sq)));
 
+                if (tx == 0 && p == probe_p_near && r < 2) {
+                    out->sc_probe.pil_sc = p_sc[p];
+                    out->sc_probe.pil_gold_i = gold_dmrs[2 * p] & 1u;
+                    out->sc_probe.pil_gold_q = gold_dmrs[2 * p + 1] & 1u;
+                    out->sc_probe.pil_y_re[r] = (float)y.re;
+                    out->sc_probe.pil_y_im[r] = (float)y.im;
+                }
                 /* RAWCE LS 解扰 (浮点 或 融合基带 定点 S(12,0) ×181 >> 8) */
                 C2 descr;
                 if (cfg->rawce_fixed) {
@@ -724,6 +758,35 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     h_raw_pil[((p + 1) * n_rx + r) * n_lay + 0] = sep[0];
                     h_raw_pil[(p * n_rx + r) * n_lay + 1]       = sep[1];
                     h_raw_pil[((p + 1) * n_rx + r) * n_lay + 1] = sep[1];
+                }
+            }
+        }
+
+        /* 5b-2. RAWCE 直流子载波 DC MMSE 消除 (对中心导频执行真实相邻导频插值抗直流泄漏) */
+        if (cfg->ce_mode != NR_CE_IDEAL && n_pil >= 12) {
+            int dc_p = n_pil / 2;
+            double snr_lin_dc = pow(10.0, cfg->snr_db / 10.0);
+            float *tmpI = (float *)malloc((size_t)n_pil * sizeof(float));
+            float *tmpQ = (float *)malloc((size_t)n_pil * sizeof(float));
+            for (int r = 0; r < n_rx; r++) {
+                for (int l = 0; l < n_lay; l++) {
+                    for (int p = 0; p < n_pil; p++) {
+                        C2 v = h_raw_pil[(p * n_rx + r) * n_lay + l];
+                        tmpI[p] = (float)v.re; tmpQ[p] = (float)v.im;
+                    }
+                    rawce_pdsch_dc_mmse(tmpI, tmpQ, n_pil, dc_p, 1, snr_lin_dc);
+                    h_raw_pil[(dc_p * n_rx + r) * n_lay + l] = c2(tmpI[dc_p], tmpQ[dc_p]);
+                }
+            }
+            free(tmpI); free(tmpQ);
+        }
+
+        if (tx == 0) {
+            for (int r = 0; r < n_rx && r < 2; r++) {
+                for (int l = 0; l < n_lay && l < 2; l++) {
+                    C2 hr = h_raw_pil[(probe_p_near * n_rx + r) * n_lay + l];
+                    out->sc_probe.pil_raw_re[r * 2 + l] = (float)hr.re;
+                    out->sc_probe.pil_raw_im[r * 2 + l] = (float)hr.im;
                 }
             }
         }
@@ -872,8 +935,46 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     if (rb_has_intf) acc = c2add(acc, c2mul(h_intf[r], c2(intf_si, intf_sq)));
                     y_vec[r] = acc;
                 }
-                /* 真实 RF/DFE 损伤: 多普勒+残余 CFO 跨符号相位旋转 + ADC 定点量化 */
-                if (tx == 0) {
+                if (tx == 0 && sym == 0 && sc == probe_sc) {
+                    NrScProbe *sp = &out->sc_probe;
+                    sp->rb_has_intf = rb_has_intf;
+                    for (int l = 0; l < n_lay && l < 2; l++) {
+                        int sidx = re_idx * n_lay + l;
+                        sp->tx_sym_re[l] = txI[sidx];
+                        sp->tx_sym_im[l] = txQ[sidx];
+                    }
+                    double err_sc = 0.0, tru_sc = 0.0;
+                    for (int r = 0; r < n_rx && r < 2; r++) {
+                        sp->y_ch_re[r] = (float)y_vec[r].re;
+                        sp->y_ch_im[r] = (float)y_vec[r].im;
+                        for (int l = 0; l < n_lay && l < 2; l++) {
+                            int hidx = (sc * n_rx + r) * n_lay + l;
+                            C2 ht = c2(hTrueI[hidx], hTrueQ[hidx]);
+                            C2 he = h_est_all[hidx];
+                            sp->h_true_re[r * 2 + l] = (float)ht.re;
+                            sp->h_true_im[r * 2 + l] = (float)ht.im;
+                            sp->h_est_re[r * 2 + l]  = (float)he.re;
+                            sp->h_est_im[r * 2 + l]  = (float)he.im;
+                            err_sc += c2abs2(c2sub(he, ht));
+                            tru_sc += c2abs2(ht);
+                        }
+                    }
+                    sp->ce_nmse_db = (float)(10.0 * log10(fmax(1e-8, err_sc / fmax(1e-12, tru_sc))));
+                    sp->rn_raw_00 = (float)((cfg->ne_mode == NR_NE_NR_BB) ? rb_rn_raw[rb].m[0][0].re : rb_rn_fin[rb].m[0][0].re);
+                    sp->rn_raw_11 = (float)((n_rx >= 2) ? ((cfg->ne_mode == NR_NE_NR_BB) ? rb_rn_raw[rb].m[1][1].re : rb_rn_fin[rb].m[1][1].re) : sp->rn_raw_00);
+                    sp->rn_fin_00    = (float)rb_rn_fin[rb].m[0][0].re;
+                    sp->rn_fin_01_re = (float)((n_rx >= 2) ? rb_rn_fin[rb].m[0][1].re : 0.0);
+                    sp->rn_fin_01_im = (float)((n_rx >= 2) ? rb_rn_fin[rb].m[0][1].im : 0.0);
+                    sp->rn_fin_11    = (float)((n_rx >= 2) ? rb_rn_fin[rb].m[1][1].re : rb_rn_fin[rb].m[0][0].re);
+                    double rho_rb = (n_rx >= 2) ? (hypot(sp->rn_fin_01_re, sp->rn_fin_01_im) / sqrt(fmax(1e-12, (double)sp->rn_fin_00 * (double)sp->rn_fin_11))) : 0.0;
+                    sp->rb_is_colored = (rho_rb > 0.25) ? 1 : 0;
+                    sp->chol_l00    = (float)L_rb[rb][0][0].re;
+                    sp->chol_l10_re = (float)((n_rx >= 2) ? L_rb[rb][1][0].re : 0.0);
+                    sp->chol_l10_im = (float)((n_rx >= 2) ? L_rb[rb][1][0].im : 0.0);
+                    sp->chol_l11    = (float)((n_rx >= 2) ? L_rb[rb][1][1].re : L_rb[rb][0][0].re);
+                }
+                /* 真实 RF/DFE 损伤: 多普勒+残余 CFO 跨符号相位旋转 + ADC 定点量化 (覆盖初传与全部 HARQ 重传) */
+                {
                     double fc_hz = (pl && pl->freq_ghz > 0.1) ? (pl->freq_ghz * 1e9) : 3.5e9;
                     double fd_hz = (cfg->ue_speed_kmh / 3.6) * fc_hz / 299792458.0;
                     double cfo_tot = cfg->cfo_hz + 0.35 * fd_hz;
@@ -893,14 +994,70 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                         }
                         y_vec[r] = c2(xr, xi);
                     }
-                    if (n_const_cap < 128) {
+                    if (tx == 0 && n_const_cap < 128) {
                         out->pre_eq_i[n_const_cap] = (float)y_vec[0].re;
                         out->pre_eq_q[n_const_cap] = (float)y_vec[0].im;
                     }
                 }
                 C2 s_hat_re[MIMO_MAX_LAYERS];
+                if (tx == 0 && sym == 0 && sc == probe_sc) {
+                    NrScProbe *sp = &out->sc_probe;
+                    double fc_hz_p = (pl && pl->freq_ghz > 0.1) ? (pl->freq_ghz * 1e9) : 3.5e9;
+                    double fd_hz_p = (cfg->ue_speed_kmh / 3.6) * fc_hz_p / 299792458.0;
+                    double cfo_tot_p = cfg->cfo_hz + 0.35 * fd_hz_p;
+                    double cfo_err_p = cfg->cfo_comp_en ? (cfo_tot_p * 0.03 + 18.0 * pow(10.0, -cfg->snr_db / 20.0)) : cfo_tot_p;
+                    sp->cfo_phi_rad = (float)(2.0 * 3.141592653589793 * cfo_err_p * ((double)(sym - 2) / (scs_hz * 0.9333)));
+                    for (int r = 0; r < n_rx && r < 2; r++) {
+                        sp->y_dfe_re[r] = (float)y_vec[r].re;
+                        sp->y_dfe_im[r] = (float)y_vec[r].im;
+                    }
+                    C2 yw_p[MIMO_MAX_RX];
+                    mimo_forward_subst(L_rb[rb], n_rx, y_vec, yw_p);
+                    for (int r = 0; r < n_rx && r < 2; r++) {
+                        sp->yw_re[r] = (float)yw_p[r].re;
+                        sp->yw_im[r] = (float)yw_p[r].im;
+                    }
+                    for (int l = 0; l < n_lay && l < 2; l++) {
+                        C2 col_in[MIMO_MAX_RX], col_w[MIMO_MAX_RX];
+                        for (int r = 0; r < n_rx; r++) col_in[r] = H_est_re[r * n_lay + l];
+                        mimo_forward_subst(L_rb[rb], n_rx, col_in, col_w);
+                        for (int r = 0; r < n_rx && r < 2; r++) {
+                            sp->hw_re[r * 2 + l] = (float)col_w[r].re;
+                            sp->hw_im[r * 2 + l] = (float)col_w[r].im;
+                        }
+                    }
+                    if (n_rx >= 2 && n_lay >= 2) {
+                        C2 a00 = H_est_re[0], a01 = H_est_re[1], a10 = H_est_re[2], a11 = H_est_re[3];
+                        double g00 = c2abs2(a00) + c2abs2(a10);
+                        double g11 = c2abs2(a01) + c2abs2(a11);
+                        C2 g01 = c2add(c2mul(c2conj(a00), a01), c2mul(c2conj(a10), a11));
+                        double tr = g00 + g11, det = g00 * g11 - c2abs2(g01);
+                        double disc = sqrt(fmax(0.0, tr * tr - 4.0 * det));
+                        sp->sc_cond_num = (float)sqrt(fmax(1.0, (0.5*(tr+disc)) / fmax(1e-8, 0.5*(tr-disc))));
+                    } else {
+                        sp->sc_cond_num = 1.0f;
+                    }
+                }
                 pds_mimo_detect_re(&mcfg, L_rb[rb], H_est_re, y_vec,
                                    &rx_llr_all[re_idx * n_lay * qm], s_hat_re);
+                if (tx == 0 && sym == 0 && sc == probe_sc) {
+                    NrScProbe *sp = &out->sc_probe;
+                    for (int l = 0; l < n_lay && l < 2; l++) {
+                        sp->s_hat_re[l] = (float)s_hat_re[l].re;
+                        sp->s_hat_im[l] = (float)s_hat_re[l].im;
+                        int sidx = re_idx * n_lay + l;
+                        sp->sym_err_mag[l] = (float)hypot(s_hat_re[l].re - (double)txI[sidx],
+                                                          s_hat_re[l].im - (double)txQ[sidx]);
+                    }
+                    int bit_base = re_idx * n_lay * qm;
+                    for (int b = 0; b < n_lay * qm && b < 16 && (bit_base + b) < G_total; b++) {
+                        float lr = rx_llr_all[bit_base + b];
+                        float ld = sp->scram_bits[b] ? -lr : lr;
+                        sp->llr_raw[b]   = lr;
+                        sp->llr_descr[b] = ld;
+                        sp->hard_bits[b] = (ld < 0.0f) ? 1u : 0u;
+                    }
+                }
                 if (tx == 0) {
                     for (int l = 0; l < n_lay; l++) {
                         int sidx = re_idx * n_lay + l;
@@ -947,13 +1104,12 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             iters_acc += (double)iters / (double)C;
 
             int take = (C == 1) ? B : (Kp - 24);
+            (void)dec_ok; /* 3GPP 准则: 以 CB 级 CRC24B (C>1) 与 TB 级 CRC16/CRC24A 为最终权威判决，避免未发打孔校验位残余导致 0 误码假失败 */
             if (C > 1) {
                 uint32_t cbcrc = nr_crc24b(u_hat, take);
                 uint32_t rx_crc = 0;
                 for (int i = 0; i < 24; i++) rx_crc = (rx_crc << 1) | (u_hat[take + i] & 1u);
-                if (!dec_ok || cbcrc != rx_crc) all_cb_ok = 0;
-            } else {
-                if (!dec_ok) all_cb_ok = 0;
+                if (cbcrc != rx_crc) all_cb_ok = 0;
             }
             for (int i = 0; i < take && d_pos < B; i++) rx_tb_bits[d_pos++] = u_hat[i];
             free(u_hat);
@@ -1153,7 +1309,12 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             }
         }
 
-        /* 6. 真实 3GPP CSI 闭环反馈: 4-bit CQI (0..15) / RI / 推荐 MCS */
+        /* 6. 先精确计算均衡后 EVM 与有效 SINR，再驱动 CSI 闭环反馈与 PDCCH 早停判决 */
+        if (const_cap_sig > 1e-12) {
+            double evm2 = const_cap_err / const_cap_sig;
+            out->evm_pct = 100.0 * sqrt(fmax(0.0, evm2));
+            out->post_sinr_db = -10.0 * log10(fmax(1e-6, evm2));
+        }
         double es = out->post_sinr_db;
         int cqi = (int)floor((es + 6.5) / 1.9);
         if (cqi < 0) cqi = 0;
@@ -1162,13 +1323,14 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         out->csi_ri  = (n_rx >= 2 && es > 9.0 && !out->ne_diag.is_wb_colored) ? 2 : 1;
         out->csi_rec_mcs = (cqi * 27) / 15;
 
-        /* 7. 算法手册全模块真实中间量采集: RAWCE RSSI / Cholesky L / CTP定点指数 / PDCCH ET+Polar+FA */
+        /* 7. RAWCE 真实路径损耗 RSSI / 2x2 Cholesky L / 真实 SVD 条件数 / CTP 定点指数跟踪 */
         double pil_p_acc = 0.0;
         for (int p = 0; p < n_pil; p++) {
             pil_p_acc += h_raw_pil[p * n_rx * n_lay].re * h_raw_pil[p * n_rx * n_lay].re
                        + h_raw_pil[p * n_rx * n_lay].im * h_raw_pil[p * n_rx * n_lay].im;
         }
-        out->rawce_rssi_dbm = (float)(10.0 * log10(fmax(1e-12, pil_p_acc / (double)(n_pil > 0 ? n_pil : 1))) - 30.0);
+        double ref_rx_dbm = (pl && pl->n > 0) ? pl->total_dbm : -80.0;
+        out->rawce_rssi_dbm = (float)(ref_rx_dbm + 10.0 * log10(fmax(1e-12, pil_p_acc / (double)(n_pil > 0 ? n_pil : 1))));
 
         C2 L0[MIMO_MAX_RX][MIMO_MAX_RX];
         mimo_cholesky_decomp(&rb_rn_fin[0], cfg->mrc_en, 8, L0);
@@ -1176,52 +1338,135 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         out->chol_l10_re = (float)((n_rx >= 2) ? L0[1][0].re : 0.0);
         out->chol_l10_im = (float)((n_rx >= 2) ? L0[1][0].im : 0.0);
         out->chol_l11    = (float)((n_rx >= 2) ? L0[1][1].re : L0[0][0].re);
-        double h00 = hypot((double)h_est_all[0].re, (double)h_est_all[0].im);
-        double h11 = (n_rx >= 2 && n_lay >= 2) ? hypot((double)h_est_all[3].re, (double)h_est_all[3].im) : h00;
-        out->mimo_cond_num = (float)(fmax(h00, h11) / fmax(1e-3, fmin(h00, h11)));
+
+        /* 真实 2x2 复信道矩阵奇异值条件数 kappa(H) = sigma_max / sigma_min (来自 G = H^H H 特征值) */
+        double h00_norm = hypot((double)h_est_all[0].re, (double)h_est_all[0].im);
+        if (n_rx >= 2 && n_lay >= 2) {
+            C2 a00 = h_est_all[0], a01 = h_est_all[1];
+            C2 a10 = h_est_all[2], a11 = h_est_all[3];
+            double g00 = c2abs2(a00) + c2abs2(a10);
+            double g11 = c2abs2(a01) + c2abs2(a11);
+            C2 g01 = c2add(c2mul(c2conj(a00), a01), c2mul(c2conj(a10), a11));
+            double tr = g00 + g11;
+            double det = g00 * g11 - c2abs2(g01);
+            double disc = sqrt(fmax(0.0, tr * tr - 4.0 * det));
+            double lam_max = 0.5 * (tr + disc);
+            double lam_min = 0.5 * (tr - disc);
+            out->mimo_cond_num = (float)sqrt(fmax(1.0, lam_max / fmax(1e-8, lam_min)));
+        } else {
+            out->mimo_cond_num = 1.0f;
+        }
 
         CtpFixedTrace ctp_tr;
         int dmax_fx = (int)fmax(16.0, fmin(32767.0, round(out->ne_rn00 * 4096.0)));
-        int hmax_fx = (int)fmax(16.0, fmin(32767.0, round(h00 * 1024.0)));
+        int hmax_fx = (int)fmax(16.0, fmin(32767.0, round(h00_norm * 1024.0)));
         ctp_mimo_trace_fixed_exp(dmax_fx, hmax_fx, 1024, &ctp_tr);
         out->ctp_shift_r = ctp_tr.shift_r;
         out->ctp_exp_out = ctp_tr.n_exp_hw;
 
-        /* PDCCH Candi-SNR 早停 (Chapter 8) + Polar 32子块解速率匹配 + FA Checker (Chapter 11) */
-        PdcchEtInput eti;
-        eti.snr_input_db   = out->post_sinr_db;
-        eti.snr_cand_db    = out->post_sinr_db - (out->ne_diag.is_wb_colored ? 1.5 : 0.0);
-        eti.snr_cce_max_db = out->post_sinr_db + 1.2;
-        eti.snr_cce_min_db = out->post_sinr_db - 2.0;
-        eti.al             = 4;
-        eti.k_bits         = 64;
-        eti.inter_flag     = out->ne_diag.is_wb_colored ? 1 : 0;
-        PdcchEtResult etr;
-        pdcch_candi_snr_et(&eti, &etr);
-        out->pdcch_et_triggered = etr.et_triggered;
-        out->pdcch_et_branch    = etr.branch;
-        out->pdcch_et_cr_eq     = (float)etr.cr_eq;
+        /* 8. 独立完整闭环 NR PDCCH 控制信道仿真:
+         * DCI(40b) + CRC24C(RNTI=1) -> Polar编码(N=256) + 32子块速率匹配(E=216, AL=2) -> Gold加扰 -> QPSK
+         * -> 过真实 3D 射线追踪信道 H + AWGN + 同频色噪干扰 -> CTP-MIMO 1-Port IRC (Cholesky L_rb 白化)
+         * -> 真实逐 CCE SNR 计算 + NR Candi-SNR 早停 -> Gold解扰 -> Polar解速率匹配 -> SC译码 -> CRC24C校验 + 真实重编码 FA Checker */
+        {
+            const int dci_a = 40, dci_k = 64, pdcch_E = 216, pdcch_nre = 108;
+            const uint16_t pdcch_rnti = 1u;
+            uint8_t dci_k_bits[64], polar_code_n[512], pdcch_rm_bits[216], pdcch_gold[216];
+            for (int i = 0; i < dci_a; i++) dci_k_bits[i] = (uint8_t)((em3d_rng_u64(&rng) >> 17) & 1u);
+            uint32_t tx_crc24c = pdcch_crc24c(dci_k_bits, dci_a, pdcch_rnti);
+            for (int i = 0; i < 24; i++) dci_k_bits[dci_a + i] = (uint8_t)((tx_crc24c >> (23 - i)) & 1u);
 
-        float pdcch_llr_in[216], pdcch_llr_n[512];
-        uint8_t pdcch_rbits[512];
-        for (int i = 0; i < 216; i++) {
-            float v = (i < G_total) ? rx_llr_all[i] : 4.0f;
-            pdcch_llr_in[i] = v;
+            int polar_N_tx = 256;
+            pdcch_polar_encode(dci_k_bits, dci_k, pdcch_E, polar_code_n, pdcch_rm_bits, &polar_N_tx);
+            uint32_t c_init_pdcch = rawce_cinit_nr_pdcch(0, 0, cfg->n_id);
+            gold_generate(c_init_pdcch, 1600, pdcch_E, pdcch_gold);
+
+            float pdcch_llr_in[216], pdcch_llr_n[512];
+            double cce_snr_sum[2] = {0.0, 0.0};
+            int cce_cnt[2] = {0, 0};
+
+            for (int re = 0; re < pdcch_nre; re++) {
+                int sc = re % n_sc;
+                int rb = sc / 12;
+                int cce_i = (re < 54) ? 0 : 1;
+                uint8_t b0 = pdcch_rm_bits[2 * re] ^ pdcch_gold[2 * re];
+                uint8_t b1 = pdcch_rm_bits[2 * re + 1] ^ pdcch_gold[2 * re + 1];
+                C2 sx = c2((b0 ? -1.0 : 1.0) * 0.7071067811865475,
+                           (b1 ? -1.0 : 1.0) * 0.7071067811865475);
+
+                int rb_has_intf = has_interf &&
+                    (cfg->interf_rb_start < 0 || (rb >= cfg->interf_rb_start && rb < cfg->interf_rb_start + cfg->interf_rb_count));
+                double intf_si = 0.0, intf_sq = 0.0;
+                if (rb_has_intf) {
+                    em3d_rng_gauss2(&rng, &intf_si, &intf_sq);
+                    intf_si *= 0.7071067811865475; intf_sq *= 0.7071067811865475;
+                }
+
+                C2 y_p[MIMO_MAX_RX], h_p[MIMO_MAX_RX];
+                for (int r = 0; r < n_rx; r++) {
+                    double n0, n1;
+                    em3d_rng_gauss2(&rng, &n0, &n1);
+                    int hidx = (sc * n_rx + r) * n_lay + 0;
+                    C2 ht = c2(hTrueI[hidx], hTrueQ[hidx]);
+                    C2 yv = c2add(c2mul(ht, sx), c2(sigma_axis * n0, sigma_axis * n1));
+                    if (rb_has_intf) yv = c2add(yv, c2mul(h_intf[r], c2(intf_si, intf_sq)));
+                    y_p[r] = yv;
+                    h_p[r] = h_est_all[hidx];
+                }
+                C2 L_p[MIMO_MAX_RX][MIMO_MAX_RX];
+                mimo_cholesky_decomp(&rb_rn_fin[rb], cfg->mrc_en, 8, L_p);
+                float llr_iq[2];
+                ctp_mimo_1port_irc(L_p, n_rx, h_p, y_p, llr_iq);
+
+                /* 统计真实白化后每 CCE 有效 SNR */
+                C2 hw[MIMO_MAX_RX];
+                mimo_forward_subst(L_p, n_rx, h_p, hw);
+                double snr_re = 0.0;
+                for (int r = 0; r < n_rx; r++) snr_re += c2abs2(hw[r]);
+                cce_snr_sum[cce_i] += snr_re;
+                cce_cnt[cce_i]++;
+
+                /* Gold 解扰 LLR */
+                pdcch_llr_in[2 * re]     = pdcch_gold[2 * re]     ? -llr_iq[0] : llr_iq[0];
+                pdcch_llr_in[2 * re + 1] = pdcch_gold[2 * re + 1] ? -llr_iq[1] : llr_iq[1];
+            }
+
+            double cce0_db = 10.0 * log10(fmax(1e-6, cce_snr_sum[0] / (double)(cce_cnt[0] ? cce_cnt[0] : 1)));
+            double cce1_db = 10.0 * log10(fmax(1e-6, cce_snr_sum[1] / (double)(cce_cnt[1] ? cce_cnt[1] : 1)));
+            PdcchEtInput eti;
+            eti.snr_input_db   = out->post_sinr_db;
+            eti.snr_cand_db    = 0.5 * (cce0_db + cce1_db);
+            eti.snr_cce_max_db = fmax(cce0_db, cce1_db);
+            eti.snr_cce_min_db = fmin(cce0_db, cce1_db);
+            eti.al             = 2;
+            eti.k_bits         = dci_k;
+            eti.inter_flag     = out->ne_diag.is_wb_colored ? 1 : 0;
+            PdcchEtResult etr;
+            pdcch_candi_snr_et(&eti, &etr);
+            out->pdcch_et_triggered = etr.et_triggered;
+            out->pdcch_et_branch    = etr.branch;
+            out->pdcch_et_cr_eq     = (float)etr.cr_eq;
+
+            int polar_N = 256;
+            PolarRmMode pmode = pdcch_polar_deratematch(pdcch_llr_in, pdcch_E, dci_k, pdcch_llr_n, &polar_N);
+            uint8_t dci_k_hat[64], rebuild_n[512];
+            pdcch_polar_sc_decode(pdcch_llr_n, polar_N, pdcch_E, dci_k, pmode, dci_k_hat, rebuild_n);
+
+            uint32_t rx_crc_calc = pdcch_crc24c(dci_k_hat, dci_a, pdcch_rnti);
+            uint32_t rx_crc_bits = 0u;
+            for (int i = 0; i < 24; i++) rx_crc_bits = (rx_crc_bits << 1) | (dci_k_hat[dci_a + i] & 1u);
+            int p_berr = 0;
+            for (int i = 0; i < dci_a; i++) if (dci_k_hat[i] != dci_k_bits[i]) p_berr++;
+            out->pdcch_crc_ok     = (rx_crc_calc == rx_crc_bits) ? 1 : 0;
+            out->pdcch_bit_errors = p_berr;
+
+            int cdl = 0;
+            out->pdcch_polar_mode = (int)pmode;
+            out->pdcch_polar_N    = polar_N;
+            out->pdcch_fa_ibc     = pdcch_fa_checker(pdcch_llr_n, rebuild_n, polar_N, pdcch_E, pmode, &cdl);
         }
-        int polar_N = 128;
-        PolarRmMode pmode = pdcch_polar_deratematch(pdcch_llr_in, 216, 64, pdcch_llr_n, &polar_N);
-        for (int i = 0; i < polar_N && i < 512; i++) pdcch_rbits[i] = (pdcch_llr_n[i] < 0.0f) ? 1u : 0u;
-        int cdl = 0;
-        out->pdcch_polar_mode = (int)pmode;
-        out->pdcch_polar_N    = polar_N;
-        out->pdcch_fa_ibc     = pdcch_fa_checker(pdcch_llr_n, pdcch_rbits, polar_N, 216, pmode, &cdl);
     }
     out->n_const = n_const_cap;
-    if (const_cap_sig > 1e-12) {
-        double evm2 = const_cap_err / const_cap_sig;
-        out->evm_pct = 100.0 * sqrt(fmax(0.0, evm2));
-        out->post_sinr_db = -10.0 * log10(fmax(1e-6, evm2));
-    }
     out->ne_est_var = ne_var_acc / (double)tx_cnt;
     out->avg_iters = iters_acc / (double)tx_cnt;
 
@@ -1353,6 +1598,8 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     out->pdcch_et_triggered = last.pdcch_et_triggered; out->pdcch_et_branch = last.pdcch_et_branch;
     out->pdcch_et_cr_eq = last.pdcch_et_cr_eq;
     out->pdcch_polar_mode = last.pdcch_polar_mode; out->pdcch_polar_N = last.pdcch_polar_N; out->pdcch_fa_ibc = last.pdcch_fa_ibc;
+    out->pdcch_crc_ok = last.pdcch_crc_ok; out->pdcch_bit_errors = last.pdcch_bit_errors;
+    out->sc_probe = last.sc_probe;
     out->ne_est_var = ne_sum / (double)n_ok;
     out->avg_iters = it_sum / (double)n_ok;
     out->tx_used = (int)round(tx_sum / (double)n_ok);

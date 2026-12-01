@@ -75,5 +75,32 @@ int main(void) {
     CHECK("RF/DFE realism: Blind CFO compensation reduces residual < 30 Hz & CQI in 0..15",
           fabsf(dr.cfo_res_hz) < 30.0f && dr.adc_sqnr_db > 30.0f && dr.csi_cqi >= 0 && dr.csi_cqi <= 15);
 
+    /* 11. 端到端双通道闭环: 6-bit 定点 LDPC + RAWCE 定点 -> PDSCH CRC24A/B 与 PDCCH CRC24C 双通过且 Cholesky L*L^H == R_nn */
+    {
+        NrCfg c; nr_default_cfg(&c);
+        c.snr_db = 18.0; c.mcs = 12; c.n_prb = 12; c.n_rx = 2; c.n_layers = 2;
+        c.ce_mode = NR_CE_LMMSE; c.ne_mode = NR_NE_NR_BB; c.eq_mode = MIMO_ALG_MMSE;
+        c.interf_inr_db = 10.0; c.interf_rb_start = 4; c.interf_rb_count = 4;
+        c.rawce_fixed = 1; c.ldpc_q_bits = 6; c.harq_mode = NR_HARQ_IR; c.max_retx = 4;
+        c.probe_sc = 53; /* 选定干扰 RB4 内的子载波 k=53 */
+        NrResult r; nr_run_avg(&c, NULL, 1, &r);
+        double r00_chk = (double)r.chol_l00 * (double)r.chol_l00;
+        CHECK("Closed-loop Fixed-Point: PDSCH CRC24A & PDCCH CRC24C both PASS + Cholesky L*L^H==R_nn",
+              r.crc_ok == 1 && r.bit_errors == 0 && r.pdcch_crc_ok == 1 && r.pdcch_bit_errors == 0 &&
+              fabs(r00_chk - (double)r.ne_rn00) / (r.ne_rn00 + 1e-6) < 0.02);
+        CHECK("Per-SC Probe: SC k=53 (RB4) captures complete step-by-step matrices & LLR trace",
+              r.sc_probe.valid == 1 && r.sc_probe.sc == 53 && r.sc_probe.rb == 4 &&
+              r.sc_probe.rb_has_intf == 1 && r.sc_probe.sc_cond_num >= 1.0f && r.sc_probe.chol_l00 > 0.0f);
+    }
+
+    /* 12. 极低 SNR 压力测试: PDCCH CRC24C 应真实失败且 FA Checker IBC > 10 */
+    {
+        NrCfg c; nr_default_cfg(&c);
+        c.snr_db = -8.0; c.mcs = 12; c.n_prb = 12; c.n_rx = 2; c.n_layers = 2;
+        NrResult r; nr_run_avg(&c, NULL, 1, &r);
+        CHECK("Low-SNR stress: PDCCH CRC24C fails realistically & FA Checker IBC > 10",
+              r.pdcch_crc_ok == 0 && r.pdcch_fa_ibc > 10);
+    }
+
     TEST_SUMMARY("test_nr_rx_algos");
 }

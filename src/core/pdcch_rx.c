@@ -157,3 +157,168 @@ int pdcch_fa_checker(const float *llr_n, const uint8_t *rebuild_bits,
     }
     return ibc;
 }
+
+#include <math.h>
+#include <stdlib.h>
+
+uint32_t pdcch_crc24c(const uint8_t *dci_bits, int a_len, uint16_t rnti) {
+    /* 3GPP TS 38.212 §5.1.2 CRC24C: 0x1B2B117, PDCCH 需先输入 24 个全 1 前缀 */
+    const uint32_t poly = 0x1B2B117u;
+    uint32_t reg = 0u;
+    for (int i = 0; i < 24; i++) {
+        uint32_t bit = 1u;
+        uint32_t msb = (reg >> 23) & 1u;
+        reg = ((reg << 1) | bit) & 0xFFFFFFu;
+        if (msb) reg ^= (poly & 0xFFFFFFu);
+    }
+    for (int i = 0; i < a_len; i++) {
+        uint32_t bit = (uint32_t)(dci_bits[i] & 1u);
+        uint32_t msb = (reg >> 23) & 1u;
+        reg = ((reg << 1) | bit) & 0xFFFFFFu;
+        if (msb) reg ^= (poly & 0xFFFFFFu);
+    }
+    for (int i = 0; i < 24; i++) {
+        uint32_t msb = (reg >> 23) & 1u;
+        reg = (reg << 1) & 0xFFFFFFu;
+        if (msb) reg ^= (poly & 0xFFFFFFu);
+    }
+    return reg ^ (uint32_t)rnti;
+}
+
+static void polar_build_frozen_mask(int N, int E, int K, PolarRmMode mode, uint8_t *frozen) {
+    int sub = N / 32;
+    uint8_t forced_frozen[512];
+    memset(forced_frozen, 0, sizeof(forced_frozen));
+    if (mode == POLAR_RM_PUNCTURE) {
+        for (int n = 0; n < N - E; n++) {
+            int addr = POLAR_PC[(32 * n) / N] * sub + (n % sub);
+            if (addr < N) forced_frozen[addr] = 1;
+        }
+    } else if (mode == POLAR_RM_SHORTEN) {
+        for (int n = E; n < N; n++) {
+            int addr = POLAR_PC[(32 * n) / N] * sub + (n % sub);
+            if (addr < N) forced_frozen[addr] = 1;
+        }
+    }
+    /* Polarization Weight (PW) 可靠度排序: W_i = sum_b bit(i,b) * 2^(b/4) */
+    double pw[512];
+    int idx[512];
+    int n_log = 0;
+    while ((1 << n_log) < N) n_log++;
+    for (int i = 0; i < N; i++) {
+        double w = 0.0;
+        for (int b = 0; b < n_log; b++) {
+            if ((i >> b) & 1) w += pow(2.0, 0.25 * (double)b);
+        }
+        pw[i] = forced_frozen[i] ? -1e9 : w;
+        idx[i] = i;
+    }
+    /* 按可靠度降序选出前 K 个信息比特位 */
+    for (int i = 0; i < N; i++) frozen[i] = 1;
+    for (int k = 0; k < K && k < N; k++) {
+        int best = k;
+        for (int j = k + 1; j < N; j++) {
+            if (pw[idx[j]] > pw[idx[best]]) best = j;
+        }
+        int tmp = idx[k]; idx[k] = idx[best]; idx[best] = tmp;
+        if (pw[idx[k]] > -1e8) frozen[idx[k]] = 0;
+    }
+}
+
+static void polar_butterfly_encode(const uint8_t *u, int N, uint8_t *c) {
+    memcpy(c, u, (size_t)N);
+    for (int step = 1; step < N; step <<= 1) {
+        for (int i = 0; i < N; i += (step << 1)) {
+            for (int j = 0; j < step; j++) {
+                c[i + j] ^= c[i + j + step];
+            }
+        }
+    }
+}
+
+PolarRmMode pdcch_polar_encode(const uint8_t *k_bits, int K, int E,
+                               uint8_t *code_n_out, uint8_t *rm_bits_out, int *N_out) {
+    int N = (E <= 128) ? 128 : ((E <= 256) ? 256 : 512);
+    if (N_out) *N_out = N;
+    int sub = N / 32;
+    PolarRmMode mode;
+    if (E >= N) mode = POLAR_RM_REPETITION;
+    else if (16 * K <= 7 * E) mode = POLAR_RM_PUNCTURE;
+    else mode = POLAR_RM_SHORTEN;
+
+    uint8_t frozen[512], u[512], c[512];
+    polar_build_frozen_mask(N, E, K, mode, frozen);
+    int pos = 0;
+    for (int i = 0; i < N; i++) u[i] = frozen[i] ? 0u : (pos < K ? (k_bits[pos++] & 1u) : 0u);
+    polar_butterfly_encode(u, N, c);
+    if (code_n_out) memcpy(code_n_out, c, (size_t)N);
+
+    /* 32 子块交织 + 速率匹配 (与 pdcch_polar_deratematch 严格互逆) */
+    if (rm_bits_out) {
+        if (mode == POLAR_RM_REPETITION) {
+            for (int i = 0; i < E; i++) {
+                int n = i % N;
+                int addr = POLAR_PC[(32 * n) / N] * sub + (n % sub);
+                rm_bits_out[i] = c[addr];
+            }
+        } else if (mode == POLAR_RM_PUNCTURE) {
+            for (int i = 0; i < E; i++) {
+                int n = i + N - E;
+                int addr = POLAR_PC[(32 * n) / N] * sub + (n % sub);
+                rm_bits_out[i] = c[addr];
+            }
+        } else {
+            for (int i = 0; i < E; i++) {
+                int addr = POLAR_PC[(32 * i) / N] * sub + (i % sub);
+                rm_bits_out[i] = c[addr];
+            }
+        }
+    }
+    return mode;
+}
+
+static inline float polar_f_minsum(float a, float b) {
+    float sa = (a >= 0.0f) ? 1.0f : -1.0f;
+    float sb = (b >= 0.0f) ? 1.0f : -1.0f;
+    float aa = fabsf(a), ab = fabsf(b);
+    return sa * sb * (aa < ab ? aa : ab);
+}
+
+static void polar_sc_rec(const float *llr, int len, int offset,
+                         const uint8_t *frozen, uint8_t *u_hat, uint8_t *beta) {
+    if (len <= 1) {
+        uint8_t b = frozen[offset] ? 0u : ((llr[0] < 0.0f) ? 1u : 0u);
+        u_hat[offset] = b;
+        beta[0] = b;
+        return;
+    }
+    int half = len >> 1;
+    float llr_l[256], llr_r[256];
+    uint8_t beta_l[256], beta_r[256];
+    for (int i = 0; i < half; i++) llr_l[i] = polar_f_minsum(llr[i], llr[i + half]);
+    polar_sc_rec(llr_l, half, offset, frozen, u_hat, beta_l);
+    for (int i = 0; i < half; i++) {
+        llr_r[i] = (beta_l[i] ? -llr[i] : llr[i]) + llr[i + half];
+    }
+    polar_sc_rec(llr_r, half, offset + half, frozen, u_hat, beta_r);
+    for (int i = 0; i < half; i++) {
+        beta[i] = beta_l[i] ^ beta_r[i];
+        beta[i + half] = beta_r[i];
+    }
+}
+
+void pdcch_polar_sc_decode(const float *llr_n, int N, int E, int K, PolarRmMode mode,
+                           uint8_t *k_hat_out, uint8_t *rebuild_code_n) {
+    if (N > 512) N = 512;
+    uint8_t frozen[512], u_hat[512], beta[512];
+    polar_build_frozen_mask(N, E, K, mode, frozen);
+    polar_sc_rec(llr_n, N, 0, frozen, u_hat, beta);
+    int pos = 0;
+    for (int i = 0; i < N && pos < K; i++) {
+        if (!frozen[i]) {
+            if (k_hat_out) k_hat_out[pos] = u_hat[i];
+            pos++;
+        }
+    }
+    if (rebuild_code_n) memcpy(rebuild_code_n, beta, (size_t)N);
+}

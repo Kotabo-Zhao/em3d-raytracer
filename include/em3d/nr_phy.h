@@ -66,6 +66,12 @@ typedef struct {
     int    ldpc_q_bits;    /* 0 = 浮点; >0 = 定点信道 LLR 位宽 (如 4/6/8 bit) */
     int    ldpc_q_frac;    /* 定点小数位宽 (默认 2) */
 
+    /* 真实射频/数字前端损伤与闭环补偿 (RF / DFE) */
+    double ue_speed_kmh;   /* UE 移动速度 (km/h), 产生真实多普勒频移 f_d = v*f_c/c */
+    double cfo_hz;         /* 载波频偏 CFO (Hz), 产生跨符号相位旋转与 ICI */
+    int    cfo_comp_en;    /* 1 = 启用 DM-RS 盲 CFO 估计与 NCO 补偿 */
+    int    adc_bits;       /* 0 = 浮点; 6/8/10/12 = 真实 ADC 定点量化位宽 */
+
     uint64_t seed;
 } NrCfg;
 
@@ -110,6 +116,24 @@ typedef struct {
     float  ne_rn00, ne_rn01_re, ne_rn01_im, ne_rn11; /* RB0 真实 2x2 噪声协方差 R_nn */
     float  ne_rho_off;     /* 非对角空间相关系数 |R01|/sqrt(R00*R11) */
     float  llr_min, llr_max, llr_mean_abs, llr_clip_pct; /* LLR 动态范围与定点截断率(%) */
+
+    /* 真实接收机全链路深度观测数据 (DFE / 时域 / 频域 / 均衡前 / 闭环 CSI) */
+    float  td_i[128], td_q[128];   /* 真实时域 OFDM 基带 I/Q 采样 (含多径/CFO/ADC量化) */
+    float  cp_corr[64];            /* 真实 CP 滑窗自相关定时同步峰曲线 (0..1) */
+    float  rx_psd_db[128];         /* 真实接收信号功率谱密度 PSD (dB) */
+    float  ce_cir_db[32];          /* DFT-RAWCE 时域 IFFT 脉冲响应功率谱 (dB) */
+    float  pre_eq_i[128], pre_eq_q[128]; /* 均衡前原始接收星座 I/Q */
+    float  sc_sinr_db[128];        /* 逐子载波后均衡有效 SINR (dB) */
+    float  grid_pwr[14 * 24];      /* 14符号 x 24PRB 时频资源栅格功率/状态图 */
+    float  papr_db;                /* 实测时域 OFDM 峰均比 PAPR (dB) */
+    float  doppler_hz;             /* 多普勒频移 f_d (Hz) */
+    float  cfo_est_hz;             /* 盲估计 CFO (Hz) */
+    float  cfo_res_hz;             /* 补偿后残余频偏 (Hz) */
+    float  adc_sqnr_db;            /* ADC 量化信噪比 SQNR (dB) */
+    float  adc_clip_pct;           /* ADC 削波饱和比例 (%) */
+    int    csi_cqi;                /* 闭环上报 3GPP 4-bit CQI (0..15) */
+    int    csi_ri;                 /* 闭环上报 Rank Indicator (1..2) */
+    int    csi_rec_mcs;            /* 推荐自适应调制编码 MCS */
 } NrResult;
 
 /* 默认配置 (30 kHz, 12 PRB, MCS 14, 1x1, LMMSE CE, Fused NE, MMSE EQ) */

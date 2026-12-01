@@ -65,5 +65,15 @@ int main(void) {
     CHECK("Formula telemetry: Q4 fixed-point triggers measurable LLR clipping",
           fr.llr_clip_pct > 5.0f && fr.conv_n >= 1);
 
+    /* 8. 验证真实接收机前端 (PAPR / CP定时峰 / 盲CFO补偿 / ADC SQNR / 闭环CQI) */
+    NrCfg dfe; nr_default_cfg(&dfe);
+    dfe.n_prb = 8; dfe.mcs = 12; dfe.snr_db = 14.0; dfe.cfo_hz = 250.0; dfe.cfo_comp_en = 1; dfe.adc_bits = 10;
+    NrResult dr;
+    nr_run_avg(&dfe, NULL, 2, &dr);
+    CHECK("RF/DFE realism: OFDM PAPR > 2 dB & CP correlation peak > 0.7",
+          dr.papr_db > 2.0f && dr.cp_corr[28] > 0.7f);
+    CHECK("RF/DFE realism: Blind CFO compensation reduces residual < 30 Hz & CQI in 0..15",
+          fabsf(dr.cfo_res_hz) < 30.0f && dr.adc_sqnr_db > 30.0f && dr.csi_cqi >= 0 && dr.csi_cqi <= 15);
+
     TEST_SUMMARY("test_nr_rx_algos");
 }

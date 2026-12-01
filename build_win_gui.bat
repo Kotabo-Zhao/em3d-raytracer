@@ -25,6 +25,6 @@ if errorlevel 1 (
   echo BUILD FAILED
   exit /b 1
 )
-echo [OK] Built build\em3d_cli.exe
-echo [OK] Next: python web_ui\server.py   then open http://127.0.0.1:8765
+echo [OK] Built build\em3d_cli.exe and build\em3d_server.exe
+echo [OK] Next: build\em3d_server.exe        then open http://127.0.0.1:8080/
 endlocal

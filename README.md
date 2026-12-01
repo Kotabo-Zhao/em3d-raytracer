@@ -16,8 +16,10 @@ make all
 # 2. 运行全部 4 套自动化单元测试（35 项物理与协议黄金向量断言）
 make test
 
-# 3. 启动重构后的跨平台人性化 Web 工作台 UI（浏览器打开 http://127.0.0.1:8765）
+# 3. 启动重构后的跨平台人性化 Web 工作台 UI
+#    纯 C11 内嵌 HTTP 服务, 默认 8080; 浏览器打开 http://127.0.0.1:8080/
 ./build/em3d_server
+#    换端口就带参数: ./build/em3d_server 8765
 
 # 4. 或一键运行全部 5 组命令行物理层对照实验并生成 CSV + 图表
 python3 labs/run_all_labs.py
@@ -30,7 +32,8 @@ python3 labs/run_all_labs.py
 | `include/em3d/` | 纯 C11 公共头文件（零 `<windows.h>`、`cir.h` 解耦契约、UTF-8 字符串） |
 | `src/core/` | 14 个核心计算模块：EM 射线追踪（`scene`/`curved`/`rt3`/`channel`/`models`/`interf`）+ 融合基带 基带（`rawce`/`ne_engine`/`mimo_rx`/`pdcch_rx`）+ 3GPP NR PHY（`nrldpc`/`nr_phy`/`phy_legacy`） |
 | `src/cli/` | 跨平台无头实验 CLI（`probe` / `nr-sweep` / `ce-compare` / `ne-color-demo` / `harq-compare` / `ldpc-quant` / `mimo-compare` / `pdcch-demo`） |
-| `web_ui/` | 全新跨平台人性化 Web 工作台（`server.py` 零依赖桥接原生 `em3d_cli` + 4 标签交互式前端 `index.html`） |
+| `src/server/` | 纯 C11 内嵌 HTTP 服务（WinSock/BSD socket 双栈），托管 `web_ui/` 并提供 `/api/e2e` 真实端到端链路 |
+| `web_ui/` | 全新跨平台人性化 Web 工作台（静态前端 `index.html`，由 `src/server/` 里的纯 C11 内嵌 HTTP 服务托管并调用真实 E2E 链路） |
 | `src/gui_win32/` | 原版 Windows OpenGL 3.3 GUI 源码归档隔离区 |
 | `tests/` | 4 套纯 C11 单元测试（`test_rt3_physics` / `test_nr_3gpp` / `test_nr_baseband` / `test_nr_rx_algos`） |
 | `labs/` | 5 组循序渐进的物理层与数字基带 IC 学习实验指南 + 一键跑数脚本 `run_all_labs.py` |

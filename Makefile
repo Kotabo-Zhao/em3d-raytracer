@@ -2,8 +2,21 @@ CC      ?= gcc
 CFLAGS  := -O2 -std=c11 -Wall -Wextra -Wno-unused-parameter -Iinclude -Isrc/core
 LDFLAGS := -lm
 
-UNAME_S := $(shell uname -s 2>/dev/null || echo Windows)
-ifeq ($(UNAME_S),Windows)
+# 平台检测：MSYS2 的 uname -s 返回 MINGW64_NT-10.0-* / MSYS_NT-*，
+# 从来不是 "Windows"，所以不能直接和 "Windows" 比字符串——否则 Windows 会
+# 落进 else 分支，拿到 -lpthread 而丢掉 -lws2_32，em3d_server 链接失败。
+OS_NAME := $(shell uname -s 2>/dev/null || echo Windows)
+ifneq (,$(findstring MINGW,$(OS_NAME)))
+    IS_WINDOWS := 1
+endif
+ifneq (,$(findstring MSYS,$(OS_NAME)))
+    IS_WINDOWS := 1
+endif
+ifeq ($(OS),Windows_NT)
+    IS_WINDOWS := 1
+endif
+
+ifeq ($(IS_WINDOWS),1)
     SRV_LDFLAGS := $(LDFLAGS) -lws2_32
 else
     LDFLAGS += -lpthread

@@ -1,0 +1,21 @@
+# 构建产物
+*.exe
+*.o
+*.obj
+*.dll
+*.pdb
+*.ilk
+*.exp
+*.lib
+
+# 编辑器 / 系统
+*.swp
+*~
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 临时与探测输出
+*.log
+*.png
+!docs/*.png

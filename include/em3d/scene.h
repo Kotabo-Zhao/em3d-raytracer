@@ -74,6 +74,13 @@ int  scene_hit(const Scene *s, V3 o, V3 d, float tmax, int skip,
                float *t_out, int *tri_out, V3 *n_out);
 int  scene_inside(const Scene *s, V3 p);
 
+/* 任意三维几何体与通用网格导入 (自动重建 BVH 加速结构) */
+void scene_rebuild_bvh(Scene *s);
+void scene_add_cylinder(Scene *s, float cx, float cy, float r, float h, int segs, int mat);
+void scene_add_sphere(Scene *s, float cx, float cy, float cz, float r, int stacks, int slices, int mat);
+void scene_add_cone(Scene *s, float cx, float cy, float r, float h, int segs, int mat);
+int  scene_load_obj(Scene *s, const char *path, int mat, float scale, V3 offset);
+
 #ifdef __cplusplus
 }
 #endif

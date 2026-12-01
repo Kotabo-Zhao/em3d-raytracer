@@ -2,7 +2,7 @@
 #define GFX_H
 
 #include "glcore.h"
-#include "math3.h"
+#include "em3d/math3.h"
 
 /* ---------- 着色器 ---------- */
 GLuint gfx_program(const char *vs_src, const char *fs_src);

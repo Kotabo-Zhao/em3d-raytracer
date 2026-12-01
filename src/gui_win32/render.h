@@ -2,8 +2,8 @@
 #define RENDER_H
 
 #include "gfx.h"
-#include "scene.h"
-#include "rt3.h"
+#include "em3d/scene.h"
+#include "em3d/rt3.h"
 
 typedef struct {
     float yaw, pitch;      /* 弧度; pitch 限制在 (0.05, 1.5) */

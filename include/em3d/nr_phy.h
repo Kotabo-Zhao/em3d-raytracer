@@ -91,6 +91,15 @@ typedef struct {
     float  const_q[256];   /* 真实均衡后 Q 路星座点 */
     double evm_pct;        /* 实测均衡后 EVM (%) */
     double post_sinr_db;   /* 实测均衡后有效 SINR (dB) */
+    /* 每环节可视化数组 (供原生 OpenGL 前端实时绘制) */
+    int    n_sc_vis;       /* 频域可视化子载波数 (<=128) */
+    float  h_true_mag[128];/* 真实信道 |H(f)| */
+    float  h_est_mag[128]; /* 估计信道 |H_hat(f)| */
+    unsigned char const_err[256]; /* 星座硬判决错误标记 */
+    float  llr_hist_x[24]; /* LDPC 输入 LLR 直方图中心 */
+    int    llr_hist_y[24]; /* LDPC 输入 LLR 直方图计数 */
+    int    conv_wts[32];   /* LDPC 迭代伴随式重量收敛曲线 */
+    int    conv_n;
 } NrResult;
 
 /* 默认配置 (30 kHz, 12 PRB, MCS 14, 1x1, LMMSE CE, Fused NE, MMSE EQ) */

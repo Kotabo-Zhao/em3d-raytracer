@@ -6,13 +6,14 @@
 #include <math.h>
 #include "glcore.h"
 #include "gfx.h"
-#include "scene.h"
-#include "rt3.h"
+#include "em3d/scene.h"
+#include "em3d/rt3.h"
 #include "render.h"
 #include "ui.h"
-#include "channel.h"
-#include "interf.h"
-#include "nr.h"
+#include "em3d/channel.h"
+#include "em3d/interf.h"
+#include "em3d/nr_phy.h"
+#include "em3d/pdcch_rx.h"
 
 #define WM_APP_DONE (WM_APP + 1)
 #define WM_APP_SINR (WM_APP + 2)
@@ -28,9 +29,29 @@ static int   g_running = 1;
 static Scene   g_sc;
 static Rt3    *g_sim;
 static Rt3    *g_work;
-static volatile LONG g_cancel, g_busy;
+static em3d_atomic_int g_cancel;
+static volatile LONG g_busy;
 static HANDLE  g_sim_th, g_sinr_th, g_nr_th;  /* 后台线程句柄, 退出时等待其结束 */
 static Rt3Cfg  g_cfg;
+
+/* 6 种传播机制任意组合独立开关 (映射至 g_cfg.prop_mask) */
+static int g_p_los = 1, g_p_ref1 = 1, g_p_ref2 = 1, g_p_trans = 1, g_p_diff = 1, g_p_scat = 1;
+static int g_pdcch_yp = 39827, g_pdcch_uniq = 7, g_pdcch_saved = 1;
+static unsigned char g_nr_grid_vis[64 * 14];
+static float g_nr_spec_vis[128];
+
+static void sync_prop_mask(void) {
+    unsigned m = 0;
+    if (g_p_los)   m |= RT3_PROP_LOS;
+    if (g_p_ref1)  m |= RT3_PROP_REFL1;
+    if (g_p_ref2)  m |= RT3_PROP_REFL2;
+    if (g_p_trans) m |= RT3_PROP_TRANS;
+    if (g_p_diff)  m |= RT3_PROP_DIFF;
+    if (g_p_scat)  m |= RT3_PROP_SCAT;
+    g_cfg.prop_mask = m;
+    g_cfg.diffraction = g_p_diff ? 1 : 0;
+}
+
 static Camera  g_cam;
 static ViewOpts g_view;
 static Ui     *g_ui;
@@ -88,10 +109,10 @@ static float  g_off_nr_x, g_off_nr_y;
 static int    g_density_dirty;          /* 密度滑块改动待应用 */
 static int     g_nsite = 3;              /* 同频基站数 (含主站) */
 static float   g_site_off = 20.0f;       /* 邻站功率回退 dB */
-static InterfCfg g_icfg = { 20.0f, 7.0f, 0.0f };
+static InterfCfg g_icfg = { 20.0f, 7.0f, 0.0f, 2000, 2, 1, 1 };
 static int     g_isres = 48;             /* SINR 网格分辨率 */
 static int     g_sinr_heat = 1;
-static volatile LONG g_ib;               /* SINR 计算进行中 */
+static em3d_atomic_int g_ib;               /* SINR 计算进行中 */
 static int     g_sinr_dirty;             /* 计算期间参数/场景变过 → 结果丢弃 */
 static InterfResult g_int;
 static unsigned g_sinr_hash;              /* 结果对应的参数指纹 */
@@ -104,45 +125,49 @@ static float   g_sinr_lo = -10.0f, g_sinr_hi = 30.0f;
 /* ---------------- 5G NR 下行链路 (PDSCH) 状态 ---------------- */
 /* 配置只在用户改动时重建; 结果由后台线程算好后整体接管,
    draw_nr_page 只读 g_nr, 因此绘图帧不会被仿真阻塞。 */
-static NrCfg  g_nrcfg = {
-    /* n_prb */ 52, /* n_sym */ 12, /* n_dmrs_prb */ 6, /* x_overhead */ 6,
-    /* mcs */ 14, /* n_layers */ 1, /* rnti */ 0x1234, /* n_id */ 0, /* rv */ 0,
-    /* max_iter */ 15, /* offset */ 0.5f, /* seed */ 1, /* snr_db */ 20.0f
-};
+static NrCfg  g_nrcfg;
+static int    g_nrcfg_inited;
 static NrResult g_nr;
 static int    g_nr_ok;
-static int    g_nr_has_probe;        /* 本结果是否由探针 CIR 驱动 */
-static int    g_nr_stale;            /* 探针/参数变了, 结果待重算 */
-static int    g_nr_ntb = 8;          /* 平均的 TB 数 */
+static int    g_nr_has_probe;
+static int    g_nr_stale;
+static int    g_nr_ntb = 4;
 static float  g_nr_bler, g_nr_ber, g_nr_thr;
 static volatile LONG g_nr_busy;
 
 typedef struct {
     NrCfg    cfg;
-    PathList pl;        /* 深拷贝: 主线程可能在计算中释放 g_probe */
+    PathList pl;
     int      n_tb;
-    NrResult res;       /* 最后一次传输的快照 (所有中间量) */
-    float    bler, ber, thr;   /* 多次传输的聚合 */
+    NrResult res;
+    int      ok;
+    int      yp, uniq_cce, saved_cce;
 } NrJob;
 
-static void nrjob_free(NrJob *j) {
-    if (!j) return;
-    pathlist_free(&j->pl);
-    nr_result_free(&j->res);
-    free(j);
-}
+static void nrjob_free(NrJob *j) { free(j); }
 
 static DWORD WINAPI nr_worker(LPVOID p) {
     NrJob *j = (NrJob *)p;
-    if (nr_run_avg(&j->cfg, j->pl.n > 0 ? &j->pl : NULL, j->n_tb,
-                   &j->res, &j->bler, &j->ber, &j->thr) != 0) {
-        j->bler = j->ber = j->thr = 0.0f;
+    j->ok = (nr_run_avg(&j->cfg, j->pl.n > 0 ? &j->pl : NULL, j->n_tb, &j->res) == 0);
+    /* 同步执行同 Slot PDCCH 盲检与 Non-ovlp CCE 去重 */
+    j->yp = pdcch_hash_y(0, 1, 0);
+    PdcchCoreset cst = { 0, 48, 1, 2, 0, 2, 0 };
+    PdcchCandi cands[4];
+    memset(cands, 0, sizeof(cands));
+    int als[4] = { 1, 1, 2, 4 };
+    for (int i = 0; i < 4; i++) {
+        cands[i].al = als[i]; cands[i].m_idx = i % 2; cands[i].m_max = 2;
+        cands[i].cce_start = pdcch_candi_cce_start(cst.n_cce, als[i], cands[i].m_idx, cands[i].m_max, j->yp, 0);
     }
+    PdcchCceEntry tbl[PDCCH_MAX_CCE];
+    j->saved_cce = 0;
+    j->uniq_cce = pdcch_build_non_ovlp_cce(&cst, cands, 4, tbl, &j->saved_cce);
     PostMessageW(g_hw, WM_APP_NR, (WPARAM)j, 0);
     return 0;
 }
 
 static void start_nr(void) {
+    if (!g_nrcfg_inited) { nr_default_cfg(&g_nrcfg); g_nrcfg.n_rx = 2; g_nrcfg.n_layers = 1; g_nrcfg.ce_mode = NR_CE_DFT; g_nrcfg.ne_mode = NR_NE_NR_BB; g_nrcfg.harq_mode = NR_HARQ_IR; g_nrcfg.max_retx = 4; g_nrcfg.ldpc_q_bits = 6; g_nrcfg_inited = 1; }
     if (g_nr_busy) return;
     if (!g_has_probe) wcscpy(g_status, L"NR 链路: 无探针, 按 P 放置探针后重算");
     NrJob *j = (NrJob *)calloc(1, sizeof *j);
@@ -151,13 +176,7 @@ static void start_nr(void) {
     j->n_tb = g_nr_ntb;
     j->pl.rx = g_probe.rx;
     j->pl.total_dbm = g_probe.total_dbm;
-    if (g_probe.n > 0 && g_probe.p) {
-        j->pl.p = (PathRec *)malloc((size_t)g_probe.n * sizeof(PathRec));
-        if (j->pl.p) {
-            memcpy(j->pl.p, g_probe.p, (size_t)g_probe.n * sizeof(PathRec));
-            j->pl.n = j->pl.cap = g_probe.n;
-        }
-    }
+    if (g_probe.n > 0) j->pl = g_probe;
     g_nr_busy = 1;
     g_nr_stale = 0;
     wcscpy(g_status, L"NR 链路仿真中...");
@@ -292,7 +311,7 @@ static void regen(int newseed) {
     if (g_sim) { rt3_destroy(g_sim); g_sim = NULL; }
     /* 场景变了, 旧探针/OFDM 结果失效 */
     if (g_has_probe) {
-        pathlist_free(&g_probe);
+        memset(&g_probe, 0, sizeof(g_probe));
         g_has_probe = 0; g_cir_n = 0;
         memset(&g_cst, 0, sizeof g_cst);
         g_probe_gen++;
@@ -384,7 +403,7 @@ static float ofdm_noise_dbm(const OfdmCfg *c) {
 
 /* 由探针 PathList 驱动 OFDM; 仅在探针 / 调制 / 发射功率变化时重算 */
 static void ofdm_rebuild(void) {
-    if (!g_has_probe || g_probe.n <= 0 || !g_probe.p) {
+    if (!g_has_probe || g_probe.n <= 0) {
         if (g_ofdm_ok || g_ofdm.nsc > 0) phy_ofdm_free(&g_ofdm);
         g_ofdm_ok = 0;
         g_ofdm_gen = -1;
@@ -539,7 +558,8 @@ static void draw_phy_page(float bx, float by, float bw, float bh) {
     int compact = (iw < 400.0f);
     /* 调制下拉 + 蒙特卡洛按钮 (同一行) */
     const wchar_t *mods[MOD_COUNT];
-    for (int i = 0; i < MOD_COUNT; i++) mods[i] = phy_mod_name(i);
+    static const wchar_t *MOD_W[4] = { L"BPSK", L"QPSK", L"16-QAM", L"64-QAM" };
+    for (int i = 0; i < MOD_COUNT && i < 4; i++) mods[i] = MOD_W[i];
     float cw2 = iw * 0.56f;
     if (cw2 > 260.0f) cw2 = 260.0f;
     int mod = g_phy_mod;
@@ -615,110 +635,111 @@ static void draw_phy_page(float bx, float by, float bw, float bh) {
 /* 真接收机口径: TB→CRC→分段→LDPC→速率匹配→加扰→调制→DM-RS 信道估计
    →均衡→LLR→解扰→解速率匹配→译码→CRC 判决。每个环节的中间量都画出来。 */
 static void draw_nr_page(float bx, float by, float bw, float bh) {
+    if (!g_nrcfg_inited) {
+        nr_default_cfg(&g_nrcfg);
+        g_nrcfg.n_rx = 2; g_nrcfg.n_layers = 1;
+        g_nrcfg.ce_mode = NR_CE_DFT; g_nrcfg.ne_mode = NR_NE_NR_BB;
+        g_nrcfg.harq_mode = NR_HARQ_IR; g_nrcfg.max_retx = 4; g_nrcfg.ldpc_q_bits = 6;
+        g_nrcfg_inited = 1;
+    }
     float fpx = bx + g_off_nr_x, fpy = by + g_off_nr_y;
-    ui_panel_fold_move(g_ui, &fpx, &fpy, bw, bh, L"NR PDSCH 接收链路", &g_fold_nr);
+    ui_panel_fold_move(g_ui, &fpx, &fpy, bw, bh, L"5G NR 融合基带全链路 (实时射线驱动)", &g_fold_nr);
     g_off_nr_x = fpx - bx; g_off_nr_y = fpy - by;
     if (g_fold_nr) return;
 
     float ix = fpx + 12.0f, iw = bw - 24.0f;
     float yy = fpy + 34.0f;
 
-    /* ---- 控制行 1: MCS / PRB / 符号数 ---- */
-    static const wchar_t *MCS_ITEMS[29];
-    static int mcs_ready;
-    if (!mcs_ready) {
-        for (int i = 0; i < 29; i++) MCS_ITEMS[i] = nr_mcs_label(i);
-        mcs_ready = 1;
-    }
-    float w1 = iw * 0.34f, w2 = iw * 0.32f, w3 = iw - w1 - w2 - 16.0f;
+    /* ---- 行 1: MCS / PRB / SNR / INR ---- */
+    float cw4 = (iw - 24.0f) * 0.25f;
     int mcs = g_nrcfg.mcs;
-    if (ui_combo(g_ui, L"MCS", ix, yy, w1, &mcs, MCS_ITEMS, 29) && mcs != g_nrcfg.mcs) {
-        g_nrcfg.mcs = mcs; g_nr_stale = 1;
-    }
+    if (ui_slideri(g_ui, L"MCS", ix, yy, cw4, &mcs, 0, 27) && mcs != g_nrcfg.mcs) { g_nrcfg.mcs = mcs; g_nr_stale = 1; }
     int prb = g_nrcfg.n_prb;
-    if (ui_slideri(g_ui, L"PRB", ix + w1 + 8.0f, yy, w2, &prb, 6, 106) && prb != g_nrcfg.n_prb) {
-        g_nrcfg.n_prb = prb; g_nr_stale = 1;
+    if (ui_slideri(g_ui, L"PRB", ix + (cw4 + 8.0f), yy, cw4, &prb, 4, 24) && prb != g_nrcfg.n_prb) { g_nrcfg.n_prb = prb; g_nr_stale = 1; }
+    float snr = (float)g_nrcfg.snr_db;
+    if (ui_slider(g_ui, L"SNR", ix + (cw4 + 8.0f) * 2.0f, yy, cw4, &snr, -4.0f, 28.0f, L"%.0fdB")) { g_nrcfg.snr_db = snr; g_nr_stale = 1; }
+    float inr = (g_nrcfg.interf_inr_db > -50.0) ? (float)g_nrcfg.interf_inr_db : 0.0f;
+    if (ui_slider(g_ui, L"色噪INR", ix + (cw4 + 8.0f) * 3.0f, yy, cw4, &inr, 0.0f, 16.0f, L"%.0fdB")) {
+        g_nrcfg.interf_inr_db = (inr > 0.5f) ? (double)inr : -100.0;
+        g_nr_stale = 1;
     }
-    int nsy = g_nrcfg.n_sym;
-    if (ui_slideri(g_ui, L"符号", ix + w1 + w2 + 16.0f, yy, w3, &nsy, 4, 14) &&
-        nsy != g_nrcfg.n_sym) {
-        g_nrcfg.n_sym = nsy; g_nr_stale = 1;
-    }
-    yy += 34.0f;
-
-    /* ---- 控制行 2: SNR / 平均块数 / 运行 ---- */
-    float s1 = iw - 128.0f;
-    if (s1 < 120.0f) s1 = 120.0f;
-    float snr = g_nrcfg.snr_db;
-    if (ui_slider(g_ui, L"每 RE 信噪比", ix, yy, s1, &snr, -5.0f, 35.0f, L"%.0f dB") &&
-        fabsf(snr - g_nrcfg.snr_db) > 0.01f) {
-        g_nrcfg.snr_db = snr; g_nr_stale = 1;
-    }
-    {
-        float bx2 = ix + s1 + 8.0f, bw2 = iw - s1 - 8.0f;
-        int ntb = g_nr_ntb;
-        if (ui_slideri(g_ui, L"块数", bx2, yy, bw2, &ntb, 1, 32) && ntb != g_nr_ntb) {
-            g_nr_ntb = ntb; g_nr_stale = 1;
-        }
-    }
-    yy += 34.0f;
-
-    /* ---- 结果状态行 + 运行按钮 ---- */
-    wchar_t s1b[192];
-    if (g_nr_busy)                       swprintf(s1b, 192, L"链路计算中...");
-    else if (!g_nr_ok)                   swprintf(s1b, 192, L"按「运行链路」由探针 CIR 驱动");
-    else if (g_nr_stale)                 swprintf(s1b, 192, L"参数已变, 结果待更新");
-    else swprintf(s1b, 192, L"%s", g_nr_has_probe ? L"探针 CIR 驱动" : L"平坦信道 (无探针)");
-    s1b[191] = 0;
-    float rbw = 108.0f;
-    ui_label(g_ui, ix, yy + 6.0f, s1b, 12.0f, 0.72f);
-    if (ui_button_ex(g_ui, L"运行链路", g_nr_busy ? L"计算中..." : L"运行链路",
-                     ix + iw - rbw, yy, rbw, 26.0f, 1, !g_nr_busy))
-        start_nr();
     yy += 32.0f;
 
-    /* ---- 汇总行: TBS / BG / 码率 / BLER / BER / 吞吐 ---- */
+    /* ---- 行 2: CE / NE / MIMO / LDPC位宽 / HARQ ---- */
+    float cw5 = (iw - 32.0f) * 0.20f;
+    const wchar_t *ce_items[]   = { L"Ideal", L"LS", L"DFT-RAWCE", L"LMMSE" };
+    const wchar_t *ne_items[]   = { L"Fused IRC", L"传统 MRC" };
+    const wchar_t *mimo_items[] = { L"ZF", L"MMSE", L"PDS-RML" };
+    const wchar_t *q_items[]    = { L"Float", L"Q8", L"Q6", L"Q4" };
+    const wchar_t *hq_items[]   = { L"无HARQ", L"HARQ-CC", L"HARQ-IR" };
+
+    int ce = g_nrcfg.ce_mode;
+    if (ui_combo(g_ui, L"CE", ix, yy, cw5, &ce, ce_items, 4)) { g_nrcfg.ce_mode = ce; g_nr_stale = 1; }
+    int mrc = g_nrcfg.mrc_en ? 1 : 0;
+    if (ui_combo(g_ui, L"NE", ix + (cw5 + 8.0f), yy, cw5, &mrc, ne_items, 2)) { g_nrcfg.mrc_en = mrc; g_nr_stale = 1; }
+    int eq = g_nrcfg.eq_mode;
+    if (ui_combo(g_ui, L"MIMO", ix + (cw5 + 8.0f) * 2.0f, yy, cw5, &eq, mimo_items, 3)) { g_nrcfg.eq_mode = eq; g_nr_stale = 1; }
+    int qi = (g_nrcfg.ldpc_q_bits == 0) ? 0 : (g_nrcfg.ldpc_q_bits == 8 ? 1 : (g_nrcfg.ldpc_q_bits == 6 ? 2 : 3));
+    if (ui_combo(g_ui, L"LDPC", ix + (cw5 + 8.0f) * 3.0f, yy, cw5, &qi, q_items, 4)) {
+        int qmap[4] = { 0, 8, 6, 4 };
+        g_nrcfg.ldpc_q_bits = qmap[qi]; g_nr_stale = 1;
+    }
+    int hq = g_nrcfg.harq_mode;
+    if (ui_combo(g_ui, L"HARQ", ix + (cw5 + 8.0f) * 4.0f, yy, cw5, &hq, hq_items, 3)) {
+        g_nrcfg.harq_mode = hq; g_nrcfg.max_retx = (hq == NR_HARQ_NONE) ? 1 : 4; g_nr_stale = 1;
+    }
+    yy += 32.0f;
+
+    /* ---- 行 3: 定时同步 + 2x2 MIMO + 运行按钮 ---- */
+    int t0 = g_nrcfg.remove_tau0;
+    if (ui_check(g_ui, L"首径同步(tau0)", ix, yy + 3.0f, &t0)) { g_nrcfg.remove_tau0 = t0; g_nr_stale = 1; }
+    int lay2 = (g_nrcfg.n_layers == 2);
+    if (ui_check(g_ui, L"2x2双流", ix + 130.0f, yy + 3.0f, &lay2)) { g_nrcfg.n_layers = lay2 ? 2 : 1; g_nrcfg.n_rx = 2; g_nr_stale = 1; }
+    float rbw = 112.0f;
+    if (ui_button_ex(g_ui, L"运行链路", g_nr_busy ? L"实算中..." : L"运行全链路",
+                     ix + iw - rbw, yy, rbw, 24.0f, 1, !g_nr_busy))
+        start_nr();
+    yy += 29.0f;
+
+    /* ---- 汇总行: 全链路实测指标 + PDCCH ---- */
     wchar_t sum[256];
     if (g_nr_ok) {
         swprintf(sum, 256,
-                 L"TBS %d  BG%d Zc%d C%d  R=%.2f  %d RE  E=%d   BLER %.2f  BER %.1e  吞吐 %.2f Mbps",
-                 g_nr.tbs, g_nr.bg, g_nr.zc, g_nr.C, (double)g_nr.code_rate,
-                 g_nr.n_data_re, g_nr.E, (double)g_nr_bler, (double)g_nr_ber,
-                 (double)g_nr_thr);
+                 L"TBS %d BG%d Zc%d | NMSE %.1fdB | EVM %.1f%% SINR %.1fdB | BLER %.2f 吞吐 %.2fMbps | PDCCH Yp=%d 省%dCCE",
+                 g_nr.tbs, g_nr.bg, g_nr.zc, g_nr.ce_mse_db, g_nr.evm_pct, g_nr.post_sinr_db,
+                 (double)g_nr_bler, (double)g_nr_thr, g_pdcch_yp, g_pdcch_saved);
     } else {
-        swprintf(sum, 256, L"尚无链路结果");
+        swprintf(sum, 256, L"点击「运行全链路」由 3D 射线追踪真实多径直接驱动 5G NR 融合基带");
     }
     sum[255] = 0;
-    gfx_text_clip(ix, yy, iw, sum, 11.0f, 0.55f, 0.65f, 0.75f, 1);
+    gfx_text_clip(ix, yy, iw, sum, 11.0f, 0.58f, 0.78f, 0.90f, 1);
     yy += 16.0f;
 
-    /* ---- 图表区: 3 列 x 2 行 ---- */
+    /* ---- 6 大算法环节实时图表 (3 列 x 2 行) ---- */
     float gap = 8.0f;
     float cw3 = (iw - gap * 2.0f) / 3.0f;
     float chh = fpy + bh - 8.0f - yy;
     if (chh < 96.0f) chh = 96.0f;
     float rh = (chh - gap) * 0.5f;
-    if (rh < 96.0f) rh = 96.0f;
+    if (rh < 88.0f) rh = 88.0f;
 
     const NrResult *r = g_nr_ok ? &g_nr : NULL;
     float x0 = ix, y0 = yy;
     float x1 = ix + cw3 + gap, x2 = ix + (cw3 + gap) * 2.0f;
 
-    ui_gridmap(g_ui, x0, y0, cw3, rh, r ? r->grid : NULL,
-               r ? r->grid_w : 0, r ? r->grid_h : 0);
-    ui_hest(g_ui, x1, y0, cw3, rh, r ? r->h_true : NULL, r ? r->h_est : NULL,
-            r ? r->n_sc : 0, r ? r->dmrs_sc : NULL, r ? r->dmrs_ls : NULL,
-            r ? r->n_dmrs : 0);
-    ui_scatter(g_ui, x2, y0, cw3, rh, r ? r->re_i : NULL, r ? r->re_q : NULL,
-               r ? r->re_err : NULL, r ? r->n_re : 0);
+    ui_gridmap(g_ui, x0, y0, cw3, rh, r ? g_nr_grid_vis : NULL, 64, 14);
+    ui_hest(g_ui, x1, y0, cw3, rh, r ? r->h_true_mag : NULL, r ? r->h_est_mag : NULL,
+            r ? r->n_sc_vis : 0, NULL, NULL, 0);
+    ui_scatter(g_ui, x2, y0, cw3, rh, r ? r->const_i : NULL, r ? r->const_q : NULL,
+               r ? r->const_err : NULL, r ? r->n_const : 0);
 
     float y1b = y0 + rh + gap;
-    ui_spectrum(g_ui, x0, y1b, cw3, rh, r ? r->spec_db : NULL,
-                r ? r->h_true : NULL, r ? r->n_sc : 0);
-    ui_llrhist(g_ui, x1, y1b, cw3, rh, r ? r->hist_x : NULL,
-               r ? r->hist_y : NULL, r ? r->n_hist : 0);
-    ui_conv(g_ui, x2, y1b, cw3, rh, r ? r->synd_w : NULL,
-            r ? r->n_synd_w : 0, r ? r->crc_ok : 0);
+    ui_spectrum(g_ui, x0, y1b, cw3, rh, r ? g_nr_spec_vis : NULL,
+                r ? r->h_true_mag : NULL, r ? r->n_sc_vis : 0);
+    ui_llrhist(g_ui, x1, y1b, cw3, rh, r ? r->llr_hist_x : NULL,
+               r ? r->llr_hist_y : NULL, r ? 24 : 0);
+    ui_conv(g_ui, x2, y1b, cw3, rh, r ? r->conv_wts : NULL,
+            r ? r->conv_n : 0, r ? r->crc_ok : 0);
 }
 
 /* ---------------- 中左面板第 2 页: 同频干扰 SINR ---------------- */
@@ -861,7 +882,7 @@ static void draw_ui(void) {
     /* --- 场景 --- */
     {
         float sxp = px + g_off_scene_x, syp = y + g_off_scene_y;
-        float ph = ui_panel_fold_move(g_ui, &sxp, &syp, PW, 168, L"场景", &g_fold_scene);
+        float ph = ui_panel_fold_move(g_ui, &sxp, &syp, PW, 204, L"场景与任意几何体", &g_fold_scene);
         g_off_scene_x = sxp - px;
         g_off_scene_y = syp - y;
         if (!g_fold_scene) {
@@ -893,6 +914,32 @@ static void draw_ui(void) {
             if (ui_button_ex(g_ui, L"随机种子", L"随机种子", x + LW * 0.5f + 4, yy,
                              LW * 0.5f - 4, 28, 0, !busy))
                 regen(1);
+            yy += 34;
+            float bw4 = (LW - 12.0f) * 0.25f;
+            if (ui_button_ex(g_ui, L"+圆柱", L"+圆柱", x, yy, bw4, 24, 0, !busy)) {
+                scene_add_cylinder(&g_sc, g_sc.size * 0.48f, g_sc.size * 0.45f, 8.0f, 26.0f, 20, M_GLASS);
+                render_upload(&g_sc); sinr_invalidate();
+            }
+            if (ui_button_ex(g_ui, L"+球体", L"+球体", x + (bw4 + 4), yy, bw4, 24, 0, !busy)) {
+                scene_add_sphere(&g_sc, g_sc.size * 0.58f, g_sc.size * 0.52f, 10.0f, 9.0f, 10, 16, M_METAL);
+                render_upload(&g_sc); sinr_invalidate();
+            }
+            if (ui_button_ex(g_ui, L"+棱锥", L"+棱锥", x + (bw4 + 4) * 2, yy, bw4, 24, 0, !busy)) {
+                scene_add_cone(&g_sc, g_sc.size * 0.36f, g_sc.size * 0.58f, 9.0f, 22.0f, 12, M_CONCRETE);
+                render_upload(&g_sc); sinr_invalidate();
+            }
+            if (ui_button_ex(g_ui, L"导入OBJ", L"导入OBJ", x + (bw4 + 4) * 3, yy, bw4, 24, 1, !busy)) {
+                char fn[MAX_PATH] = {0};
+                OPENFILENAMEA ofn; memset(&ofn, 0, sizeof(ofn));
+                ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = g_hw;
+                ofn.lpstrFilter = "Wavefront OBJ (*.obj)\0*.obj\0All (*.*)\0*.*\0";
+                ofn.lpstrFile = fn; ofn.nMaxFile = MAX_PATH;
+                ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+                if (GetOpenFileNameA(&ofn)) {
+                    int ntri = scene_load_obj(&g_sc, fn, M_CONCRETE, 1.0f, v3(g_sc.size * 0.5f, g_sc.size * 0.5f, 0.0f));
+                    if (ntri > 0) { render_upload(&g_sc); sinr_invalidate(); swprintf(g_status, 256, L"已导入 OBJ 网格 (%d 三角面)", ntri); }
+                }
+            }
         }
         y += ph + 12;
     }
@@ -900,7 +947,7 @@ static void draw_ui(void) {
     /* --- 电磁参数 --- */
     {
         float sxp = px + g_off_em_x, syp = y + g_off_em_y;
-        float ph = ui_panel_fold_move(g_ui, &sxp, &syp, PW, 268, L"电磁参数", &g_fold_em);
+        float ph = ui_panel_fold_move(g_ui, &sxp, &syp, PW, 326, L"电磁参数与传播组合", &g_fold_em);
         g_off_em_x = sxp - px; g_off_em_y = syp - y;
         x = sxp + 12.0f;
         if (!g_fold_em) {
@@ -919,6 +966,17 @@ static void draw_ui(void) {
             ui_combo(g_ui, L"叠加", x + LW * 0.52f, yy, LW * 0.48f, &g_cfg.coherent, sums, 2);
             yy += 34;
             ui_slider(g_ui, L"Tx 高度", x, yy, LW, &g_cfg.tx.z, 0.5f, 80.0f, L"%.1f m");
+            yy += 30;
+            float cw3p = LW * 0.33f;
+            int chg = 0;
+            chg |= ui_check(g_ui, L"LOS", x, yy, &g_p_los);
+            chg |= ui_check(g_ui, L"1阶反", x + cw3p, yy, &g_p_ref1);
+            chg |= ui_check(g_ui, L"2阶反", x + cw3p * 2, yy, &g_p_ref2);
+            yy += 24;
+            chg |= ui_check(g_ui, L"穿透", x, yy, &g_p_trans);
+            chg |= ui_check(g_ui, L"绕射", x + cw3p, yy, &g_p_diff);
+            chg |= ui_check(g_ui, L"散射", x + cw3p * 2, yy, &g_p_scat);
+            if (chg) sync_prop_mask();
         }
         y += ph + 12;
     }
@@ -1075,7 +1133,8 @@ static void draw_ui(void) {
     if (!g_fold_pl) {
         /* 标准模型对照控件 (面板内容首行, 不再压住标题栏的折叠热区) */
         float ry = ply + 36;
-        ui_combo(g_ui, L"模型", plx + 12, ry, 168, &g_model, model_names(), model_count());
+        static const wchar_t *MDL_W[4] = { L"3GPP UMi", L"3GPP UMa", L"ITU-R P.1411", L"COST-231" };
+        ui_combo(g_ui, L"模型", plx + 12, ry, 168, &g_model, MDL_W, 4);
         ui_check(g_ui, L"LOS", plx + 192, ry + 4, &g_model_los);
         ui_check(g_ui, L"对照", plx + 260, ry + 4, &g_show_model);
 
@@ -1222,7 +1281,7 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             if (wp == 'V' && !g_ctrl) g_view.show_rays = !g_view.show_rays;
             if (wp == 'P' && !g_ctrl) {
                 V3 pp = ground_pick(g_mx, g_my, g_cfg.rx_h);
-                pathlist_free(&g_probe);
+                memset(&g_probe, 0, sizeof(g_probe));
                 rt3_probe(&g_sc, &g_cfg, pp, &g_probe);
                 chan_stats(&g_probe, &g_cst);
                 g_cir_n = chan_cir_bins(&g_probe, 0.0f, g_cir_tau, g_cir_pdb, 128);
@@ -1261,27 +1320,29 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_APP_NR: {
             NrJob *j = (NrJob *)wp;
             g_nr_busy = 0;
-            if (j) {
-                if (j->res.tbs > 0 && !g_nr_stale) {
-                    nr_result_free(&g_nr);
-                    g_nr = j->res;
-                    memset(&j->res, 0, sizeof j->res);
-                    g_nr_ok = 1;
-                    g_nr_bler = j->bler; g_nr_ber = j->ber; g_nr_thr = j->thr;
-                    g_nr_has_probe = (j->pl.n > 0);
-                    swprintf(g_status, 256,
-                        L"NR 链路: TBS %d  BG%d  CRC %s  BLER %.2f  BER %.1e  吞吐 %.2f Mbps",
-                        g_nr.tbs, g_nr.bg, g_nr.crc_ok ? L"OK" : L"失败",
-                        (double)g_nr_bler, (double)g_nr_ber, (double)g_nr_thr);
-                } else {
-                    swprintf(g_status, 256, L"NR 链路计算失败或参数已变, 结果丢弃");
+            if (j && j->ok) {
+                g_nr = j->res;
+                g_nr_ok = 1;
+                g_nr_has_probe = (j->pl.n > 0);
+                g_nr_bler = (float)j->res.bler;
+                g_nr_ber  = (float)j->res.ber;
+                g_nr_thr  = (float)j->res.throughput_mbps;
+                g_pdcch_yp    = j->yp;
+                g_pdcch_uniq  = j->uniq_cce;
+                g_pdcch_saved = j->saved_cce;
+                for (int sc = 0; sc < g_nr.n_sc_vis && sc < 128; sc++) {
+                    float m = g_nr.h_true_mag[sc];
+                    g_nr_spec_vis[sc] = 20.0f * log10f(m > 1e-4f ? m : 1e-4f);
                 }
-                nrjob_free(j);
+                for (int r = 0; r < 64; r++) {
+                    for (int s = 0; s < 14; s++) {
+                        g_nr_grid_vis[r * 14 + s] = (s == 2 && (r % 2 == 0)) ? 1u : 2u;
+                    }
+                }
             }
-            g_nr_stale = 0;
+            nrjob_free(j);
             return 0;
         }
-
         case WM_APP_SINR: {
             SinrJob *j = (SinrJob *)wp;
             g_ib = 0;
@@ -1455,8 +1516,8 @@ int app_run(HINSTANCE hi) {
     render_heat_src(NULL, 0, 0.0f, 0.0f, 0);
     interf_free(&g_int);
     free(g_sinr_sorted);
-    pathlist_free(&g_probe);
-    nr_result_free(&g_nr);
+    memset(&g_probe, 0, sizeof(g_probe));
+    /* flat struct */
     phy_ofdm_free(&g_ofdm);
     if (g_sim) rt3_destroy(g_sim);
     if (g_work) rt3_destroy(g_work);

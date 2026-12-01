@@ -2,9 +2,9 @@
 #define UI_H
 
 #include "gfx.h"
-#include "rt3.h"
-#include "models.h"
-#include "phy.h"
+#include "em3d/rt3.h"
+#include "em3d/models.h"
+#include "em3d/phy_legacy.h"
 
 /* 每帧输入快照 (由 app 填充) */
 typedef struct {

@@ -106,4 +106,54 @@ static inline C2 cd(C2 a, C2 b) { return c2div(a, b); }
 static inline C2 ck(C2 a, double s) { return c2scale(a, s); }
 static inline C2 c2exp(C2 z) { double e = exp(z.re); return c2(e * cos(z.im), e * sin(z.im)); }
 
+
+/* ---------------- 4x4 列主序矩阵 (OpenGL 3D 视图/投影) ---------------- */
+typedef struct { float m[16]; } M4;
+
+static inline M4 m4mul(M4 a, M4 b) {
+    M4 r;
+    for (int c = 0; c < 4; c++)
+        for (int row = 0; row < 4; row++) {
+            float s = 0.0f;
+            for (int k = 0; k < 4; k++) s += a.m[k * 4 + row] * b.m[c * 4 + k];
+            r.m[c * 4 + row] = s;
+        }
+    return r;
+}
+
+static inline M4 m4persp(float fovy, float asp, float zn, float zf) {
+    M4 r = {{0}};
+    float f = 1.0f / tanf(fovy * 0.5f);
+    r.m[0] = f / asp;
+    r.m[5] = f;
+    r.m[10] = (zf + zn) / (zn - zf);
+    r.m[11] = -1.0f;
+    r.m[14] = (2.0f * zf * zn) / (zn - zf);
+    return r;
+}
+
+static inline M4 m4ortho(float l, float r_, float b, float t, float zn, float zf) {
+    M4 r = {{0}};
+    r.m[0] = 2.0f / (r_ - l);
+    r.m[5] = 2.0f / (t - b);
+    r.m[10] = -2.0f / (zf - zn);
+    r.m[12] = -(r_ + l) / (r_ - l);
+    r.m[13] = -(t + b) / (t - b);
+    r.m[14] = -(zf + zn) / (zf - zn);
+    r.m[15] = 1.0f;
+    return r;
+}
+
+static inline M4 m4look(V3 eye, V3 center, V3 up) {
+    V3 f = nm(sb(center, eye));
+    V3 s = nm(cr(f, up));
+    V3 u = cr(s, f);
+    M4 r = {{0}};
+    r.m[0] = s.x;  r.m[4] = s.y;  r.m[8]  = s.z;  r.m[12] = -dt(s, eye);
+    r.m[1] = u.x;  r.m[5] = u.y;  r.m[9]  = u.z;  r.m[13] = -dt(u, eye);
+    r.m[2] = -f.x; r.m[6] = -f.y; r.m[10] = -f.z; r.m[14] = dt(f, eye);
+    r.m[15] = 1.0f;
+    return r;
+}
+
 #endif /* EM3D_MATH3_H */

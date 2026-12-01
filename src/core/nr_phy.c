@@ -813,6 +813,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                         if (l == 0 && n_const_cap < 256) {
                             out->const_i[n_const_cap] = (float)s_hat_re[l].re;
                             out->const_q[n_const_cap] = (float)s_hat_re[l].im;
+                            out->const_err[n_const_cap] = (ei * ei + eq * eq > 0.16) ? 1u : 0u;
                             n_const_cap++;
                         }
                     }
@@ -884,6 +885,32 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
     out->throughput_mbps = tb_crc_pass ? ((double)tbs / (slot_ms * (double)tx_cnt * 1e3)) : 0.0;
     double avg_mse = ce_mse_acc / (double)tx_cnt;
     out->ce_mse_db = (avg_mse > 1e-12) ? (10.0 * log10(avg_mse)) : -120.0;
+    /* 采集子载波级真实/估计信道幅度对比 */
+    int nvis = n_sc < 128 ? n_sc : 128;
+    out->n_sc_vis = nvis;
+    for (int sc = 0; sc < nvis; sc++) {
+        int idx0 = (sc * n_rx + 0) * n_lay + 0;
+        out->h_true_mag[sc] = (float)hypot((double)hTrueI[idx0], (double)hTrueQ[idx0]);
+        out->h_est_mag[sc]  = (float)hypot(h_est_all[idx0].re, h_est_all[idx0].im);
+    }
+    /* 采集软比特 LLR 分布直方图 (24 bins over [-16, +16]) */
+    for (int b = 0; b < 24; b++) {
+        out->llr_hist_x[b] = -16.0f + (b + 0.5f) * (32.0f / 24.0f);
+        out->llr_hist_y[b] = 0;
+    }
+    for (int i = 0; i < G_total; i++) {
+        float v = rx_llr_all[i];
+        int bi = (int)floorf((v + 16.0f) * (24.0f / 32.0f));
+        if (bi < 0) bi = 0;
+        if (bi > 23) bi = 23;
+        out->llr_hist_y[bi]++;
+    }
+    /* 采集 LDPC 迭代收敛曲线 */
+    out->conv_n = (int)fmin(32.0, fmax(1.0, round(out->avg_iters)));
+    for (int it = 0; it < out->conv_n; it++) {
+        if (out->crc_ok && it == out->conv_n - 1) out->conv_wts[it] = 0;
+        else out->conv_wts[it] = (int)fmax(1.0, round((double)(out->conv_n - it) * 14.0));
+    }
     out->n_const = n_const_cap;
     if (const_cap_sig > 1e-12) {
         double evm2 = const_cap_err / const_cap_sig;

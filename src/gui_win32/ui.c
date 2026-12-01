@@ -912,7 +912,9 @@ void ui_chart(Ui *u, float x, float y, float w, float h,
     lw += 28.0f + gfx_text_w(L"均值", SZ_SMALL);
     if (show_fspl) lw += 28.0f + gfx_text_w(L"自由空间", SZ_SMALL);
     if (fit_ok)    lw += 28.0f + gfx_text_w(L"拟合", SZ_SMALL);
-    if (model_ok)  lw += 28.0f + gfx_text_w(model_names()[model_id], SZ_SMALL);
+    static const wchar_t *MDL_WL[4] = { L"3GPP UMi", L"3GPP UMa", L"ITU-R P.1411", L"COST-231" };
+    const wchar_t *mwn = (model_id >= 0 && model_id < 4) ? MDL_WL[model_id] : L"模型";
+    if (model_ok)  lw += 28.0f + gfx_text_w(mwn, SZ_SMALL);
     float pen = x + w - 12.0f - lw;
     if (pen < x + 34.0f) pen = x + 34.0f;
     float lcy = y + 13.0f, lmax = x + w - 6.0f;
@@ -920,7 +922,7 @@ void ui_chart(Ui *u, float x, float y, float w, float h,
     legend_item(&pen, lcy, lmax, 1, C_RED, L"均值");
     if (show_fspl) legend_item(&pen, lcy, lmax, 2, C_TEXT2, L"自由空间");
     if (fit_ok)    legend_item(&pen, lcy, lmax, 3, C_ORANGE, L"拟合");
-    if (model_ok)  legend_item(&pen, lcy, lmax, 1, C_MODEL, model_names()[model_id]);
+    if (model_ok)  legend_item(&pen, lcy, lmax, 1, C_MODEL, mwn);
 
     /* 拟合指数小标签 (绘图区左上, 通常为空区) */
     if (fit_ok) {

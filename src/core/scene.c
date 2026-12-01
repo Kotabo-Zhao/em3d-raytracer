@@ -764,3 +764,162 @@ void scene_generate(Scene *s, SceneMode mode, unsigned seed, float density) {
         s->bvh_root = bvh_build(s, 0, s->ntri, 0);
     }
 }
+
+/* ==================== 任意三维几何体与通用 OBJ 网格导入 ==================== */
+static void push_tri_mesh(Scene *s, V3 a, V3 b, V3 c, int mat, int bld) {
+    if (mat < 0 || mat >= MAT3_COUNT) mat = M_CONCRETE;
+    V3 e1 = sb(b, a), e2 = sb(c, a);
+    V3 cr = v3(e1.y * e2.z - e1.z * e2.y,
+               e1.z * e2.x - e1.x * e2.z,
+               e1.x * e2.y - e1.y * e2.x);
+    float len = ln(cr);
+    if (len < 1e-7f) return;
+    V3 n = ml(cr, 1.0f / len);
+
+    RESERVE(s->tri, s->ntri, s->tcap, s->ntri + 1, Tri);
+    Tri *t = &s->tri[s->ntri++];
+    t->p[0] = a.x; t->p[1] = a.y; t->p[2] = a.z;
+    t->p[3] = b.x; t->p[4] = b.y; t->p[5] = b.z;
+    t->p[6] = c.x; t->p[7] = c.y; t->p[8] = c.z;
+    t->n[0] = n.x; t->n[1] = n.y; t->n[2] = n.z;
+    t->mat = mat;
+    t->bld = bld;
+
+    /* 同步追加 OpenGL 渲染顶点与索引 */
+    const Mat3 *m = &MAT3[mat];
+    int base = s->nvtx;
+    RESERVE(s->vtx, s->nvtx, s->vcap, s->nvtx + 3, Vert3);
+    RESERVE(s->idx, s->nidx, s->icap, s->nidx + 3, unsigned);
+    V3 pts[3] = { a, b, c };
+    for (int j = 0; j < 3; j++) {
+        Vert3 *v = &s->vtx[s->nvtx++];
+        v->px = pts[j].x; v->py = pts[j].y; v->pz = pts[j].z;
+        v->nx = n.x;      v->ny = n.y;      v->nz = n.z;
+        v->r = m->r; v->g = m->g; v->b = m->b;
+        v->rough = m->rough; v->metal = m->metal;
+        s->idx[s->nidx++] = (unsigned)(base + j);
+        if (pts[j].z > s->max_h) s->max_h = pts[j].z;
+    }
+}
+
+void scene_rebuild_bvh(Scene *s) {
+    if (!s || s->ntri <= 0) return;
+    free(s->order);
+    s->order = (int *)malloc((size_t)s->ntri * sizeof(int));
+    if (!s->order) return;
+    for (int i = 0; i < s->ntri; i++) s->order[i] = i;
+    s->nbvh = 0;
+    RESERVE(s->bvh, s->nbvh, s->bvhcap, 2 * s->ntri + 1, BVHNode);
+    s->bvh_root = bvh_build(s, 0, s->ntri, 0);
+}
+
+void scene_add_cylinder(Scene *s, float cx, float cy, float r, float h, int segs, int mat) {
+    if (!s || r <= 0.05f || h <= 0.05f) return;
+    if (segs < 8) segs = 8;
+    if (segs > 64) segs = 64;
+    int bid = s->nbld;
+    push_bld(s, cx - r, cy - r, cx + r, cy + r, h, mat, 0);
+    V3 top_c = v3(cx, cy, h);
+    for (int i = 0; i < segs; i++) {
+        float a0 = (float)i * 6.2831853f / (float)segs;
+        float a1 = (float)(i + 1) * 6.2831853f / (float)segs;
+        V3 b0 = v3(cx + r * cosf(a0), cy + r * sinf(a0), 0.0f);
+        V3 b1 = v3(cx + r * cosf(a1), cy + r * sinf(a1), 0.0f);
+        V3 t0 = v3(b0.x, b0.y, h);
+        V3 t1 = v3(b1.x, b1.y, h);
+        push_tri_mesh(s, b0, b1, t1, mat, bid);
+        push_tri_mesh(s, b0, t1, t0, mat, bid);
+        push_tri_mesh(s, top_c, t0, t1, mat, bid);
+    }
+    scene_rebuild_bvh(s);
+}
+
+void scene_add_sphere(Scene *s, float cx, float cy, float cz, float r, int stacks, int slices, int mat) {
+    if (!s || r <= 0.05f) return;
+    if (stacks < 6) stacks = 6;
+    if (slices < 8) slices = 8;
+    int bid = s->nbld;
+    push_bld(s, cx - r, cy - r, cx + r, cy + r, cz + r, mat, 0);
+    for (int i = 0; i < stacks; i++) {
+        float p0 = -1.5707963f + 3.1415926f * (float)i / (float)stacks;
+        float p1 = -1.5707963f + 3.1415926f * (float)(i + 1) / (float)stacks;
+        for (int j = 0; j < slices; j++) {
+            float t0 = 6.2831853f * (float)j / (float)slices;
+            float t1 = 6.2831853f * (float)(j + 1) / (float)slices;
+            V3 v00 = v3(cx + r * cosf(p0) * cosf(t0), cy + r * cosf(p0) * sinf(t0), cz + r * sinf(p0));
+            V3 v10 = v3(cx + r * cosf(p0) * cosf(t1), cy + r * cosf(p0) * sinf(t1), cz + r * sinf(p0));
+            V3 v11 = v3(cx + r * cosf(p1) * cosf(t1), cy + r * cosf(p1) * sinf(t1), cz + r * sinf(p1));
+            V3 v01 = v3(cx + r * cosf(p1) * cosf(t0), cy + r * cosf(p1) * sinf(t0), cz + r * sinf(p1));
+            if (i > 0) push_tri_mesh(s, v00, v10, v11, mat, bid);
+            if (i < stacks - 1) push_tri_mesh(s, v00, v11, v01, mat, bid);
+        }
+    }
+    scene_rebuild_bvh(s);
+}
+
+void scene_add_cone(Scene *s, float cx, float cy, float r, float h, int segs, int mat) {
+    if (!s || r <= 0.05f || h <= 0.05f) return;
+    if (segs < 6) segs = 6;
+    int bid = s->nbld;
+    push_bld(s, cx - r, cy - r, cx + r, cy + r, h, mat, 0);
+    V3 apex = v3(cx, cy, h);
+    for (int i = 0; i < segs; i++) {
+        float a0 = (float)i * 6.2831853f / (float)segs;
+        float a1 = (float)(i + 1) * 6.2831853f / (float)segs;
+        V3 b0 = v3(cx + r * cosf(a0), cy + r * sinf(a0), 0.0f);
+        V3 b1 = v3(cx + r * cosf(a1), cy + r * sinf(a1), 0.0f);
+        push_tri_mesh(s, b0, b1, apex, mat, bid);
+    }
+    scene_rebuild_bvh(s);
+}
+
+int scene_load_obj(Scene *s, const char *path, int mat, float scale, V3 offset) {
+    if (!s || !path) return -1;
+    FILE *fp = fopen(path, "r");
+    if (!fp) return -1;
+    if (scale <= 0.0f) scale = 1.0f;
+    V3 *verts = NULL;
+    int nv = 0, vcap = 0;
+    int added = 0;
+    int bid = s->nbld;
+    float minx = 1e9f, miny = 1e9f, maxx = -1e9f, maxy = -1e9f, maxz = 0.0f;
+    char line[512];
+    while (fgets(line, sizeof(line), fp)) {
+        if (line[0] == 'v' && (line[1] == ' ' || line[1] == '\t')) {
+            float x, y, z;
+            if (sscanf(line + 2, "%f %f %f", &x, &y, &z) == 3) {
+                if (nv >= vcap) {
+                    vcap = vcap ? vcap * 2 : 256;
+                    verts = (V3 *)realloc(verts, (size_t)vcap * sizeof(V3));
+                }
+                V3 p = v3(x * scale + offset.x, y * scale + offset.y, z * scale + offset.z);
+                verts[nv++] = p;
+                if (p.x < minx) minx = p.x;
+                if (p.x > maxx) maxx = p.x;
+                if (p.y < miny) miny = p.y;
+                if (p.y > maxy) maxy = p.y;
+                if (p.z > maxz) maxz = p.z;
+            }
+        } else if (line[0] == 'f' && (line[1] == ' ' || line[1] == '\t')) {
+            int idx[16], cnt = 0;
+            char *tok = strtok(line + 2, " \t\r\n");
+            while (tok && cnt < 16) {
+                int vi = atoi(tok);
+                if (vi < 0) vi = nv + vi + 1;
+                if (vi >= 1 && vi <= nv) idx[cnt++] = vi - 1;
+                tok = strtok(NULL, " \t\r\n");
+            }
+            for (int k = 1; k + 1 < cnt; k++) {
+                push_tri_mesh(s, verts[idx[0]], verts[idx[k]], verts[idx[k + 1]], mat, bid);
+                added++;
+            }
+        }
+    }
+    fclose(fp);
+    free(verts);
+    if (added > 0) {
+        push_bld(s, minx, miny, maxx, maxy, maxz > 1.0f ? maxz : 5.0f, mat, 0);
+        scene_rebuild_bvh(s);
+    }
+    return added;
+}

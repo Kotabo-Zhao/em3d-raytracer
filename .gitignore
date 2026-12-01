@@ -1,21 +1,7 @@
-# 构建产物
-*.exe
+build/
 *.o
-*.obj
-*.dll
-*.pdb
-*.ilk
-*.exp
-*.lib
-
-# 编辑器 / 系统
-*.swp
-*~
-Thumbs.db
-desktop.ini
+*.a
+*.exe
+__pycache__/
+*.pyc
 .DS_Store
-
-# 临时与探测输出
-*.log
-*.png
-!docs/*.png

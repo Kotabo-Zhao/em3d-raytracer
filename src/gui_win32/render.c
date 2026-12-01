@@ -15,11 +15,11 @@
     "}\n"
 
 /* 线性空间光照常量 */
-static const V3 C_ZENITH  = { 0.022f, 0.070f, 0.260f };
-static const V3 C_HORIZON = { 0.400f, 0.480f, 0.600f };
-static const V3 C_SUN     = { 3.600f, 3.150f, 2.650f };
-static const V3 C_SKYAMB  = { 0.180f, 0.250f, 0.440f };
-static const V3 C_GNDAMB  = { 0.110f, 0.100f, 0.085f };
+static const V3 C_ZENITH  = { 0.012f, 0.028f, 0.078f };
+static const V3 C_HORIZON = { 0.075f, 0.135f, 0.235f };
+static const V3 C_SUN     = { 4.100f, 3.250f, 2.350f };
+static const V3 C_SKYAMB  = { 0.160f, 0.250f, 0.420f };
+static const V3 C_GNDAMB  = { 0.055f, 0.068f, 0.095f };
 
 static float smooth01(float x) { x = clampf(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); }
 
@@ -204,7 +204,7 @@ static const char *FS_MESH =
     "      float h1 = hash12(id + N.xy * 37.0);\n"
     "      float lit = step(0.80, h1) * win;\n"
     "      float h2 = hash12(id * 1.7 + 11.3);\n"
-    "      emiss += vec3(1.0, 0.68, 0.34) * lit * (0.30 + 0.45 * h2);\n"
+    "      emiss += vec3(1.0, 0.72, 0.36) * lit * (0.55 + 0.75 * h2);\n"
     "      alb *= 1.0 + 0.30 * para;\n"
     "    } else if (curtain > 0.5) {\n"
     /* 玻璃/金属幕墙: 整面高反射 + 层间挡板带 + 竖梃 */
@@ -323,7 +323,10 @@ static const char *FS_HEAT =
     "  vec4 t = texture(uTex, vUV);\n"
     "  vec2 e = smoothstep(vec2(0.0), vec2(0.012), vUV)\n"
     "         * smoothstep(vec2(0.0), vec2(0.012), vec2(1.0) - vUV);\n"
-    "  o = vec4(t.rgb, t.a * uOpacity * e.x * e.y);\n"
+    "  float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114));
+  float contour = 1.0 - smoothstep(0.0, 0.06, abs(fract(lum * 10.0) - 0.5));
+  vec3 c_out = mix(t.rgb, vec3(1.0), contour * 0.16);
+  o = vec4(c_out, t.a * uOpacity * 0.78 * e.x * e.y);\n"
     "}\n";
 
 /* ===================== 状态 ===================== */

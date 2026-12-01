@@ -83,6 +83,7 @@ static char     g_status[256] = "就绪 · 全链路实时联动中";
 /* RF 底部面板内联视图切换 */
 static int g_rf_left_mode = 0;  /* 0: CIR时延谱  1: PL路径损耗  2: 多站SINR CDF */
 static int g_rf_right_mode = 0; /* 0: 宽带CFR幅相  1: 多径路径明细表 */
+static int g_vp_click_mode = 0; /* 0: 拖动视角  1: 点击放TX  2: 点击放RX */
 
 /* 多站同频干扰 SINR */
 #define SINR_MAXSITE 4
@@ -589,6 +590,22 @@ static void draw_studio_ui() {
             run_probe_at(g_has_probe ? g_probe.rx : v3(g_sc.size * 0.68f, g_sc.size * 0.56f, g_cfg.rx_h));
             start_sim();
         }
+        ImGui::Separator();
+        bool tx_chg = false, rx_chg = false;
+        tx_chg |= ImGui::SliderFloat("TX X", &g_cfg.tx.x, 2.0f, g_sc.size - 2.0f, "%.1f m");
+        tx_chg |= ImGui::SliderFloat("TX Y", &g_cfg.tx.y, 2.0f, g_sc.size - 2.0f, "%.1f m");
+        tx_chg |= ImGui::SliderFloat("TX Z", &g_cfg.tx.z, 1.0f, 60.0f, "%.1f m");
+        if (tx_chg && !busy) {
+            run_probe_at(g_has_probe ? g_probe.rx : v3(g_sc.size * 0.68f, g_sc.size * 0.56f, g_cfg.rx_h));
+            start_sim();
+        }
+        float rxx = g_has_probe ? g_probe.rx.x : g_sc.size * 0.68f;
+        float rxy = g_has_probe ? g_probe.rx.y : g_sc.size * 0.56f;
+        rx_chg |= ImGui::SliderFloat("RX X", &rxx, 2.0f, g_sc.size - 2.0f, "%.1f m");
+        rx_chg |= ImGui::SliderFloat("RX Y", &rxy, 2.0f, g_sc.size - 2.0f, "%.1f m");
+        rx_chg |= ImGui::SliderFloat("RX Z", &g_cfg.rx_h, 0.5f, 25.0f, "%.1f m");
+        if (rx_chg) run_probe_at(v3(rxx, rxy, g_cfg.rx_h));
+        ImGui::Separator();
         ImGui::SliderFloat("载频", &g_cfg.freq_ghz, 0.4f, 60.0f, "%.2f GHz");
         ImGui::SliderInt("射线数", &g_cfg.nrays, 1000, 40000);
         const char *pols[] = { "TE 垂直极化", "TM 水平极化" };
@@ -637,27 +654,37 @@ static void draw_studio_ui() {
                 if (cur) ImGui::PopStyleColor();
             }
             ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
-            if (ImGui::Button("3D", ImVec2(34, 22))) reset_cam();
+            const char *cmodes[3] = { "视角", "放TX", "放RX" };
+            for (int i = 0; i < 3; i++) {
+                if (i > 0) ImGui::SameLine();
+                bool on = (g_vp_click_mode == i);
+                if (on) ImGui::PushStyleColor(ImGuiCol_Button, i == 1 ? ImVec4(0.85f, 0.48f, 0.04f, 1.0f) : ImVec4(0.06f, 0.62f, 0.56f, 1.0f));
+                if (ImGui::Button(cmodes[i], ImVec2(44, 22))) g_vp_click_mode = i;
+                if (on) ImGui::PopStyleColor();
+            }
+            ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
+            if (ImGui::Button("3D", ImVec2(32, 22))) reset_cam();
             ImGui::SameLine();
-            if (ImGui::Button("2D顶视", ImVec2(56, 22))) { g_cam.pitch = 1.48f; g_cam.yaw = 0.0f; g_cam.dist = g_sc.size * 1.18f; }
+            if (ImGui::Button("顶视", ImVec2(42, 22))) { g_cam.pitch = 1.48f; g_cam.yaw = 0.0f; g_cam.dist = g_sc.size * 1.18f; }
             ImGui::SameLine();
-            if (ImGui::Button("漫游", ImVec2(44, 22))) { g_cam.pitch = 0.24f; g_cam.dist = g_sc.size * 0.65f; }
-            ImGui::SameLine();
-            if (ImGui::Button(g_ib ? "SINR中..." : "多站SINR", ImVec2(72, 22)) && !g_ib) { start_sinr(); g_sinr_heat = true; }
+            if (ImGui::Button(g_ib ? "SINR中" : "多站SINR", ImVec2(68, 22)) && !g_ib) { start_sinr(); g_sinr_heat = true; }
 
             ImVec2 vpos = ImGui::GetCursorScreenPos();
             ImVec2 vsz  = ImGui::GetContentRegionAvail();
             int vw = std::max(64, (int)vsz.x), vh = std::max(64, (int)vsz.y);
+            int ssw = std::min(2400, (int)(vw * 1.5f));
+            int ssh = std::min(1600, (int)(vh * 1.5f));
 
-            ensure_fbo(vw, vh);
+            ensure_fbo(ssw, ssh);
             glBindFramebuffer(GL_FRAMEBUFFER, g_fbo);
-            glViewport(0, 0, vw, vh);
+            glViewport(0, 0, ssw, ssh);
             glDisable(GL_SCISSOR_TEST);
-            glClearColor(0.03f, 0.05f, 0.09f, 1.0f);
+            glClearColor(0.02f, 0.04f, 0.08f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             const Viz3 *viz = g_sim ? rt3_viz(g_sim) : nullptr;
             const Rx3  *rx  = g_sim ? rt3_rx(g_sim)  : nullptr;
-            render_frame_rect(0, 0, vw, vh, &g_cam, &g_sc, viz, rx, g_rxmode, &g_view, &g_cfg.tx, 1, g_ra, g_rb, g_time);
+            V3 rx_mk = g_has_probe ? g_probe.rx : g_rb;
+            render_frame_rect(0, 0, ssw, ssh, &g_cam, &g_sc, viz, rx, g_rxmode, &g_view, &g_cfg.tx, 1, g_ra, rx_mk, g_time);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glActiveTexture(GL_TEXTURE0);
 
@@ -667,20 +694,30 @@ static void draw_studio_ui() {
                 ImGuiIO &io = ImGui::GetIO();
                 if (io.MouseWheel != 0.0f)
                     g_cam.dist = clampf(g_cam.dist * (io.MouseWheel > 0 ? 0.88f : 1.13f), 15.0f, g_sc.size * 3.5f);
-                if (ImGui::IsMouseClicked(0) && io.KeyShift) {
+                bool place_tx = (g_vp_click_mode == 1) || io.KeyCtrl;
+                bool place_rx = (g_vp_click_mode == 2) || io.KeyShift;
+                if (ImGui::IsMouseClicked(0) && (place_tx || place_rx)) {
                     V3 ro, rd;
                     render_screen_ray(&g_cam, vw, vh, (int)(io.MousePos.x - vpos.x), (int)(io.MousePos.y - vpos.y), &ro, &rd);
                     if (fabsf(rd.z) > 1e-5f) {
-                        float t = (g_cfg.rx_h - ro.z) / rd.z;
+                        float plane_z = place_tx ? 0.0f : g_cfg.rx_h;
+                        float t = (plane_z - ro.z) / rd.z;
                         if (t > 0.0f) {
                             V3 hit = ad(ro, ml(rd, t));
-                            if (hit.x > 1 && hit.x < g_sc.size - 1 && hit.y > 1 && hit.y < g_sc.size - 1) {
-                                run_probe_at(v3(hit.x, hit.y, g_cfg.rx_h));
-                                snprintf(g_status, sizeof(g_status), "探针 RX(%.1f, %.1f)m · 已实时刷新 8 环节", hit.x, hit.y);
+                            if (hit.x > 2 && hit.x < g_sc.size - 2 && hit.y > 2 && hit.y < g_sc.size - 2) {
+                                if (place_tx && !busy) {
+                                    g_cfg.tx.x = hit.x; g_cfg.tx.y = hit.y;
+                                    run_probe_at(g_has_probe ? g_probe.rx : v3(g_sc.size * 0.68f, g_sc.size * 0.56f, g_cfg.rx_h));
+                                    start_sim();
+                                    snprintf(g_status, sizeof(g_status), "发射机 TX 已移至 (%.1f, %.1f, %.1f)m", g_cfg.tx.x, g_cfg.tx.y, g_cfg.tx.z);
+                                } else if (place_rx) {
+                                    run_probe_at(v3(hit.x, hit.y, g_cfg.rx_h));
+                                    snprintf(g_status, sizeof(g_status), "接收机 RX 已移至 (%.1f, %.1f, %.1f)m", hit.x, hit.y, g_cfg.rx_h);
+                                }
                             }
                         }
                     }
-                } else if (ImGui::IsMouseDragging(0) && !io.KeyShift) {
+                } else if (ImGui::IsMouseDragging(0) && !place_tx && !place_rx) {
                     g_cam.yaw -= io.MouseDelta.x * 0.0065f;
                     g_cam.pitch = clampf(g_cam.pitch + io.MouseDelta.y * 0.0065f, 0.08f, 1.48f);
                 } else if (ImGui::IsMouseDragging(1)) {
@@ -691,15 +728,17 @@ static void draw_studio_ui() {
             }
 
             ImDrawList *dl = ImGui::GetWindowDrawList();
-            char hud[160];
-            snprintf(hud, sizeof(hud), "建筑:%d | 三角面:%d | RX:(%.0f,%.0f)m | %d径 | %.1fdBm",
-                     g_sc.nbld, g_sc.ntri, g_has_probe ? g_probe.rx.x : 0.0f, g_has_probe ? g_probe.rx.y : 0.0f,
-                     g_has_probe ? g_probe.n : 0, (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0);
-            dl->AddRectFilled(ImVec2(vpos.x + 8, vpos.y + 8), ImVec2(vpos.x + 420, vpos.y + 30), IM_COL32(8, 12, 20, 205), 5.0f);
+            char hud[192];
+            snprintf(hud, sizeof(hud), "TX:(%.0f,%.0f,%.0f)m | RX:(%.0f,%.0f)m | %d栋 %d面 | %d径 %.1fdBm",
+                     g_cfg.tx.x, g_cfg.tx.y, g_cfg.tx.z,
+                     g_has_probe ? g_probe.rx.x : 0.0f, g_has_probe ? g_probe.rx.y : 0.0f,
+                     g_sc.nbld, g_sc.ntri, g_has_probe ? g_probe.n : 0,
+                     (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0);
+            dl->AddRectFilled(ImVec2(vpos.x + 8, vpos.y + 8), ImVec2(vpos.x + 480, vpos.y + 30), IM_COL32(8, 12, 20, 210), 5.0f);
             dl->AddText(ImVec2(vpos.x + 14, vpos.y + 11), IM_COL32(56, 218, 245, 255), hud);
-            dl->AddRectFilled(ImVec2(vpos.x + 8, vpos.y + (float)vh - 28), ImVec2(vpos.x + 390, vpos.y + (float)vh - 6), IM_COL32(8, 12, 20, 195), 5.0f);
-            dl->AddText(ImVec2(vpos.x + 14, vpos.y + (float)vh - 25), IM_COL32(210, 226, 242, 255),
-                        "左键旋转 · 右键平移 · 滚轮缩放 · Shift+左键探测联动全链路");
+            dl->AddRectFilled(ImVec2(vpos.x + 8, vpos.y + (float)vh - 28), ImVec2(vpos.x + 470, vpos.y + (float)vh - 6), IM_COL32(8, 12, 20, 200), 5.0f);
+            dl->AddText(ImVec2(vpos.x + 14, vpos.y + (float)vh - 25), IM_COL32(215, 230, 245, 255),
+                        "左键旋转 · 右键平移 · 滚轮缩放 · Ctrl+左键放TX · Shift+左键放RX");
         }
         ImGui::EndChild();
 

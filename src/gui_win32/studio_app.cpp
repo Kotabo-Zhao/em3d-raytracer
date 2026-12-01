@@ -800,19 +800,47 @@ static void draw_studio_ui() {
             float st_h = ImGui::GetContentRegionAvail().y;
             float vp_h = std::max(240.0f, st_h - 216.0f);
 
-            ImGui::BeginChild("##3DViewport", ImVec2(-1, vp_h), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            /* 3D 视口顶部快捷工具条 (一键换图 / 视角预设 / 任意几何) */
+            {
+                const char *mnames[5] = { "CBD 都市", "随机建筑", "室内户型", "智慧校园", "曲面场景" };
+                for (int i = 0; i < 5; i++) {
+                    if (i > 0) ImGui::SameLine();
+                    bool cur = ((int)g_sc.mode == i);
+                    if (cur) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.56f, 0.74f, 1.0f));
+                    if (ImGui::Button(mnames[i], ImVec2(76, 24)) && !(g_busy || g_ib)) {
+                        g_sc.mode = (SceneMode)i;
+                        regen_scene(false);
+                    }
+                    if (cur) ImGui::PopStyleColor();
+                }
+                ImGui::SameLine(); ImGui::TextDisabled(" | "); ImGui::SameLine();
+                if (ImGui::Button("等轴3D", ImVec2(62, 24))) reset_cam();
+                ImGui::SameLine();
+                if (ImGui::Button("顶视2D", ImVec2(62, 24))) { g_cam.pitch = 1.48f; g_cam.yaw = 0.0f; g_cam.dist = g_sc.size * 1.18f; }
+                ImGui::SameLine();
+                if (ImGui::Button("低空漫游", ImVec2(72, 24))) { g_cam.pitch = 0.24f; g_cam.dist = g_sc.size * 0.65f; }
+                ImGui::SameLine();
+                if (ImGui::Button("换随机图", ImVec2(74, 24)) && !(g_busy || g_ib)) regen_scene(true);
+            }
+
+            ImGui::BeginChild("##3DViewport", ImVec2(-1, vp_h - 30.0f), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             ImVec2 vpos = ImGui::GetCursorScreenPos();
             ImVec2 vsz  = ImGui::GetContentRegionAvail();
             int vw = std::max(64, (int)vsz.x), vh = std::max(64, (int)vsz.y);
 
             ensure_fbo(vw, vh);
             glBindFramebuffer(GL_FRAMEBUFFER, g_fbo);
+            glViewport(0, 0, vw, vh);
+            glDisable(GL_SCISSOR_TEST);
             glClearColor(0.03f, 0.05f, 0.09f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             const Viz3 *viz = g_sim ? rt3_viz(g_sim) : nullptr;
             const Rx3  *rx  = g_sim ? rt3_rx(g_sim)  : nullptr;
             render_frame_rect(0, 0, vw, vh, &g_cam, &g_sc, viz, rx, g_rxmode, &g_view, &g_cfg.tx, 1, g_ra, g_rb, g_time);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_CULL_FACE);
+            glActiveTexture(GL_TEXTURE0);
 
             ImGui::Image((ImTextureID)(intptr_t)g_fbo_tex, ImVec2((float)vw, (float)vh), ImVec2(0, 1), ImVec2(1, 0));
 
@@ -847,10 +875,20 @@ static void draw_studio_ui() {
                 }
             }
 
-            /* 视口左上角半透明 HUD 提示 */
+            /* 视口实时 HUD: 地图几何统计 + 探针坐标 + 操作提示 */
             ImDrawList *dl = ImGui::GetWindowDrawList();
-            dl->AddRectFilled(ImVec2(vpos.x + 12, vpos.y + 10), ImVec2(vpos.x + 485, vpos.y + 38), IM_COL32(8, 12, 20, 200), 6.0f);
-            dl->AddText(ImVec2(vpos.x + 20, vpos.y + 16), IM_COL32(215, 232, 248, 255),
+            char hud_top[192];
+            snprintf(hud_top, sizeof(hud_top),
+                     "建筑: %d  |  三角面: %d  |  BVH节点: %d  |  探针RX: (%.1f, %.1f)m  |  多径: %d  |  功率: %.1f dBm",
+                     g_sc.nbld, g_sc.ntri, g_sc.nbvh,
+                     g_has_probe ? g_probe.rx.x : 0.0f, g_has_probe ? g_probe.rx.y : 0.0f,
+                     g_has_probe ? g_probe.n : 0,
+                     (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0);
+            dl->AddRectFilled(ImVec2(vpos.x + 12, vpos.y + 10), ImVec2(vpos.x + 690, vpos.y + 36), IM_COL32(8, 12, 20, 210), 6.0f);
+            dl->AddText(ImVec2(vpos.x + 20, vpos.y + 15), IM_COL32(56, 218, 245, 255), hud_top);
+
+            dl->AddRectFilled(ImVec2(vpos.x + 12, vpos.y + (float)vh - 34), ImVec2(vpos.x + 500, vpos.y + (float)vh - 8), IM_COL32(8, 12, 20, 205), 6.0f);
+            dl->AddText(ImVec2(vpos.x + 20, vpos.y + (float)vh - 29), IM_COL32(210, 226, 242, 255),
                         "左键旋转 · 右键平移 · 滚轮缩放 · Shift+左键探测地面并实时驱动 5G NR 基带");
             ImGui::EndChild();
 

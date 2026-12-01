@@ -1078,6 +1078,8 @@ void render_frame_rect(int vx, int vy, int vw, int vh, const Camera *cam, const 
     float unit = clampf(g_world * 0.004f, 0.35f, 2.5f);
 
     gfx_set3_mvp(vp);
+    GLint prev_fbo = 0;
+    glGetIntegerv(0x8CA6 /*GL_FRAMEBUFFER_BINDING*/, &prev_fbo);
 
     /* ---- 阴影 pass ---- */
     if (shadows) {
@@ -1099,7 +1101,7 @@ void render_frame_rect(int vx, int vy, int vw, int vh, const Camera *cam, const 
         gfx_mesh_draw(&m_ground);
         gfx_mesh_draw(&m_scene);
         glDisable(GL_POLYGON_OFFSET_FILL);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev_fbo);
     }
 
     /* ---- 主 pass ---- */

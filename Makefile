@@ -3,8 +3,11 @@ CFLAGS  := -O2 -std=c11 -Wall -Wextra -Wno-unused-parameter -Iinclude -Isrc/core
 LDFLAGS := -lm
 
 UNAME_S := $(shell uname -s 2>/dev/null || echo Windows)
-ifneq ($(UNAME_S),Windows)
+ifeq ($(UNAME_S),Windows)
+    SRV_LDFLAGS := $(LDFLAGS) -lws2_32
+else
     LDFLAGS += -lpthread
+    SRV_LDFLAGS := $(LDFLAGS)
 endif
 
 BUILD_DIR := build
@@ -17,11 +20,12 @@ CORE_SRCS := \
 CORE_OBJS := $(patsubst src/core/%.c,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 CORE_LIB  := $(BUILD_DIR)/libem3d_core.a
 CLI_BIN   := $(BUILD_DIR)/em3d_cli
+SRV_BIN   := $(BUILD_DIR)/em3d_server
 TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos
 
 .PHONY: all test clean
 
-all: $(CORE_LIB) $(CLI_BIN)
+all: $(CORE_LIB) $(CLI_BIN) $(SRV_BIN)
 
 $(BUILD_DIR)/obj:
 	mkdir -p $(BUILD_DIR)/obj
@@ -34,6 +38,9 @@ $(CORE_LIB): $(CORE_OBJS)
 
 $(CLI_BIN): src/cli/main.c $(CORE_LIB)
 	$(CC) $(CFLAGS) src/cli/main.c $(CORE_LIB) -o $@ $(LDFLAGS)
+
+$(SRV_BIN): src/server/em3d_server.c $(CORE_LIB)
+	$(CC) $(CFLAGS) src/server/em3d_server.c $(CORE_LIB) -o $@ $(SRV_LDFLAGS)
 
 $(BUILD_DIR)/test_%: tests/test_%.c $(CORE_LIB)
 	$(CC) $(CFLAGS) $< $(CORE_LIB) -o $@ $(LDFLAGS)

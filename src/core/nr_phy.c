@@ -570,6 +570,8 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         goto cleanup_fail;
     }
 
+    double const_cap_err = 0.0, const_cap_sig = 0.0;
+    int n_const_cap = 0;
     for (int tx = 0; tx < max_tx; tx++) {
         tx_cnt = tx + 1;
         int rv_cur = (cfg->harq_mode == NR_HARQ_IR) ? rv_ir[tx & 3]
@@ -797,8 +799,24 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     if (rb_has_intf) acc = c2add(acc, c2mul(h_intf[r], c2(intf_si, intf_sq)));
                     y_vec[r] = acc;
                 }
+                C2 s_hat_re[MIMO_MAX_LAYERS];
                 pds_mimo_detect_re(&mcfg, L_rb[rb], H_est_re, y_vec,
-                                   &rx_llr_all[re_idx * n_lay * qm], NULL);
+                                   &rx_llr_all[re_idx * n_lay * qm], s_hat_re);
+                if (tx == 0) {
+                    for (int l = 0; l < n_lay; l++) {
+                        int sidx = re_idx * n_lay + l;
+                        double ei = s_hat_re[l].re - (double)txI[sidx];
+                        double eq = s_hat_re[l].im - (double)txQ[sidx];
+                        const_cap_err += ei * ei + eq * eq;
+                        const_cap_sig += (double)txI[sidx] * (double)txI[sidx]
+                                       + (double)txQ[sidx] * (double)txQ[sidx];
+                        if (l == 0 && n_const_cap < 256) {
+                            out->const_i[n_const_cap] = (float)s_hat_re[l].re;
+                            out->const_q[n_const_cap] = (float)s_hat_re[l].im;
+                            n_const_cap++;
+                        }
+                    }
+                }
             }
         }
 
@@ -866,6 +884,12 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
     out->throughput_mbps = tb_crc_pass ? ((double)tbs / (slot_ms * (double)tx_cnt * 1e3)) : 0.0;
     double avg_mse = ce_mse_acc / (double)tx_cnt;
     out->ce_mse_db = (avg_mse > 1e-12) ? (10.0 * log10(avg_mse)) : -120.0;
+    out->n_const = n_const_cap;
+    if (const_cap_sig > 1e-12) {
+        double evm2 = const_cap_err / const_cap_sig;
+        out->evm_pct = 100.0 * sqrt(fmax(0.0, evm2));
+        out->post_sinr_db = -10.0 * log10(fmax(1e-6, evm2));
+    }
     out->ne_est_var = ne_var_acc / (double)tx_cnt;
     out->avg_iters = iters_acc / (double)tx_cnt;
 
@@ -915,7 +939,9 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     if (!ldpc) return -1;
 
     int n_ok = 0, n_pass = 0;
-    double ber_sum = 0.0, tput_sum = 0.0, mse_lin_sum = 0.0, ne_sum = 0.0, it_sum = 0.0, tx_sum = 0.0;
+    double ber_sum = 0.0, tput_sum = 0.0, mse_lin_sum = 0.0, ne_sum = 0.0, it_sum = 0.0, tx_sum = 0.0, evm_sum = 0.0, sinr_sum = 0.0;
+    int saved_const = 0;
+    float save_ci[256], save_cq[256];
     NrResult last;
     memset(&last, 0, sizeof(last));
 
@@ -929,6 +955,13 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
         ber_sum += cur.ber;
         tput_sum += cur.throughput_mbps;
         mse_lin_sum += pow(10.0, cur.ce_mse_db / 10.0);
+        evm_sum += cur.evm_pct;
+        sinr_sum += cur.post_sinr_db;
+        if (!saved_const && cur.n_const > 0) {
+            saved_const = cur.n_const;
+            memcpy(save_ci, cur.const_i, (size_t)saved_const * sizeof(float));
+            memcpy(save_cq, cur.const_q, (size_t)saved_const * sizeof(float));
+        }
         ne_sum += cur.ne_est_var;
         it_sum += cur.avg_iters;
         tx_sum += (double)cur.tx_used;
@@ -942,6 +975,13 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     out->ber = ber_sum / (double)n_ok;
     out->throughput_mbps = tput_sum / (double)n_ok;
     out->ce_mse_db = 10.0 * log10(fmax(1e-12, mse_lin_sum / (double)n_ok));
+    out->evm_pct = evm_sum / (double)n_ok;
+    out->post_sinr_db = sinr_sum / (double)n_ok;
+    out->n_const = saved_const;
+    if (saved_const > 0) {
+        memcpy(out->const_i, save_ci, (size_t)saved_const * sizeof(float));
+        memcpy(out->const_q, save_cq, (size_t)saved_const * sizeof(float));
+    }
     out->ne_est_var = ne_sum / (double)n_ok;
     out->avg_iters = it_sum / (double)n_ok;
     out->tx_used = (int)round(tx_sum / (double)n_ok);

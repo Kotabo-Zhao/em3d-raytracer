@@ -495,6 +495,7 @@
   </nav>
 
   <div class="topbar-actions">
+    <span class="code-pill" id="engineBadge" style="border-color:var(--accent-emerald);color:var(--accent-emerald);">离线预览</span>
     <button class="btn-ghost" id="btnExportCsv">导出 CSV</button>
     <button class="btn-ghost" id="btnTheme">浅色模式</button>
   </div>
@@ -2137,7 +2138,136 @@
     drawRayViewport(sim);
     drawConstellation(sim);
     drawChannelScope(sim);
+    scheduleC11Sync();
   }
+
+  /* ==================== PURE C11 E2E LIVE BRIDGE (/api/e2e) ==================== */
+  let c11LiveData = null;
+  let c11Timer = null;
+  let c11ReqSeq = 0;
+  const isHttpHosted = (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
+                       (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost');
+
+  function buildPropMask() {
+    let m = 0;
+    if (state.props.los)   m |= 1;
+    if (state.props.refl1) m |= 2;
+    if (state.props.refl2) m |= 4;
+    if (state.props.trans) m |= 8;
+    if (state.props.diff)  m |= 16;
+    if (state.props.scat)  m |= 32;
+    return m;
+  }
+
+  function scheduleC11Sync() {
+    if (!isHttpHosted) return;
+    clearTimeout(c11Timer);
+    c11Timer = setTimeout(fetchC11E2e, 55);
+  }
+
+  async function fetchC11E2e() {
+    const seq = ++c11ReqSeq;
+    const scMap = { cbd: 'city', canyon: 'city', campus: 'campus', indoor: 'indoor', random: 'random' };
+    const ceMap = { ideal: 0, ls: 1, dft: 2, lmmse: 3 };
+    const mimoMap = { zf: 0, mmse: 1, rml: 2 };
+    const qMap = { float: 0, q8: 8, q6: 6, q4: 4 };
+    const qs = new URLSearchParams({
+      scene: scMap[state.mapType] || 'city',
+      seed: String(state.seed),
+      density: (state.density / 100).toFixed(2),
+      freq: String(state.freqGhz),
+      pol: state.pol === 'TM' ? '1' : '0',
+      txx: state.tx.x.toFixed(1), txy: state.tx.y.toFixed(1), txz: state.tx.z.toFixed(1),
+      rxx: state.rx.x.toFixed(1), rxy: state.rx.y.toFixed(1), rxz: state.rx.z.toFixed(1),
+      pmask: String(buildPropMask()),
+      tau0: state.removeTau0 ? '1' : '0',
+      snr: state.snrDb.toFixed(1),
+      inr: state.inrDb.toFixed(1),
+      ce: String(ceMap[state.ceMode] ?? 2),
+      ne: '2',
+      mrc: state.neMode === 'mrc' ? '1' : '0',
+      mimo: String(mimoMap[state.mimoMode] ?? 1),
+      qbit: String(qMap[state.qbit] ?? 6),
+      harq: '2',
+      mcs: '12',
+      n_rx: '2',
+      n_lay: '1'
+    });
+    try {
+      const resp = await fetch('/api/e2e?' + qs.toString(), { cache: 'no-store' });
+      if (!resp.ok || seq !== c11ReqSeq) return;
+      const d = await resp.json();
+      if (seq !== c11ReqSeq) return;
+      c11LiveData = d;
+      const eb = document.getElementById('engineBadge');
+      if (eb) eb.textContent = `C11 实算直连 · ${d.channel.npath}径`;
+      applyC11LiveOverlay(d);
+    } catch (_) {
+      /* fallback cleanly if server stopped */
+    }
+  }
+
+  function applyC11LiveOverlay(d) {
+    const ch = d.channel, ph = d.phy;
+    document.getElementById('telePaths').textContent = `${ch.npath} 径 (${ch.has_los ? 'LOS' : 'NLOS'})`;
+    document.getElementById('telePower').textContent = ch.npath ? `${ch.total_dbm.toFixed(2)} dBm` : '无信号';
+    document.getElementById('teleDelay').textContent = `${ch.rms_delay_ns.toFixed(2)} ns`;
+    document.getElementById('teleSinr').textContent = `${ph.post_sinr_db.toFixed(1)} dB`;
+    document.getElementById('teleBler').textContent = `${(ph.bler * 100).toFixed(1)}%`;
+    document.getElementById('teleTput').textContent = `${ph.throughput_mbps.toFixed(2)} Mbps`;
+
+    document.getElementById('vpBadgePath').textContent = `C11 实算 ${ch.npath} 径 · τ0 ${ch.tau0_ns.toFixed(1)} ns`;
+    document.getElementById('pipe1Val').textContent = `${ch.rms_delay_ns.toFixed(1)} ns`;
+    document.getElementById('pipe1Sub').textContent = `相干带宽 ${ch.coh_bw_mhz.toFixed(1)} MHz`;
+    document.getElementById('pipe2Val').textContent = `${ph.ce_mse_db.toFixed(1)} dB`;
+    document.getElementById('pipe3Val').textContent = ph.ne_is_colored ? `色噪 ${ph.ne_n_interf_rb}RB` : '白噪均衡';
+    document.getElementById('pipe4Sub').textContent = `实测 SINR ${ph.post_sinr_db.toFixed(1)} dB`;
+    document.getElementById('pipe5Sub').textContent = `LDPC ${ph.avg_iters.toFixed(1)} iter · BG${ph.bg}`;
+    document.getElementById('pipe6Val').textContent = `${ph.throughput_mbps.toFixed(2)} Mbps`;
+    document.getElementById('pipe6Sub').textContent = `HARQ ${ph.tx_used} 次 · TBS ${ph.tbs}`;
+
+    document.getElementById('badgeEvm').textContent = `EVM ${ph.evm_pct.toFixed(1)}% (C11)`;
+    document.getElementById('statSinr').textContent = `${ph.post_sinr_db.toFixed(1)} dB`;
+    document.getElementById('statNmse').textContent = `${ph.ce_mse_db.toFixed(1)} dB`;
+    document.getElementById('statCrc').textContent = ph.crc_ok ? 'PASS (0 err)' : `FAIL (${ph.bit_errors} err)`;
+
+    // Draw REAL C11 post-EQ constellation IQ
+    if (ph.const_i && ph.const_i.length > 0) {
+      const canvas = document.getElementById('canvasConst');
+      const { ctx, w, h } = setupCanvas(canvas);
+      ctx.fillStyle = '#070a10'; ctx.fillRect(0, 0, w, h);
+      const cx = w / 2, cy = h / 2, scale = Math.min(w, h) * 0.34;
+      ctx.strokeStyle = 'rgba(148,163,184,0.16)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(14, cy); ctx.lineTo(w - 14, cy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx, 12); ctx.lineTo(cx, h - 12); ctx.stroke();
+      const norm = 1 / Math.sqrt(10);
+      ctx.strokeStyle = 'rgba(148,163,184,0.34)';
+      for (const i of [-3,-1,1,3]) for (const q of [-3,-1,1,3]) {
+        const px = cx + i * norm * scale, py = cy - q * norm * scale;
+        ctx.beginPath(); ctx.moveTo(px - 3, py); ctx.lineTo(px + 3, py); ctx.moveTo(px, py - 3); ctx.lineTo(px, py + 3); ctx.stroke();
+      }
+      ctx.fillStyle = ph.crc_ok ? 'rgba(16,185,129,0.88)' : 'rgba(244,63,94,0.86)';
+      for (let k = 0; k < ph.const_i.length; k++) {
+        const px = cx + ph.const_i[k] * scale, py = cy - ph.const_q[k] * scale;
+        if (px > 4 && px < w - 4 && py > 4 && py < h - 4) ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+      }
+    }
+
+    // Draw REAL C11 CFR / CIR
+    if (ch.cfr_mag && ch.cfr_mag.length === 64) {
+      drawChannelScope({
+        cfrMag: ch.cfr_mag,
+        cfrPhase: ch.cfr_phase,
+        tau0: ch.tau0_ns,
+        rays: (ch.paths || []).map(p => ({
+          tauNs: p.delay_ns,
+          powerDb: p.amp_db + 23,
+          type: p.ndiff > 0 ? 'diff' : p.ntrans > 0 ? 'trans' : p.nref >= 2 ? 'refl2' : p.nref === 1 ? 'refl1' : 'los'
+        }))
+      });
+    }
+  }
+
 
   /* ==================== NR_BB V3 DEEP LABS ==================== */
   function updateRawceLab() {

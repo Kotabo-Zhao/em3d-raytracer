@@ -17,7 +17,7 @@ make all
 make test
 
 # 3. 启动重构后的跨平台人性化 Web 工作台 UI（浏览器打开 http://127.0.0.1:8765）
-python3 web_ui/server.py
+./build/em3d_server
 
 # 4. 或一键运行全部 5 组命令行物理层对照实验并生成 CSV + 图表
 python3 labs/run_all_labs.py

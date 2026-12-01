@@ -86,6 +86,11 @@ typedef struct {
     double ne_est_var;     /* 估计噪声方差 (对比真值 10^(-snr/10)) */
     double avg_iters;      /* LDPC 平均译码迭代次数 */
     NeDiagInfo ne_diag;    /* Fused NE 色噪声诊断信息 */
+    int    n_const;        /* 捕获的均衡后星座样本数 (<=256) */
+    float  const_i[256];   /* 真实均衡后 I 路星座点 */
+    float  const_q[256];   /* 真实均衡后 Q 路星座点 */
+    double evm_pct;        /* 实测均衡后 EVM (%) */
+    double post_sinr_db;   /* 实测均衡后有效 SINR (dB) */
 } NrResult;
 
 /* 默认配置 (30 kHz, 12 PRB, MCS 14, 1x1, LMMSE CE, Fused NE, MMSE EQ) */

@@ -1,6 +1,6 @@
 # 物理层算法学习实验手册（Labs 01 ~ 05）
 
-所有实验均由原生 C11 引擎 `build/em3d_cli` 驱动，支持命令行一键批跑（`python3 labs/run_all_labs.py`）或在全新 Web 工作台（`python3 web_ui/server.py`）中交互式调参：
+所有实验均由原生 C11 引擎 `build/em3d_cli` 驱动，支持命令行一键批跑（`python3 labs/run_all_labs.py`），或在原生桌面工作室 `build/em3d_studio.exe` 的「NR 接收链路 / 物理层 BER / 同频干扰 SINR」标签页中交互式调参：
 
 - **Lab 01 — 3D 射线追踪到宽带 CFR（`probe`）**：理解多径时延扩展 $\sigma_\tau$、50% 相干带宽 $B_c \approx 1/(5\sigma_\tau)$、Fresnel 反射相移与首径定时同步（`remove_tau0`）对 DM-RS 频域插值的决定性影响。
 - **Lab 02 — 信道估计演进（`ce-compare`）**：在 3GPP TDL-C 300ns 多径衰落信道下，对比 `LS-Linear`、`DFT-Denoised (CP 窗截断)` 与 `LMMSE Wiener` 的 NMSE 与 BLER 瀑布图。

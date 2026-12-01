@@ -1,0 +1,28 @@
+labs/README.md
+  s_160c6ef139ce24::t_cac11a1e92e5b9 3
+docs/ARCHITECTURE.md
+  s_160c6ef139ce24::t_9df53d2016ca77 6
+docs/AUDIT_AND_CHANGELOG.md
+  s_160c6ef139ce24::t_b7063975189ffa 11
+README.md
+  s_160c6ef139ce24::t_5921f25e988339 37
+  s_160c6ef139ce24::t_6c751fc8976816 6
+  s_160c6ef139ce24::t_a05df955e4b8b1 8
+  s_160c6ef139ce24::t_fb2d7c9f4ca4fb 16,19-24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.7-release1027",
+  "base_commit_sha": "38bd58f3f8add845d39cc23aa520b68d3a0c9b1f",
+  "prompts": {},
+  "sessions": {
+    "s_160c6ef139ce24": {
+      "agent_id": {
+        "tool": "zcode",
+        "id": "sess_ee0cfe8f-e749-419f-9ca5-69cec8c3ac1d",
+        "model": "unknown"
+      },
+      "human_author": "Kotabo-Zhao <223526503+Kotabo-Zhao@users.noreply.github.com>"
+    }
+  }
+}

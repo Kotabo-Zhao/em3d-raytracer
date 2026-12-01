@@ -1,5 +1,5 @@
 CC      ?= gcc
-CFLAGS  := -O2 -std=c11 -Wall -Wextra -Wno-unused-parameter -Iinclude -Isrc/core
+CFLAGS  := -O3 -funroll-loops -fno-math-errno -fno-trapping-math -std=c11 -Wall -Wextra -Wno-unused-parameter -Iinclude -Isrc/core
 LDFLAGS := -lm
 
 UNAME_S := $(shell uname -s 2>/dev/null || echo Windows)
@@ -30,8 +30,8 @@ TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR
 WINCC     ?= x86_64-w64-mingw32-gcc
 WINCXX    ?= x86_64-w64-mingw32-g++
 WIN_INC   := -Iinclude -Isrc/core -Isrc/gui_win32 -Ithird_party/imgui -Ithird_party/implot
-WIN_CFLAGS:= -O2 -std=c11 -DUNICODE -D_UNICODE $(WIN_INC)
-WIN_CXXF  := -O2 -std=c++17 -DUNICODE -D_UNICODE $(WIN_INC)
+WIN_CFLAGS:= -O3 -msse4.2 -funroll-loops -fno-math-errno -fno-trapping-math -std=c11 -DUNICODE -D_UNICODE $(WIN_INC)
+WIN_CXXF  := -O3 -msse4.2 -std=c++17 -DUNICODE -D_UNICODE $(WIN_INC)
 WIN_LIBS  := -mwindows -municode -static-libgcc -static-libstdc++ -lopengl32 -lgdi32 -luser32 -lcomdlg32 -ldwmapi -lm
 
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
@@ -73,7 +73,7 @@ $(BUILD_DIR)/winobj/%.o: %.cpp
 	$(WINCXX) $(WIN_CXXF) -c $< -o $@
 
 win64: $(WIN_C_OBJS) $(WIN_CXX_OBJS)
-	$(WINCXX) -O2 $(WIN_C_OBJS) $(WIN_CXX_OBJS) -o $(BUILD_DIR)/em3d_studio.exe $(WIN_LIBS)
+	$(WINCXX) -O3 $(WIN_C_OBJS) $(WIN_CXX_OBJS) -o $(BUILD_DIR)/em3d_studio.exe $(WIN_LIBS)
 	@echo "[OK] Built $(BUILD_DIR)/em3d_studio.exe"
 
 clean:

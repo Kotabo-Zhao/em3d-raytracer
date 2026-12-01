@@ -370,6 +370,11 @@ static void deposit(Worker *wk, V3 a, V3 b, double L0, C2 amp, int depth, int ca
     double rmax = r->tube_k * Lend;
     if (rmax < 1e-9) rmax = 1e-9;
 
+    /* Z 轴早期剔除: 射线完全位于接收平面上方/下方时直接跳过整张网格 */
+    double zlo = (a.z < b.z ? a.z : b.z) - rmax;
+    double zhi = (a.z > b.z ? a.z : b.z) + rmax;
+    if (zlo > r->rmax[2] || zhi < r->rmin[2]) return;
+
     double xlo = (a.x < b.x ? a.x : b.x) - rmax;
     double xhi = (a.x > b.x ? a.x : b.x) + rmax;
     double ylo = (a.y < b.y ? a.y : b.y) - rmax;
@@ -381,34 +386,45 @@ static void deposit(Worker *wk, V3 a, V3 b, double L0, C2 amp, int depth, int ca
     if (i1 >= h->nx) i1 = h->nx - 1;
     if (j0 < 0) j0 = 0;
     if (j1 >= h->ny) j1 = h->ny - 1;
+    if (i0 > i1 || j0 > j1) return;
 
     int coherent = r->cfg.coherent;
+    double sf_sqrt = sqrt(r->sf_k);
+    const V3 *rxpts = r->rx.pt;
     for (int j = j0; j <= j1; j++) {
+        int row = j * h->nx;
         for (int i = i0; i <= i1; i++) {
-            int c = j * h->nx + i;
-            for (int k = h->off[c]; k < h->off[c + 1]; k++) {
+            int c = row + i;
+            int kend = h->off[c + 1];
+            for (int k = h->off[c]; k < kend; k++) {
                 int ri = h->idx[k];
-                V3 rp = sb(r->rx.pt[ri], a);
-                double t = dt(rp, d);
+                V3 pt = rxpts[ri];
+                double rpx = (double)pt.x - (double)a.x;
+                double rpy = (double)pt.y - (double)a.y;
+                double rpz = (double)pt.z - (double)a.z;
+                double t = rpx * (double)d.x + rpy * (double)d.y + rpz * (double)d.z;
                 if (t < 0.0) t = 0.0;
-                if (t > seglen) t = seglen;
-                V3 cp = ad(a, ml(d, (float)t));
-                double perp = ln(sb(r->rx.pt[ri], cp));
+                else if (t > seglen) t = seglen;
                 double L = L0 + t;
                 double tube = r->tube_k * L;
                 if (tube < 1e-12) continue;
-                /* 线性权重: 相邻射线管权重和恒为 1, 边界不漏检也不重复计能量 */
-                double w = 1.0 - perp / tube;
-                if (w <= 0.0) continue;
+                double dx = rpx - (double)d.x * t;
+                double dy = rpy - (double)d.y * t;
+                double dz = rpz - (double)d.z * t;
+                double perp2 = dx * dx + dy * dy + dz * dz;
+                /* 平方距离早期剔除: 管外直接跳过, 省去 ~80% sqrt 调用 */
+                if (perp2 >= tube * tube) continue;
+                double w = 1.0 - sqrt(perp2) / tube;
                 if (calib) { wk->w0[ri] += w; continue; }
 
                 double L_eff = L > 0.05 ? L : 0.05;
-    double sf = r->sf_k / (L_eff * L_eff);
                 if (coherent) {
                     double ph = -r->k0 * L;
-                    C2 rot = c2((float)cos(ph), (float)sin(ph));
-                    wk->esum[ri] = ca(wk->esum[ri], cm(amp, ck(rot, (float)(w * sqrt(sf)))));
+                    double mag = w * sf_sqrt / L_eff;
+                    C2 rot = c2((float)(cos(ph) * mag), (float)(sin(ph) * mag));
+                    wk->esum[ri] = ca(wk->esum[ri], cm(amp, rot));
                 } else {
+                    double sf = r->sf_k / (L_eff * L_eff);
                     wk->psum[ri] += amp2 * sf * w;
                 }
                 wk->nray[ri]++;
@@ -1113,13 +1129,15 @@ static void probe_deposit(Probe *pb, V3 a, V3 b, double L0, C2 amp, int calib) {
     double t = dt(rp, d);
     if (t < 0.0) t = 0.0;
     if (t > seglen) t = seglen;
-    V3 cp = ad(a, ml(d, (float)t));
-    double perp = ln(sb(pb->rx, cp));
     double L = L0 + t;
     double tube = r->tube_k * L;
     if (tube < 1e-12) return;
-    double w = 1.0 - perp / tube;
-    if (w <= 0.0) return;
+    double dx = (double)rp.x - (double)d.x * t;
+    double dy = (double)rp.y - (double)d.y * t;
+    double dz = (double)rp.z - (double)d.z * t;
+    double perp2 = dx * dx + dy * dy + dz * dz;
+    if (perp2 >= tube * tube) return;
+    double w = 1.0 - sqrt(perp2) / tube;
     if (calib) { pb->w0 += w; return; }
 
     double L_eff = L > 0.05 ? L : 0.05;

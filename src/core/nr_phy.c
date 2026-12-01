@@ -44,6 +44,74 @@ static const int TBS_TABLE[93] = {
     2976,3104,3240,3368,3496,3624,3752,3824
 };
 
+
+/* ==================== 高速 Radix-2 Cooley-Tukey FFT 与 LDPC 图缓存 ==================== */
+static void fft128_radix2(double *re, double *im, int inverse) {
+    static int tw_init = 0;
+    static double tw_c[64], tw_s[64];
+    if (!tw_init) {
+        for (int k = 0; k < 64; k++) {
+            double ang = -2.0 * 3.141592653589793 * (double)k / 128.0;
+            tw_c[k] = cos(ang);
+            tw_s[k] = sin(ang);
+        }
+        tw_init = 1;
+    }
+    /* 位反转重排 */
+    for (int i = 1, j = 0; i < 128; i++) {
+        int bit = 64;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            double tr = re[i]; re[i] = re[j]; re[j] = tr;
+            double ti = im[i]; im[i] = im[j]; im[j] = ti;
+        }
+    }
+    double sign = inverse ? -1.0 : 1.0;
+    for (int len = 2; len <= 128; len <<= 1) {
+        int half = len >> 1;
+        int step = 128 / len;
+        for (int i = 0; i < 128; i += len) {
+            for (int k = 0; k < half; k++) {
+                double wr = tw_c[k * step];
+                double wi = sign * tw_s[k * step];
+                double vr = re[i + k + half] * wr - im[i + k + half] * wi;
+                double vi = re[i + k + half] * wi + im[i + k + half] * wr;
+                re[i + k + half] = re[i + k] - vr;
+                im[i + k + half] = im[i + k] - vi;
+                re[i + k] += vr;
+                im[i + k] += vi;
+            }
+        }
+    }
+}
+
+/* 4 槽 LDPC 图结构缓存: 消除交互拖动与多轮仿真时重复构造 H 校验逆矩阵的开销 */
+typedef struct {
+    int bg, iLS, zc;
+    NrLdpc *g;
+} LdpcCacheSlot;
+static LdpcCacheSlot g_ldpc_cache[4];
+static int g_ldpc_cache_next = 0;
+
+static NrLdpc *nrldpc_get_cached(int bg, int iLS, int zc) {
+    for (int i = 0; i < 4; i++) {
+        if (g_ldpc_cache[i].g && g_ldpc_cache[i].bg == bg &&
+            g_ldpc_cache[i].iLS == iLS && g_ldpc_cache[i].zc == zc) {
+            return g_ldpc_cache[i].g;
+        }
+    }
+    NrLdpc *g = nrldpc_create(bg, iLS, zc);
+    if (!g) return NULL;
+    int slot = g_ldpc_cache_next++ & 3;
+    if (g_ldpc_cache[slot].g) nrldpc_destroy(g_ldpc_cache[slot].g);
+    g_ldpc_cache[slot].bg = bg;
+    g_ldpc_cache[slot].iLS = iLS;
+    g_ldpc_cache[slot].zc = zc;
+    g_ldpc_cache[slot].g = g;
+    return g;
+}
+
 void nr_default_cfg(NrCfg *cfg) {
     if (!cfg) return;
     memset(cfg, 0, sizeof(*cfg));
@@ -998,22 +1066,20 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         double q_step = (cfg->adc_bits > 0) ? (3.5 / (double)(1 << (cfg->adc_bits - 1))) : 0.0;
         int nfft_vis = 128;
         int nuse = n_sc < 96 ? n_sc : 96;
+        double fft_re[128] = {0}, fft_im[128] = {0};
+        for (int k = 0; k < nuse; k++) {
+            int hidx = (k * n_rx + 0) * n_lay + 0;
+            int tidx = (k < n_data_re) ? (k * n_lay) : 0;
+            double s_r = (k < n_data_re) ? (double)txI[tidx] : 0.707;
+            double s_i = (k < n_data_re) ? (double)txQ[tidx] : -0.707;
+            fft_re[k] = (double)hTrueI[hidx] * s_r - (double)hTrueQ[hidx] * s_i;
+            fft_im[k] = (double)hTrueI[hidx] * s_i + (double)hTrueQ[hidx] * s_r;
+        }
+        fft128_radix2(fft_re, fft_im, 1);
+        double inv_norm = 1.0 / sqrt((double)(nuse > 1 ? nuse : 1));
         for (int n = 0; n < nfft_vis; n++) {
-            double re = 0.0, im = 0.0;
-            for (int k = 0; k < nuse; k++) {
-                int hidx = (k * n_rx + 0) * n_lay + 0;
-                double ang = 2.0 * 3.141592653589793 * (double)k * (double)n / (double)nfft_vis;
-                double ca = cos(ang), sa = sin(ang);
-                int tidx = (k < n_data_re) ? (k * n_lay) : 0;
-                double s_r = (k < n_data_re) ? (double)txI[tidx] : 0.707;
-                double s_i = (k < n_data_re) ? (double)txQ[tidx] : -0.707;
-                double xr = (double)hTrueI[hidx] * s_r - (double)hTrueQ[hidx] * s_i;
-                double xi = (double)hTrueI[hidx] * s_i + (double)hTrueQ[hidx] * s_r;
-                re += xr * ca - xi * sa;
-                im += xr * sa + xi * ca;
-            }
-            re /= sqrt((double)(nuse > 1 ? nuse : 1));
-            im /= sqrt((double)(nuse > 1 ? nuse : 1));
+            double re = fft_re[n] * inv_norm;
+            double im = fft_im[n] * inv_norm;
             double p0 = re * re + im * im;
             p_sum += p0;
             if (p0 > p_peak) p_peak = p0;
@@ -1059,16 +1125,17 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             out->sc_sinr_db[sc] = (float)(10.0 * log10(fmax(1e-4, h2 / fmax(1e-6, rb_n + err2))));
         }
 
-        /* 4. DFT-RAWCE 时域 IFFT 脉冲响应功率谱 (32 抽头, 直观展示 CP 去噪窗) */
+        /* 4. DFT-RAWCE 时域 IFFT 脉冲响应功率谱 (Radix-2 O(N log N) 加速) */
+        double cir_re[128] = {0}, cir_im[128] = {0};
+        for (int k = 0; k < nvis; k++) {
+            int idx0 = (k * n_rx + 0) * n_lay + 0;
+            cir_re[k] = h_est_all[idx0].re;
+            cir_im[k] = h_est_all[idx0].im;
+        }
+        fft128_radix2(cir_re, cir_im, 1);
+        double cir_scale = 1.0 / (double)(nvis * nvis + 1);
         for (int l = 0; l < 32; l++) {
-            double re = 0.0, im = 0.0;
-            for (int k = 0; k < nvis; k++) {
-                int idx0 = (k * n_rx + 0) * n_lay + 0;
-                double ang = 2.0 * 3.141592653589793 * (double)k * (double)l / (double)(nvis > 1 ? nvis : 1);
-                re += h_est_all[idx0].re * cos(ang) - h_est_all[idx0].im * sin(ang);
-                im += h_est_all[idx0].re * sin(ang) + h_est_all[idx0].im * cos(ang);
-            }
-            double p = (re * re + im * im) / (double)(nvis * nvis + 1);
+            double p = (cir_re[l] * cir_re[l] + cir_im[l] * cir_im[l]) * cir_scale;
             out->ce_cir_db[l] = (float)(10.0 * log10(fmax(1e-6, p)));
         }
 
@@ -1145,7 +1212,7 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     if (iLS < 0) return -1;
 
     /* 关键重构优化: 在整个 Monte Carlo 批次中复用同一个 NrLdpc 图与校验逆矩阵! */
-    NrLdpc *ldpc = nrldpc_create(bg, iLS, zc);
+    NrLdpc *ldpc = nrldpc_get_cached(bg, iLS, zc);
     if (!ldpc) return -1;
 
     int n_ok = 0, n_pass = 0;
@@ -1176,7 +1243,7 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
         it_sum += cur.avg_iters;
         tx_sum += (double)cur.tx_used;
     }
-    nrldpc_destroy(ldpc);
+    /* ldpc kept alive in g_ldpc_cache */
     if (n_ok == 0) return -1;
 
     *out = last;

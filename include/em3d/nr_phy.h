@@ -100,6 +100,9 @@ typedef struct {
     int    llr_hist_y[24]; /* LDPC 输入 LLR 直方图计数 */
     int    conv_wts[32];   /* LDPC 迭代伴随式重量收敛曲线 */
     int    conv_n;
+    int    n_rb_vis;       /* 逐 RB 噪声估计可视化数量 (<=24) */
+    float  ne_rb_var[24];  /* 每 RB 估计噪声对角功率 (dB) */
+    unsigned char ne_rb_interf[24]; /* 1 = 检测到色噪声/强干扰 RB */
 } NrResult;
 
 /* 默认配置 (30 kHz, 12 PRB, MCS 14, 1x1, LMMSE CE, Fused NE, MMSE EQ) */

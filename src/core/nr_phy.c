@@ -905,6 +905,18 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         if (bi > 23) bi = 23;
         out->llr_hist_y[bi]++;
     }
+    /* 采集逐 RB 噪声功率与色噪声干扰标记 (Fused NE 可视化) */
+    int nrb_v = n_prb < 24 ? n_prb : 24;
+    out->n_rb_vis = nrb_v;
+    double med_var = fmax(1e-8, out->ne_est_var);
+    for (int rb = 0; rb < nrb_v; rb++) {
+        double v_rb = 0.0;
+        for (int r = 0; r < n_rx; r++) v_rb += rb_rn_fin[rb].m[r][r].re;
+        v_rb /= (double)n_rx;
+        out->ne_rb_var[rb] = (float)(10.0 * log10(fmax(1e-6, v_rb)));
+        double off_mag = (n_rx >= 2) ? hypot(rb_rn_fin[rb].m[0][1].re, rb_rn_fin[rb].m[0][1].im) : 0.0;
+        out->ne_rb_interf[rb] = (v_rb > med_var * 1.45 || off_mag > 0.25 * v_rb) ? 1u : 0u;
+    }
     /* 采集 LDPC 迭代收敛曲线 */
     out->conv_n = (int)fmin(32.0, fmax(1.0, round(out->avg_iters)));
     for (int it = 0; it < out->conv_n; it++) {
@@ -1008,7 +1020,18 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     if (saved_const > 0) {
         memcpy(out->const_i, save_ci, (size_t)saved_const * sizeof(float));
         memcpy(out->const_q, save_cq, (size_t)saved_const * sizeof(float));
+        memcpy(out->const_err, last.const_err, (size_t)saved_const * sizeof(unsigned char));
     }
+    out->n_sc_vis = last.n_sc_vis;
+    memcpy(out->h_true_mag, last.h_true_mag, sizeof(out->h_true_mag));
+    memcpy(out->h_est_mag,  last.h_est_mag,  sizeof(out->h_est_mag));
+    memcpy(out->llr_hist_x, last.llr_hist_x, sizeof(out->llr_hist_x));
+    memcpy(out->llr_hist_y, last.llr_hist_y, sizeof(out->llr_hist_y));
+    out->conv_n = last.conv_n;
+    memcpy(out->conv_wts,   last.conv_wts,   sizeof(out->conv_wts));
+    out->n_rb_vis = last.n_rb_vis;
+    memcpy(out->ne_rb_var,    last.ne_rb_var,    sizeof(out->ne_rb_var));
+    memcpy(out->ne_rb_interf, last.ne_rb_interf, sizeof(out->ne_rb_interf));
     out->ne_est_var = ne_sum / (double)n_ok;
     out->avg_iters = it_sum / (double)n_ok;
     out->tx_used = (int)round(tx_sum / (double)n_ok);

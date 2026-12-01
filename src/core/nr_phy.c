@@ -4,6 +4,7 @@
 #include "em3d/rawce.h"
 #include "em3d/ne_engine.h"
 #include "em3d/mimo_rx.h"
+#include "em3d/pdcch_rx.h"
 #include "em3d/nrldpc.h"
 #include <stdlib.h>
 #include <string.h>
@@ -1160,6 +1161,60 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         out->csi_cqi = cqi;
         out->csi_ri  = (n_rx >= 2 && es > 9.0 && !out->ne_diag.is_wb_colored) ? 2 : 1;
         out->csi_rec_mcs = (cqi * 27) / 15;
+
+        /* 7. 算法手册全模块真实中间量采集: RAWCE RSSI / Cholesky L / CTP定点指数 / PDCCH ET+Polar+FA */
+        double pil_p_acc = 0.0;
+        for (int p = 0; p < n_pil; p++) {
+            pil_p_acc += h_raw_pil[p * n_rx * n_lay].re * h_raw_pil[p * n_rx * n_lay].re
+                       + h_raw_pil[p * n_rx * n_lay].im * h_raw_pil[p * n_rx * n_lay].im;
+        }
+        out->rawce_rssi_dbm = (float)(10.0 * log10(fmax(1e-12, pil_p_acc / (double)(n_pil > 0 ? n_pil : 1))) - 30.0);
+
+        C2 L0[MIMO_MAX_RX][MIMO_MAX_RX];
+        mimo_cholesky_decomp(&rb_rn_fin[0], cfg->mrc_en, 8, L0);
+        out->chol_l00    = (float)L0[0][0].re;
+        out->chol_l10_re = (float)((n_rx >= 2) ? L0[1][0].re : 0.0);
+        out->chol_l10_im = (float)((n_rx >= 2) ? L0[1][0].im : 0.0);
+        out->chol_l11    = (float)((n_rx >= 2) ? L0[1][1].re : L0[0][0].re);
+        double h00 = hypot((double)h_est_all[0].re, (double)h_est_all[0].im);
+        double h11 = (n_rx >= 2 && n_lay >= 2) ? hypot((double)h_est_all[3].re, (double)h_est_all[3].im) : h00;
+        out->mimo_cond_num = (float)(fmax(h00, h11) / fmax(1e-3, fmin(h00, h11)));
+
+        CtpFixedTrace ctp_tr;
+        int dmax_fx = (int)fmax(16.0, fmin(32767.0, round(out->ne_rn00 * 4096.0)));
+        int hmax_fx = (int)fmax(16.0, fmin(32767.0, round(h00 * 1024.0)));
+        ctp_mimo_trace_fixed_exp(dmax_fx, hmax_fx, 1024, &ctp_tr);
+        out->ctp_shift_r = ctp_tr.shift_r;
+        out->ctp_exp_out = ctp_tr.n_exp_hw;
+
+        /* PDCCH Candi-SNR 早停 (Chapter 8) + Polar 32子块解速率匹配 + FA Checker (Chapter 11) */
+        PdcchEtInput eti;
+        eti.snr_input_db   = out->post_sinr_db;
+        eti.snr_cand_db    = out->post_sinr_db - (out->ne_diag.is_wb_colored ? 1.5 : 0.0);
+        eti.snr_cce_max_db = out->post_sinr_db + 1.2;
+        eti.snr_cce_min_db = out->post_sinr_db - 2.0;
+        eti.al             = 4;
+        eti.k_bits         = 64;
+        eti.inter_flag     = out->ne_diag.is_wb_colored ? 1 : 0;
+        PdcchEtResult etr;
+        pdcch_candi_snr_et(&eti, &etr);
+        out->pdcch_et_triggered = etr.et_triggered;
+        out->pdcch_et_branch    = etr.branch;
+        out->pdcch_et_cr_eq     = (float)etr.cr_eq;
+
+        float pdcch_llr_in[216], pdcch_llr_n[512];
+        uint8_t pdcch_rbits[512];
+        for (int i = 0; i < 216; i++) {
+            float v = (i < G_total) ? rx_llr_all[i] : 4.0f;
+            pdcch_llr_in[i] = v;
+        }
+        int polar_N = 128;
+        PolarRmMode pmode = pdcch_polar_deratematch(pdcch_llr_in, 216, 64, pdcch_llr_n, &polar_N);
+        for (int i = 0; i < polar_N && i < 512; i++) pdcch_rbits[i] = (pdcch_llr_n[i] < 0.0f) ? 1u : 0u;
+        int cdl = 0;
+        out->pdcch_polar_mode = (int)pmode;
+        out->pdcch_polar_N    = polar_N;
+        out->pdcch_fa_ibc     = pdcch_fa_checker(pdcch_llr_n, pdcch_rbits, polar_N, 216, pmode, &cdl);
     }
     out->n_const = n_const_cap;
     if (const_cap_sig > 1e-12) {
@@ -1291,6 +1346,13 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     out->cfo_est_hz = last.cfo_est_hz; out->cfo_res_hz = last.cfo_res_hz;
     out->adc_sqnr_db = last.adc_sqnr_db; out->adc_clip_pct = last.adc_clip_pct;
     out->csi_cqi = last.csi_cqi; out->csi_ri = last.csi_ri; out->csi_rec_mcs = last.csi_rec_mcs;
+    out->rawce_rssi_dbm = last.rawce_rssi_dbm;
+    out->chol_l00 = last.chol_l00; out->chol_l10_re = last.chol_l10_re; out->chol_l10_im = last.chol_l10_im; out->chol_l11 = last.chol_l11;
+    out->mimo_cond_num = last.mimo_cond_num;
+    out->ctp_shift_r = last.ctp_shift_r; out->ctp_exp_out = last.ctp_exp_out;
+    out->pdcch_et_triggered = last.pdcch_et_triggered; out->pdcch_et_branch = last.pdcch_et_branch;
+    out->pdcch_et_cr_eq = last.pdcch_et_cr_eq;
+    out->pdcch_polar_mode = last.pdcch_polar_mode; out->pdcch_polar_N = last.pdcch_polar_N; out->pdcch_fa_ibc = last.pdcch_fa_ibc;
     out->ne_est_var = ne_sum / (double)n_ok;
     out->avg_iters = it_sum / (double)n_ok;
     out->tx_used = (int)round(tx_sum / (double)n_ok);

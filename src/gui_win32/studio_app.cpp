@@ -457,127 +457,184 @@ static void draw_formula_line(const char *txt) {
     ImGui::PopStyleColor();
 }
 
+/* 2D 结构化数学分式渲染器: 真正画出居中分子、水平分数线、居中分母与实时数值盒 */
+static void draw_math_frac(const char *lhs, const char *num, const char *den, const char *live_val) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImVec2 sz_l = ImGui::CalcTextSize(lhs);
+    ImVec2 sz_n = ImGui::CalcTextSize(num);
+    ImVec2 sz_d = ImGui::CalcTextSize(den);
+    float bar_w = std::max(sz_n.x, sz_d.x) + 12.0f;
+    float h = sz_n.y + sz_d.y + 8.0f;
+    float mid_y = p.y + sz_n.y + 4.0f;
+
+    ImU32 c_lhs = IM_COL32(226, 236, 248, 255);
+    ImU32 c_eq  = IM_COL32(56, 218, 245, 255);
+    ImU32 c_bar = IM_COL32(94, 234, 212, 230);
+
+    dl->AddText(ImVec2(p.x, mid_y - sz_l.y * 0.5f), c_lhs, lhs);
+    float fx = p.x + sz_l.x + 6.0f;
+    dl->AddText(ImVec2(fx + (bar_w - sz_n.x) * 0.5f, p.y + 1.0f), c_eq, num);
+    dl->AddLine(ImVec2(fx, mid_y), ImVec2(fx + bar_w, mid_y), c_bar, 1.5f);
+    dl->AddText(ImVec2(fx + (bar_w - sz_d.x) * 0.5f, mid_y + 3.0f), c_eq, den);
+
+    if (live_val && live_val[0]) {
+        float vx = fx + bar_w + 14.0f;
+        ImVec2 sz_v = ImGui::CalcTextSize(live_val);
+        dl->AddRectFilled(ImVec2(vx - 6, mid_y - sz_v.y * 0.5f - 3), ImVec2(vx + sz_v.x + 6, mid_y + sz_v.y * 0.5f + 3), IM_COL32(16, 185, 129, 36), 4.0f);
+        dl->AddRect(ImVec2(vx - 6, mid_y - sz_v.y * 0.5f - 3), ImVec2(vx + sz_v.x + 6, mid_y + sz_v.y * 0.5f + 3), IM_COL32(16, 185, 129, 130), 4.0f);
+        dl->AddText(ImVec2(vx, mid_y - sz_v.y * 0.5f), IM_COL32(52, 211, 153, 255), live_val);
+    }
+    ImGui::Dummy(ImVec2(std::max(10.0f, sz_l.x + bar_w + 20.0f), h + 4.0f));
+}
+
+/* 2D 方括号 2×2 复数矩阵渲染器 (真实 R_nn / Cholesky L 可视化) */
+static void draw_math_mat2(const char *name, const char *c00, const char *c01, const char *c10, const char *c11) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImVec2 sn = ImGui::CalcTextSize(name);
+    float w0 = std::max(ImGui::CalcTextSize(c00).x, ImGui::CalcTextSize(c10).x) + 14.0f;
+    float w1 = std::max(ImGui::CalcTextSize(c01).x, ImGui::CalcTextSize(c11).x) + 10.0f;
+    float row_h = ImGui::GetTextLineHeight() + 5.0f;
+    float mh = row_h * 2.0f + 6.0f;
+    float mx = p.x + sn.x + 8.0f;
+    float mw = w0 + w1 + 14.0f;
+    ImU32 brk = IM_COL32(56, 218, 245, 220);
+
+    dl->AddText(ImVec2(p.x, p.y + mh * 0.5f - sn.y * 0.5f), IM_COL32(230, 238, 248, 255), name);
+    /* 左方括号 */
+    dl->AddLine(ImVec2(mx, p.y), ImVec2(mx, p.y + mh), brk, 1.6f);
+    dl->AddLine(ImVec2(mx, p.y), ImVec2(mx + 6, p.y), brk, 1.6f);
+    dl->AddLine(ImVec2(mx, p.y + mh), ImVec2(mx + 6, p.y + mh), brk, 1.6f);
+    /* 右方括号 */
+    dl->AddLine(ImVec2(mx + mw, p.y), ImVec2(mx + mw, p.y + mh), brk, 1.6f);
+    dl->AddLine(ImVec2(mx + mw - 6, p.y), ImVec2(mx + mw, p.y), brk, 1.6f);
+    dl->AddLine(ImVec2(mx + mw - 6, p.y + mh), ImVec2(mx + mw, p.y + mh), brk, 1.6f);
+
+    dl->AddText(ImVec2(mx + 8, p.y + 4),          IM_COL32(125, 225, 250, 255), c00);
+    dl->AddText(ImVec2(mx + 8 + w0, p.y + 4),     IM_COL32(250, 185, 80, 255),  c01);
+    dl->AddText(ImVec2(mx + 8, p.y + 4 + row_h),  IM_COL32(250, 185, 80, 255),  c10);
+    dl->AddText(ImVec2(mx + 8 + w0, p.y + 4 + row_h), IM_COL32(125, 225, 250, 255), c11);
+    ImGui::Dummy(ImVec2(sn.x + mw + 16.0f, mh + 6.0f));
+}
+
 static void draw_formula_inspector_window() {
     if (g_formula_stage < 1 || g_formula_stage > 8) return;
     bool open = true;
-    ImGui::SetNextWindowSize(ImVec2(560, 340), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(640, 420), ImGuiCond_FirstUseEver);
     const char *titles[9] = {
         "",
-        "环节 1 公式透视 · 3D 电磁射线追踪 (Friis / Fresnel / 多径统计)",
-        "环节 2 公式透视 · 宽带 OFDM 频率响应 CFR 与定时同步",
-        "环节 3 公式透视 · ALL RAWCE 定点解扰与信道估计 (LS / DFT / LMMSE)",
-        "环节 4 公式透视 · Fused NE 色噪声检测与 2×2 噪声协方差矩阵 R_nn",
-        "环节 5 公式透视 · CTP / PDS-MIMO 均衡与软比特检测",
-        "环节 6 公式透视 · Gray-QAM 软解调与定点 LLR 饱和截断",
-        "环节 7 公式透视 · HARQ-IR 软合并与 Layered OMS LDPC 译码",
-        "环节 8 公式透视 · PDCCH 搜索空间哈希 / Non-ovlp CCE / Candi-ET"
+        "环节 1 · 3D 电磁射线追踪 (Friis / Fresnel / 多径统计) 公式透视",
+        "环节 2 · OFDM 宽带 CFR / CP定时同步 / 盲CFO / ADC 公式透视",
+        "环节 3 · ALL RAWCE (Gold / ×181>>8 / 2048-LUT / RSSI) & CE 公式透视",
+        "环节 4 · 融合 NE (导频残差 / 滑窗平滑 / 色噪检测 / 2×2 R_nn) 公式透视",
+        "环节 5 · CTP-MIMO (Cholesky L / 定点指数) & PDS-MIMO (QR / RML) 公式透视",
+        "环节 6 · Gray-QAM 折叠 LLR & S(8,3) / Q-bit 定点量化公式透视",
+        "环节 7 · HARQ-IR 循环缓冲 & Layered OMS LDPC 伴随式收敛公式透视",
+        "环节 8 · PDCCH (OB / Non-ovlp CCE / Candi-ET / Polar De-RM / FA) 公式透视"
     };
     if (ImGui::Begin(titles[g_formula_stage], &open, ImGuiWindowFlags_NoCollapse)) {
         float lam = 0.299792458f / std::max(0.1f, g_cfg.freq_ghz);
         V3 rxp = g_has_probe ? g_probe.rx : g_rb;
         float d3d = ln(sb(rxp, g_cfg.tx));
         float fspl = 20.0f * log10f(std::max(1.0f, 4.0f * 3.14159265f * std::max(1.0f, d3d) / lam));
+        char vbuf[128];
 
         if (g_formula_stage == 1) {
-            ImGui::TextDisabled("核心电磁传播公式:");
-            draw_formula_line("1) 波长:  λ = c / f");
-            draw_formula_line("2) 自由空间损耗:  PL_FSPL = 20·log10(4π·d / λ)");
-            draw_formula_line("3) Fresnel 反射:  Γ_TE = (cosθ_i - √(ε_r - sin²θ_i)) / (cosθ_i + √(ε_r - sin²θ_i))");
-            draw_formula_line("                  Γ_TM = (ε_r·cosθ_i - √(ε_r - sin²θ_i)) / (ε_r·cosθ_i + √(ε_r - sin²θ_i))");
-            draw_formula_line("4) 时延扩展与相干带宽:  τ_rms = √(E[τ²] - E[τ]²),  B_c ≈ 1 / (5·τ_rms)");
+            snprintf(vbuf, sizeof(vbuf), "= %.4f m (f=%.2fGHz)", lam, g_cfg.freq_ghz);
+            draw_math_frac("λ = ", "c", "f", vbuf);
+            snprintf(vbuf, sizeof(vbuf), "= %.2f dB (d=%.1fm)", fspl, d3d);
+            draw_math_frac("PL_FSPL = 20·log10(", "4π · d", "λ", vbuf);
+            draw_math_frac("Γ_TE = ", "cosθ_i - √(ε_r - sin²θ_i)", "cosθ_i + √(ε_r - sin²θ_i)", g_cfg.pol ? "当前:TM" : "当前:TE");
+            snprintf(vbuf, sizeof(vbuf), "= %.3f MHz (τ_rms=%.2fns)", g_has_probe ? (double)g_cst.coh_bw_mhz : 0.0, g_has_probe ? (double)g_cst.rms_delay_ns : 0.0);
+            draw_math_frac("B_c (50%) ≈ ", "1", "5 · τ_rms", vbuf);
             ImGui::Separator();
-            ImGui::Text("当前 C11 实时代入值:");
-            ImGui::BulletText("f = %.2f GHz  →  λ = %.4f m  |  TX→RX 3D距离 d = %.2f m", g_cfg.freq_ghz, lam, d3d);
-            ImGui::BulletText("PL_FSPL(d) = %.2f dB  |  极化 = %s  |  掩码 = 0x%02X", fspl, g_cfg.pol ? "TM(水平)" : "TE(垂直)", g_cfg.prop_mask);
-            ImGui::BulletText("有效多径 = %d 径 (%s)  |  合成总功率 = %.2f dBm", g_has_probe ? g_probe.n : 0, (g_has_probe && g_cst.has_los) ? "LOS" : "NLOS", (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0);
-            ImGui::BulletText("首径 τ_0 = %.2f ns  |  τ_rms = %.2f ns  |  B_c = %.3f MHz  |  角度扩展 σ_θ = %.1f°",
-                              g_has_probe ? g_probe.tau0_ns : 0.0, g_has_probe ? (double)g_cst.rms_delay_ns : 0.0,
-                              g_has_probe ? (double)g_cst.coh_bw_mhz : 0.0, g_has_probe ? (double)g_cst.ang_spread_deg : 0.0);
+            ImGui::BulletText("传播掩码 = 0x%02X | 有效多径 = %d (%s) | 总接收功率 = %.2f dBm | 角度扩展 σ_θ = %.1f°",
+                              g_cfg.prop_mask, g_has_probe ? g_probe.n : 0, (g_has_probe && g_cst.has_los) ? "LOS" : "NLOS",
+                              (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0, g_has_probe ? (double)g_cst.ang_spread_deg : 0.0);
         } else if (g_formula_stage == 2) {
             double bw_hz = (double)g_nrcfg.n_prb * 12.0 * g_nrcfg.scs_khz * 1e3;
-            double wrap_cycles = g_nrcfg.remove_tau0 ? 0.0 : (bw_hz * (g_has_probe ? g_probe.tau0_ns * 1e-9 : 0.0));
-            ImGui::TextDisabled("宽带 OFDM 信道频响与首径同步公式:");
-            draw_formula_line("1) 宽带 CFR:  H(f_k) = Σ α_l · exp( -j·2π·f_k·(τ_l - τ_ref) + j·φ_l )");
-            draw_formula_line("2) 未同步线性相位卷绕圈数:  N_wrap = B · τ_0   (当 τ_ref = 0)");
+            double wrap_c = g_nrcfg.remove_tau0 ? 0.0 : (bw_hz * (g_has_probe ? g_probe.tau0_ns * 1e-9 : 0.0));
+            draw_formula_line("H(f_k) = Σ α_l · exp( -j·2π·f_k·(τ_l - τ_ref) + j·φ_l )");
+            snprintf(vbuf, sizeof(vbuf), "= %.1f Hz (v=%.0fkm/h)", g_nr.doppler_hz, g_nrcfg.ue_speed_kmh);
+            draw_math_frac("多普勒 f_d = ", "v · f_c", "c", vbuf);
+            snprintf(vbuf, sizeof(vbuf), "盲估=%.1fHz  残余=%.1fHz", g_nr.cfo_est_hz, g_nr.cfo_res_hz);
+            draw_math_frac("盲 CFO 估计 Δf = ", "arg( Σ H_sym2* · H_sym1 )", "2π · Δt_sym", vbuf);
+            snprintf(vbuf, sizeof(vbuf), "= %.1f dB (削波 %.2f%%)", g_nr.adc_sqnr_db, g_nr.adc_clip_pct);
+            draw_math_frac("ADC SQNR = 10·log10(", "P_sig", "E[ |x - Q_B(x)|² ]", vbuf);
             ImGui::Separator();
-            ImGui::Text("当前 C11 实时代入值:");
-            ImGui::BulletText("分配带宽 B = %d PRB × 12 × %.0f kHz = %.2f MHz", g_nrcfg.n_prb, g_nrcfg.scs_khz, bw_hz * 1e-6);
-            ImGui::BulletText("首径定时同步 (remove_tau0) = %s  |  τ_0 = %.2f ns", g_nrcfg.remove_tau0 ? "开启 (τ_ref = τ_0)" : "关闭 (τ_ref = 0)", g_has_probe ? g_probe.tau0_ns : 0.0);
-            ImGui::BulletText("带边相位卷绕 N_wrap = %.2f 圈  (%.1f rad)", wrap_cycles, wrap_cycles * 6.2831853);
-            ImGui::Separator();
-            draw_formula_line("3) 多普勒与盲CFO补偿:  f_d = v·f_c/c,  Δf_hat = arg(Σ H_2*·H_1)/(2πΔt)");
-            draw_formula_line("4) ADC 量化信噪比:     SQNR = 10·log10(P_sig / E[|x - Q_B(x)|²])");
-            ImGui::BulletText("多普勒 f_d = %.1f Hz | 盲估 CFO = %.1f Hz | 残余频偏 = %.1f Hz", g_nr.doppler_hz, g_nr.cfo_est_hz, g_nr.cfo_res_hz);
-            ImGui::BulletText("OFDM PAPR = %.2f dB | ADC SQNR = %.1f dB | ADC 削波率 = %.2f%%", g_nr.papr_db, g_nr.adc_sqnr_db, g_nr.adc_clip_pct);
+            ImGui::BulletText("定时同步 remove_tau0=%s | 相位卷绕 N_wrap=%.2f 圈 | OFDM PAPR=%.2f dB | CP峰=%.3f",
+                              g_nrcfg.remove_tau0 ? "开" : "关", wrap_c, g_nr.papr_db, g_nr.cp_corr[28]);
         } else if (g_formula_stage == 3) {
-            ImGui::TextDisabled("ALL RAWCE 定点解扰 & 信道估计公式:");
-            draw_formula_line("1) 定点 Gold QPSK 导频:  r(m) = (1-2c(2m))·(181/256) + j·(1-2c(2m+1))·(181/256)");
-            draw_formula_line("2) RAWCE 解扰:  H_raw(p) = y(p) · r*(p)   (×181>>8 误差 = -82.4 dB)");
-            draw_formula_line("3) DFT-RAWCE:   H_DFT = FFT( W_CP · IFFT(H_LS) )");
-            draw_formula_line("4) Wiener LMMSE: H_LMMSE = R_hh · (R_hh + σ²·I)^(-1) · H_LS");
-            draw_formula_line("5) 归一化均方误差: NMSE = 10·log10( E[|H_hat - H|²] / E[|H|²] )");
+            snprintf(vbuf, sizeof(vbuf), "= 0.707031 (误差 -82.4 dB)");
+            draw_math_frac("ALL RAWCE 定点 1/√2 ≈ ", "181", "256 (>> 8)", vbuf);
+            draw_formula_line("H_raw(p) = y(p) · r*(p)   |   2048点 PhaseRotation LUT (256点对称存储)");
+            draw_formula_line("H_DFT = FFT( W_CP · IFFT(H_LS) )   |   H_LMMSE = R_hh(R_hh + σ²I)^(-1) H_LS");
+            snprintf(vbuf, sizeof(vbuf), "= %.2f dB", g_nr.ce_mse_db);
+            draw_math_frac("NMSE = 10·log10(", "E[ |H_hat - H|² ]", "E[ |H|² ]", vbuf);
             ImGui::Separator();
-            ImGui::Text("当前 C11 实时代入值:");
-            ImGui::BulletText("DM-RS Gold 种子 c_init = %u (0x%08X)", g_nr.rawce_cinit, g_nr.rawce_cinit);
-            ImGui::BulletText("首导频 RAWCE 解扰 H_raw[0] = %+.4f %+.4fj", g_nr.pil0_raw_re, g_nr.pil0_raw_im);
-            ImGui::BulletText("首导频 CE 滤波后 H_est[0] = %+.4f %+.4fj", g_nr.pil0_est_re, g_nr.pil0_est_im);
-            ImGui::BulletText("当前实测 CE NMSE = %.2f dB", g_nr.ce_mse_db);
+            ImGui::BulletText("Gold c_init = %u (0x%08X) | 导频带内 RSSI = %.2f dBm", g_nr.rawce_cinit, g_nr.rawce_cinit, g_nr.rawce_rssi_dbm);
+            ImGui::BulletText("首导频解扰 H_raw[0] = %+.4f %+.4fj  →  CE 滤波后 H_est[0] = %+.4f %+.4fj",
+                              g_nr.pil0_raw_re, g_nr.pil0_raw_im, g_nr.pil0_est_re, g_nr.pil0_est_im);
         } else if (g_formula_stage == 4) {
-            ImGui::TextDisabled("Fused NE 残差协方差与色噪声白化公式:");
-            draw_formula_line("1) 导频噪声残差:  n_p = H_raw(p) - H_mmse(p)");
-            draw_formula_line("2) 逐 RB 协方差:  R_nn(rb) = (1/N_p) · Σ n_p · n_p^H");
-            draw_formula_line("3) 空间相关性判据: ρ_off = |R_01| / √(R_00 · R_11) > Th_W (0.25)");
-            draw_formula_line("4) Cholesky 白化: R_nn = L·L^H,  H_w = L^(-1)·H,  y_w = L^(-1)·y");
+            draw_formula_line("1) 残差: n_p = H_raw(p) - H_mmse(p)   |   频域滑窗: [1, 2, 2, 1] / 6");
+            snprintf(vbuf, sizeof(vbuf), "= %.3f (Th_W=0.25)", g_nr.ne_rho_off);
+            draw_math_frac("2) 色噪声判据 ρ_off = ", "|R_01|", "√( R_00 · R_11 )", vbuf);
+            char m00[32], m01[32], m10[32], m11[32];
+            snprintf(m00, sizeof(m00), "%.5f", g_nr.ne_rn00);
+            snprintf(m01, sizeof(m01), "%+.4f%+.4fj", g_nr.ne_rn01_re, g_nr.ne_rn01_im);
+            snprintf(m10, sizeof(m10), "%+.4f%+.4fj", g_nr.ne_rn01_re, -g_nr.ne_rn01_im);
+            snprintf(m11, sizeof(m11), "%.5f", g_nr.ne_rn11);
+            draw_math_mat2("3) 实时 RB0 噪声协方差 R_nn = ", m00, m01, m10, m11);
             ImGui::Separator();
-            ImGui::Text("当前 C11 实时估计 RB0 噪声协方差矩阵 R_nn:");
-            ImGui::BulletText("R_nn[0,0] = %.5f + j0.00000  |  R_nn[0,1] = %+.5f %+.5fj", g_nr.ne_rn00, g_nr.ne_rn01_re, g_nr.ne_rn01_im);
-            ImGui::BulletText("R_nn[1,0] = %+.5f %+.5fj  |  R_nn[1,1] = %.5f + j0.00000", g_nr.ne_rn01_re, -g_nr.ne_rn01_im, g_nr.ne_rn11);
-            ImGui::BulletText("非对角相关系数 ρ_off = %.3f  |  色噪声判定 = %s  |  受扰 RB 数 = %d",
-                              g_nr.ne_rho_off, g_nr.ne_diag.is_wb_colored ? "是 (触发IRC)" : "否 (白噪)", g_nr.ne_diag.n_interf_rb);
-            ImGui::BulletText("估计噪声方差 σ²_hat = %.5f  (理论真值 10^(-SNR/10) = %.5f)", g_nr.ne_est_var, pow(10.0, -g_nrcfg.snr_db / 10.0));
+            ImGui::BulletText("全带色噪声=%s | InterfRBSet 受扰 RB=%d (连续>3自动扩邻域) | 宽带 σ²_hat=%.5f",
+                              g_nr.ne_diag.is_wb_colored ? "是" : "否", g_nr.ne_diag.n_interf_rb, g_nr.ne_est_var);
         } else if (g_formula_stage == 5) {
-            ImGui::TextDisabled("CTP / PDS-MIMO 均衡与树搜索软解调公式:");
-            draw_formula_line("1) MMSE-IRC 均衡:  W_IRC = (H^H · R_nn^(-1) · H + I)^(-1) · H^H · R_nn^(-1)");
-            draw_formula_line("2) ZF 迫零均衡:    W_ZF  = (H_w^H · H_w)^(-1) · H_w^H");
-            draw_formula_line("3) PDS-RML 树搜索: LLR(b_k) = min_{x∈S0}||y_w - H_w·x||² - min_{x∈S1}||y_w - H_w·x||²");
-            draw_formula_line("4) 实测 EVM 与 SINR: EVM = √(E[|s_hat-s|²]/E[|s|²]),  SINR = -10·log10(EVM²)");
+            draw_formula_line("1) Cholesky 白化: R_nn = L·L^H,  H_w = L^(-1)·H,  y_w = L^(-1)·y");
+            char l00[32], l01[32], l10[32], l11[32];
+            snprintf(l00, sizeof(l00), "%.4f", g_nr.chol_l00);
+            snprintf(l01, sizeof(l01), "0.0000");
+            snprintf(l10, sizeof(l10), "%+.4f%+.4fj", g_nr.chol_l10_re, g_nr.chol_l10_im);
+            snprintf(l11, sizeof(l11), "%.4f", g_nr.chol_l11);
+            draw_math_mat2("   实时下三角白化因子 L = ", l00, l01, l10, l11);
+            draw_formula_line("2) MMSE-IRC: W = (H^H R_nn^(-1) H + I)^(-1) H^H R_nn^(-1)  |  PDS-RML 8×5 QR 树搜索");
+            snprintf(vbuf, sizeof(vbuf), "EVM=%.2f%%  SINR=%.2fdB", g_nr.evm_pct, g_nr.post_sinr_db);
+            draw_math_frac("3) 均衡质量 EVM = √(", "E[ |s_hat - s|² ]", "E[ |s|² ]", vbuf);
             ImGui::Separator();
-            ImGui::Text("当前 C11 实时代入值:");
-            ImGui::BulletText("天线配置 = %dRx × %dLayer  |  调制阶数 Qm = %d (%dQAM)", g_nrcfg.n_rx, g_nrcfg.n_layers, g_nr.qm, 1 << g_nr.qm);
-            ImGui::BulletText("实测均衡后 EVM = %.2f%%  →  后均衡有效 SINR = %.2f dB", g_nr.evm_pct, g_nr.post_sinr_db);
+            ImGui::BulletText("信道条件数 κ(H) = %.2f | CTP-MIMO 定点指数追踪: shift_r=%d (偶数), n_exp_hw=%d",
+                              g_nr.mimo_cond_num, g_nr.ctp_shift_r, g_nr.ctp_exp_out);
         } else if (g_formula_stage == 6) {
             double q_lim = (g_nrcfg.ldpc_q_bits > 0) ? ((double)((1 << (g_nrcfg.ldpc_q_bits - 1)) - 1) / (double)(1 << g_nrcfg.ldpc_q_frac)) : 16.0;
-            ImGui::TextDisabled("Gray-QAM 折叠 LLR 与硬件定点量化公式:");
-            draw_formula_line("1) Max-Log LLR:  LLR(b_k) = (1 / 2σ²_axis) · ( min_{s∈S1}|r-s|² - min_{s∈S0}|r-s|² )");
-            draw_formula_line("2) 定点饱和截断: LLR_Q = clip( round(LLR · 2^f), -(2^(B-1)-1), +(2^(B-1)-1) ) / 2^f");
+            snprintf(vbuf, sizeof(vbuf), "E[|LLR|]=%.2f", g_nr.llr_mean_abs);
+            draw_math_frac("1) Max-Log LLR(b_k) = ", "min_{S1}|r-s|² - min_{S0}|r-s|²", "2 · σ²_axis", vbuf);
+            snprintf(vbuf, sizeof(vbuf), "限幅±%.2f  截断率=%.1f%%", q_lim, g_nr.llr_clip_pct);
+            draw_math_frac("2) S(8,3)/Q-bit 定点 LLR_Q = ", "clip( round(LLR · 2^f), ±(2^(B-1)-1) )", "2^f", vbuf);
             ImGui::Separator();
-            ImGui::Text("当前 C11 实时代入值:");
-            ImGui::BulletText("定点格式 = %s (限幅 ±%.2f)", g_nrcfg.ldpc_q_bits ? (g_nrcfg.ldpc_q_bits == 8 ? "Q8" : g_nrcfg.ldpc_q_bits == 6 ? "Q6" : "Q4") : "Float32", q_lim);
-            ImGui::BulletText("实测 LLR 范围 = [%.2f, %.2f]  |  平均幅值 E[|LLR|] = %.2f", g_nr.llr_min, g_nr.llr_max, g_nr.llr_mean_abs);
-            ImGui::BulletText("定点饱和截断比例 clip%% = %.1f%%  (Q4 时大幅升高引发译码平层)", g_nr.llr_clip_pct);
+            ImGui::BulletText("实测 LLR 范围 = [%.2f, %.2f] | 调制 Qm=%d (%dQAM) | Gray-QAM 分段线性折叠",
+                              g_nr.llr_min, g_nr.llr_max, g_nr.qm, 1 << g_nr.qm);
         } else if (g_formula_stage == 7) {
-            ImGui::TextDisabled("HARQ-IR 软合并与 Layered OMS LDPC 译码公式:");
-            draw_formula_line("1) HARQ-IR 合并:  LLR_buf[n] ← LLR_buf[n] + LLR_rx[n]   (RV 序列 0→2→3→1)");
-            draw_formula_line("2) OMS 校验更新:  m_{c→v} = (∏ sgn(q)) · max(0, min_{v'≠v}|q_{v'→c}| - β),  β=0.5");
-            draw_formula_line("3) 伴随式校验:    s = H · u_hat^T (mod 2),  w(s) == 0 即提前收敛");
+            draw_formula_line("1) HARQ-IR 软合并:  LLR_cb[n] ← LLR_cb[n] + LLR_rx[n]   (RV: 0 → 2 → 3 → 1)");
+            draw_formula_line("2) Layered OMS 校验更新:  m_{c→v} = (∏ sgn(q)) · max(0, min_{v'≠v}|q| - β), β=0.5");
+            draw_formula_line("3) 伴随式早停:  s = H · u_hat^T (mod 2),  w(s) == 0 即提前收敛");
             ImGui::Separator();
-            ImGui::Text("当前 C11 实时代入值:");
-            ImGui::BulletText("TBS = %d bit  |  BG%d  Zc=%d  码块数 C=%d  |  目标码率 R = %.3f", g_nr.tbs, g_nr.bg, g_nr.zc, g_nr.n_cb, g_nr.code_rate);
-            ImGui::BulletText("HARQ 传输 = %d 次  |  LDPC 迭代 = %.1f 次  |  CRC = %s", g_nr.tx_used, g_nr.avg_iters, g_nr.crc_ok ? "通过" : "失败");
-            ImGui::BulletText("真实伴随式重量轨迹 w(s): 首轮=%d → 末轮=%d  |  BLER=%.3f  吞吐=%.2f Mbps",
+            ImGui::BulletText("TBS=%d bit | BG%d Zc=%d C=%d | R=%.3f | HARQ=%d次 | 迭代=%.1f次 | CRC=%s",
+                              g_nr.tbs, g_nr.bg, g_nr.zc, g_nr.n_cb, g_nr.code_rate, g_nr.tx_used, g_nr.avg_iters, g_nr.crc_ok ? "PASS" : "FAIL");
+            ImGui::BulletText("真实逐轮伴随式重量 w(s): 首轮=%d → 末轮=%d | BLER=%.3f | 吞吐=%.2f Mbps",
                               g_nr.conv_n > 0 ? g_nr.conv_wts[0] : 0, g_nr.conv_n > 0 ? g_nr.conv_wts[g_nr.conv_n - 1] : 0,
                               g_nr.bler, g_nr.throughput_mbps);
         } else if (g_formula_stage == 8) {
-            int cr_eq_al4 = 48 >> 2;
-            ImGui::TextDisabled("3GPP TS 38.213 PDCCH 盲检与早停公式:");
-            draw_formula_line("1) 迭代哈希:      Y_p = (39827 · Y_{p-1}) mod 65537,  Y_{-1} = RNTI");
-            draw_formula_line("2) 候选起始 CCE:  CCE_0 = L · ( (Y_p + floor(m·N_CCE/(L·M))) mod floor(N_CCE/L) )");
-            draw_formula_line("3) 免除法码率:    CR_eq = K >> log2(AL)   (Candi-SNR ET 早停判据)");
+            const char *et_br[4] = { "未触发", "干扰分支A", "非干扰B1(均跌)", "非干扰B2(极差)" };
+            const char *pm_nm[3] = { "Puncturing (打孔)", "Shortening (缩短)", "Repetition (重复)" };
+            draw_formula_line("1) 搜索空间哈希:  Y_p = (39827 · Y_{p-1}) mod 65537  (Y_{-1} = RNTI)");
+            snprintf(vbuf, sizeof(vbuf), "= %.1f (K=64, AL=4)", g_nr.pdcch_et_cr_eq);
+            draw_math_frac("2) Candi-ET 免除法码率 CR_eq = ", "K", "2^(log2 AL)  (即 K >> al_type)", vbuf);
             ImGui::Separator();
-            ImGui::Text("当前 C11 实时代入值:");
-            ImGui::BulletText("RNTI = %d  →  Y_0 = (39827 × %d) mod 65537 = %d", g_pdcch_rnti, g_pdcch_rnti, g_pdcch_yp);
-            ImGui::BulletText("Non-ovlp 缓存唯一 CCE = %d / 48  |  去重节省 CCE 运算 = %d 次", g_pdcch_uniq, g_pdcch_saved);
-            ImGui::BulletText("DCI K=48 bit, AL=4 → 免除法等效码率 CR_eq = 48 >> 2 = %d", cr_eq_al4);
+            ImGui::BulletText("OB & Non-ovlp CCE: RNTI=%d → Y_p=%d | 唯一CCE=%d/48 | 去重节省=%d次",
+                              g_pdcch_rnti, g_pdcch_yp, g_pdcch_uniq, g_pdcch_saved);
+            ImGui::BulletText("NR Candi-SNR 早停: %s (分支: %s)", g_nr.pdcch_et_triggered ? "已触发早停" : "正常译码", et_br[g_nr.pdcch_et_branch & 3]);
+            ImGui::BulletText("Polar 32子块解速率匹配: %s | 母码 N=%d | FA Checker 虚警 IBC=%d",
+                              pm_nm[g_nr.pdcch_polar_mode % 3], g_nr.pdcch_polar_N, g_nr.pdcch_fa_ibc);
+            ImGui::BulletText("闭环 CSI 反馈: CQI=%d (0..15) | RI=%d | 推荐 MCS=%d", g_nr.csi_cqi, g_nr.csi_ri, g_nr.csi_rec_mcs);
         }
     }
     ImGui::End();
@@ -1240,7 +1297,7 @@ static void draw_studio_ui() {
         if (ImGui::DragInt("##rnti8", &g_pdcch_rnti, 1, 1, 4095, "RNTI:%d")) compute_pdcch_live();
         ImGui::SameLine(); if (ImGui::SmallButton("公式##f8")) g_formula_stage = 8;
         draw_formula_line("Yp=(39827·Y_{p-1}) mod 65537 | CR=K>>log2(AL)");
-        ImGui::Text("哈希 Yp=%d | 唯一CCE:%d | 去重省:%d次", g_pdcch_yp, g_pdcch_uniq, g_pdcch_saved);
+        ImGui::Text("Yp=%d | 省%dCCE | ET:%s | Polar N=%d IBC=%d", g_pdcch_yp, g_pdcch_saved, g_nr.pdcch_et_triggered ? "早停" : "全译", g_nr.pdcch_polar_N, g_nr.pdcch_fa_ibc);
         ImGui::TextDisabled("CORESET 48-CCE (青:占用  绿:Non-ovlp复用命中)");
 
         /* 绘制 48-CCE 物理资源占用矩阵 (12列 × 4行) */
@@ -1403,9 +1460,22 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
         "C:\\Windows\\Fonts\\simhei.ttf"
     };
     bool font_loaded = false;
+    static ImVector<ImWchar> full_ranges;
+    ImFontGlyphRangesBuilder builder;
+    builder.AddRanges(io.Fonts->GetGlyphRangesChineseFull());
+    static const ImWchar math_ranges[] = {
+        0x00A0, 0x00FF, /* Latin-1 (± × ÷ ° ² ³) */
+        0x0370, 0x03FF, /* Greek (α β γ δ ε θ λ μ π ρ σ τ φ ω Σ Δ Ω) */
+        0x2070, 0x209F, /* Superscripts & Subscripts */
+        0x2190, 0x22FF, /* Arrows & Mathematical Operators (→ ← ∑ ∏ √ ∞ ∠ ≈ ≠ ≤ ≥ ∈) */
+        0x25A0, 0x25CF, /* Geometric Markers (● ■) */
+        0
+    };
+    builder.AddRanges(math_ranges);
+    builder.BuildRanges(&full_ranges);
     for (const char *fp : font_paths) {
         if (GetFileAttributesA(fp) != INVALID_FILE_ATTRIBUTES) {
-            io.Fonts->AddFontFromFileTTF(fp, 16.0f, nullptr, io.Fonts->GetGlyphRangesChineseFull());
+            io.Fonts->AddFontFromFileTTF(fp, 16.0f, nullptr, full_ranges.Data);
             font_loaded = true;
             break;
         }

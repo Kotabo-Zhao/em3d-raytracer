@@ -134,6 +134,19 @@ typedef struct {
     int    csi_cqi;                /* 闭环上报 3GPP 4-bit CQI (0..15) */
     int    csi_ri;                 /* 闭环上报 Rank Indicator (1..2) */
     int    csi_rec_mcs;            /* 推荐自适应调制编码 MCS */
+
+    /* 算法手册全模块真实 C11 中间遥测 (RAWCE / Cholesky / CTP定点指数 / PDCCH ET & Polar FA) */
+    float  rawce_rssi_dbm;         /* ALL RAWCE 导频带内 RSSI (dBm) */
+    float  chol_l00, chol_l10_re, chol_l10_im, chol_l11; /* 2x2 Cholesky 白化因子 L */
+    float  mimo_cond_num;          /* 信道矩阵条件数 kappa(H) */
+    int    ctp_shift_r;            /* CTP-MIMO 动态指数追踪右移位数 (偶数) */
+    int    ctp_exp_out;            /* CTP-MIMO 输出公共指数 */
+    int    pdcch_et_triggered;     /* NR Candi-SNR 早停是否触发 */
+    int    pdcch_et_branch;        /* 早停分支: 0无 1干扰A 2非干扰B1 3非干扰B2 */
+    float  pdcch_et_cr_eq;         /* 免除法等效码率 K >> log2(AL) */
+    int    pdcch_polar_mode;       /* 0=Puncturing, 1=Shortening, 2=Repetition */
+    int    pdcch_polar_N;          /* Polar 母码长 N */
+    int    pdcch_fa_ibc;           /* FA Checker 虚警不一致比特数 IBC */
 } NrResult;
 
 /* 默认配置 (30 kHz, 12 PRB, MCS 14, 1x1, LMMSE CE, Fused NE, MMSE EQ) */

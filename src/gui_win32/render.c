@@ -323,10 +323,10 @@ static const char *FS_HEAT =
     "  vec4 t = texture(uTex, vUV);\n"
     "  vec2 e = smoothstep(vec2(0.0), vec2(0.012), vUV)\n"
     "         * smoothstep(vec2(0.0), vec2(0.012), vec2(1.0) - vUV);\n"
-    "  float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114));
-  float contour = 1.0 - smoothstep(0.0, 0.06, abs(fract(lum * 10.0) - 0.5));
-  vec3 c_out = mix(t.rgb, vec3(1.0), contour * 0.16);
-  o = vec4(c_out, t.a * uOpacity * 0.78 * e.x * e.y);\n"
+    "  float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114));\n"
+    "  float contour = 1.0 - smoothstep(0.0, 0.06, abs(fract(lum * 10.0) - 0.5));\n"
+    "  vec3 c_out = mix(t.rgb, vec3(1.0), contour * 0.16);\n"
+    "  o = vec4(c_out, t.a * uOpacity * 0.78 * e.x * e.y);\n"
     "}\n";
 
 /* ===================== 状态 ===================== */

@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
-project(em3d_studio C)
+project(em3d_studio C CXX)
 set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
 
 file(GLOB CORE_SRCS "src/core/*.c")
 add_library(em3d_core STATIC ${CORE_SRCS})
@@ -13,9 +14,16 @@ add_executable(em3d_cli src/cli/main.c)
 target_link_libraries(em3d_cli PRIVATE em3d_core)
 
 if(WIN32)
-    file(GLOB GUI_SRCS "src/gui_win32/*.c")
-    add_executable(em3d_studio WIN32 ${GUI_SRCS})
+    set(STUDIO_SRCS
+        src/gui_win32/glcore.c src/gui_win32/gfx.c src/gui_win32/render.c
+        src/gui_win32/studio_app.cpp
+        third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp
+        third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp
+        third_party/imgui/imgui_impl_win32.cpp third_party/imgui/imgui_impl_opengl3.cpp
+        third_party/implot/implot.cpp third_party/implot/implot_items.cpp
+    )
+    add_executable(em3d_studio WIN32 ${STUDIO_SRCS})
     target_compile_definitions(em3d_studio PRIVATE UNICODE _UNICODE)
-    target_include_directories(em3d_studio PRIVATE src/gui_win32)
+    target_include_directories(em3d_studio PRIVATE src/gui_win32 third_party/imgui third_party/implot)
     target_link_libraries(em3d_studio PRIVATE em3d_core opengl32 gdi32 user32 comdlg32 dwmapi)
 endif()

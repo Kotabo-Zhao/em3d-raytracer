@@ -14,9 +14,13 @@ CORE_SRCS := \
     src/core/rawce.c src/core/ne_engine.c src/core/mimo_rx.c src/core/pdcch_rx.c \
     src/core/nrldpc.c src/core/nr_phy.c
 
-GUI_SRCS := \
-    src/gui_win32/main.c src/gui_win32/app.c src/gui_win32/glcore.c \
-    src/gui_win32/gfx.c src/gui_win32/render.c src/gui_win32/ui.c
+GL_C_SRCS := src/gui_win32/glcore.c src/gui_win32/gfx.c src/gui_win32/render.c
+IMGUI_SRCS := \
+    third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp \
+    third_party/imgui/imgui_tables.cpp third_party/imgui/imgui_widgets.cpp \
+    third_party/imgui/imgui_impl_win32.cpp third_party/imgui/imgui_impl_opengl3.cpp \
+    third_party/implot/implot.cpp third_party/implot/implot_items.cpp \
+    src/gui_win32/studio_app.cpp
 
 CORE_OBJS := $(patsubst src/core/%.c,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 CORE_LIB  := $(BUILD_DIR)/libem3d_core.a
@@ -24,8 +28,14 @@ CLI_BIN   := $(BUILD_DIR)/em3d_cli
 TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos
 
 WINCC     ?= x86_64-w64-mingw32-gcc
-WINFLAGS  := -O2 -std=c11 -Wall -Wextra -Wno-unused-parameter -DUNICODE -D_UNICODE -Iinclude -Isrc/core -Isrc/gui_win32
-WINLIBS   := -mwindows -municode -static-libgcc -lopengl32 -lgdi32 -luser32 -lcomdlg32 -ldwmapi -lm
+WINCXX    ?= x86_64-w64-mingw32-g++
+WIN_INC   := -Iinclude -Isrc/core -Isrc/gui_win32 -Ithird_party/imgui -Ithird_party/implot
+WIN_CFLAGS:= -O2 -std=c11 -DUNICODE -D_UNICODE $(WIN_INC)
+WIN_CXXF  := -O2 -std=c++17 -DUNICODE -D_UNICODE $(WIN_INC)
+WIN_LIBS  := -mwindows -municode -static-libgcc -static-libstdc++ -lopengl32 -lgdi32 -luser32 -lcomdlg32 -ldwmapi -lm
+
+WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
+WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
 
 .PHONY: all test win64 clean
 
@@ -54,8 +64,16 @@ test: $(TEST_BINS)
 	done; \
 	echo "ALL UNIT TESTS PASSED!"
 
-win64: | $(BUILD_DIR)/obj
-	$(WINCC) $(WINFLAGS) $(CORE_SRCS) $(GUI_SRCS) -o $(BUILD_DIR)/em3d_studio.exe $(WINLIBS)
+$(BUILD_DIR)/winobj/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(WINCC) $(WIN_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/winobj/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(WINCXX) $(WIN_CXXF) -c $< -o $@
+
+win64: $(WIN_C_OBJS) $(WIN_CXX_OBJS)
+	$(WINCXX) -O2 $(WIN_C_OBJS) $(WIN_CXX_OBJS) -o $(BUILD_DIR)/em3d_studio.exe $(WIN_LIBS)
 	@echo "[OK] Built $(BUILD_DIR)/em3d_studio.exe"
 
 clean:

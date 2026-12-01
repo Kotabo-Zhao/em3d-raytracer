@@ -1044,6 +1044,14 @@ void render_frame(int w, int h, const Camera *cam, const Scene *sc,
                   const Viz3 *viz, const Rx3 *rx, int rxmode,
                   const ViewOpts *opt, const V3 *txs, int ntx,
                   V3 ra, V3 rb, float t) {
+    render_frame_rect(0, 0, w, h, cam, sc, viz, rx, rxmode, opt, txs, ntx, ra, rb, t);
+}
+
+void render_frame_rect(int vx, int vy, int vw, int vh, const Camera *cam, const Scene *sc,
+                       const Viz3 *viz, const Rx3 *rx, int rxmode,
+                       const ViewOpts *opt, const V3 *txs, int ntx,
+                       V3 ra, V3 rb, float t) {
+    int w = vw, h = vh;
     if (!g_ready || !cam || w <= 0 || h <= 0) return;
 
     ViewOpts o;
@@ -1095,8 +1103,9 @@ void render_frame(int w, int h, const Camera *cam, const Scene *sc,
     }
 
     /* ---- 主 pass ---- */
-    glViewport(0, 0, w, h);
-    glDisable(GL_SCISSOR_TEST);
+    glViewport(vx, vy, vw, vh);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(vx, vy, vw, vh);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glDisable(GL_CULL_FACE);

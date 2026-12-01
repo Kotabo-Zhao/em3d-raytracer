@@ -4,20 +4,27 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#ifndef __cplusplus
 #include <stdatomic.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+#ifdef __cplusplus
+typedef volatile int em3d_atomic_int;
+static inline void em3d_atomic_store(em3d_atomic_int *a, int v) { *a = v; }
+static inline int em3d_atomic_load(const em3d_atomic_int *a) { return *a; }
+#else
 typedef atomic_int em3d_atomic_int;
-
 static inline void em3d_atomic_store(em3d_atomic_int *a, int v) {
     atomic_store_explicit(a, v, memory_order_release);
 }
 static inline int em3d_atomic_load(const em3d_atomic_int *a) {
     return atomic_load_explicit(a, memory_order_acquire);
 }
+#endif
 
 /* 高精度单调时钟（毫秒） */
 double em3d_time_ms(void);

@@ -1,25 +1,50 @@
-CC      = gcc
-CFLAGS  = -O2 -std=c11 -Wall -Wextra -Wno-unused-parameter -municode -DUNICODE -D_UNICODE
-LDFLAGS = -mwindows -lgdi32 -luser32 -lcomdlg32 -lkernel32
+CC      ?= gcc
+CFLAGS  := -O2 -std=c11 -Wall -Wextra -Wno-unused-parameter -Iinclude -Isrc/core
+LDFLAGS := -lm
 
-SRC = src/main.c src/gui.c src/engine.c src/map.c
-OBJ = $(SRC:.c=.o)
-BIN = em_raytracer.exe
+UNAME_S := $(shell uname -s 2>/dev/null || echo Windows)
+ifneq ($(UNAME_S),Windows)
+    LDFLAGS += -lpthread
+endif
 
-all: $(BIN)
+BUILD_DIR := build
+CORE_SRCS := \
+    src/core/platform.c src/core/scene.c src/core/curved.c src/core/rt3.c \
+    src/core/channel.c src/core/models.c src/core/interf.c src/core/phy_legacy.c \
+    src/core/rawce.c src/core/ne_engine.c src/core/mimo_rx.c src/core/pdcch_rx.c \
+    src/core/nrldpc.c src/core/nr_phy.c
 
-$(BIN): $(OBJ)
-	$(CC) $(OBJ) -o $@ $(LDFLAGS)
+CORE_OBJS := $(patsubst src/core/%.c,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
+CORE_LIB  := $(BUILD_DIR)/libem3d_core.a
+CLI_BIN   := $(BUILD_DIR)/em3d_cli
+TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos
 
-src/%.o: src/%.c
+.PHONY: all test clean
+
+all: $(CORE_LIB) $(CLI_BIN)
+
+$(BUILD_DIR)/obj:
+	mkdir -p $(BUILD_DIR)/obj
+
+$(BUILD_DIR)/obj/%.o: src/core/%.c | $(BUILD_DIR)/obj
 	$(CC) $(CFLAGS) -c $< -o $@
 
-src/gui.o:    src/gui.c    src/engine.h src/map.h src/rtmath.h
-src/engine.o: src/engine.c src/engine.h src/map.h src/rtmath.h
-src/map.o:    src/map.c    src/map.h    src/rtmath.h
-src/main.o:   src/main.c
+$(CORE_LIB): $(CORE_OBJS)
+	ar rcs $@ $^
+
+$(CLI_BIN): src/cli/main.c $(CORE_LIB)
+	$(CC) $(CFLAGS) src/cli/main.c $(CORE_LIB) -o $@ $(LDFLAGS)
+
+$(BUILD_DIR)/test_%: tests/test_%.c $(CORE_LIB)
+	$(CC) $(CFLAGS) $< $(CORE_LIB) -o $@ $(LDFLAGS)
+
+test: $(TEST_BINS)
+	@set -e; \
+	for t in $(TEST_BINS); do \
+		echo "=== Running $$t ==="; \
+		./$$t; \
+	done; \
+	echo "ALL UNIT TESTS PASSED!"
 
 clean:
-	rm -f $(OBJ) $(BIN)
-
-.PHONY: all clean
+	rm -rf $(BUILD_DIR)

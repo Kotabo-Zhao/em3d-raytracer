@@ -1,0 +1,115 @@
+/* nr_phy.h — 3GPP TS 38.211/212/214 5G NR PDSCH 端到端链路 + 融合基带 接收机算法实验室 */
+#ifndef EM3D_NR_PHY_H
+#define EM3D_NR_PHY_H
+
+#include <stdint.h>
+#include "em3d/cir.h"
+#include "em3d/ne_engine.h"
+#include "em3d/mimo_rx.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    NR_CE_IDEAL     = 0,  /* 理想信道基准 (Oracle) */
+    NR_CE_LS_LINEAR = 1,  /* DM-RS LS + 跨 PRB 线性插值 (修复原版 PRB 边界回绕 Bug) */
+    NR_CE_DFT       = 2,  /* 硬件友好 DFT-based 去噪 CE (IFFT 截断 CP 窗 + FFT) */
+    NR_CE_LMMSE     = 3   /* 频域 Wiener / LMMSE CE */
+} NrCeMode;
+
+typedef enum {
+    NR_NE_IDEAL     = 0,  /* 已知噪声方差基准 */
+    NR_NE_DMRS_DIFF = 1,  /* 盲 DM-RS 频域二阶差分噪声方差估计 */
+    NR_NE_NR_BB = 2   /* 融合基带 融合 NE (H_raw-H_mmse -> 平滑 -> 色噪声检测 -> 协方差 Rn) */
+} NrNeMode;
+
+typedef enum {
+    NR_HARQ_NONE = 0,     /* 单次传输 (rv = cfg->rv) */
+    NR_HARQ_CC   = 1,     /* Chase Combining (rv = {0, 0, 0, 0}) */
+    NR_HARQ_IR   = 2      /* Incremental Redundancy (rv = {0, 2, 3, 1}) */
+} NrHarqMode;
+
+typedef struct {
+    int    mcs_table;      /* 0: 64QAM Table 5.1.3.1-1 (0..28), 1: 256QAM Table 5.1.3.1-2 (0..27) */
+    int    mcs;            /* MCS 索引 */
+    int    n_prb;          /* 分配 PRB 数 (1..273) */
+    int    n_sym;          /* PDSCH 符号数 (默认 12, 含 1 个 DM-RS 符号) */
+    int    n_dmrs_prb;     /* 每 PRB DM-RS RE 数 (Type 1 单端口默认 6, 双端口 6) */
+    double scs_khz;        /* 子载波间隔 kHz (15, 30, 60, 120) */
+    int    n_rx;           /* 接收天线数: 1, 2, 4 */
+    int    n_layers;       /* 空间复用层数: 1, 2 */
+    int    n_id;           /* 小区 ID / 加扰 ID */
+    int    rv;             /* 冗余版本 0, 1, 2, 3 */
+    double snr_db;         /* 链路级每接收天线平均 SNR (dB) */
+
+    /* 可选有色空间干扰注入 (用于验证 Fused NE 色噪声检测 + IRC 白化增益!) */
+    double interf_inr_db;  /* <= -90 关闭; 例如 10.0 表示 10 dB 定向同频干扰 */
+    double interf_aoa_rad; /* 干扰到达方位角 (rad) */
+    int    interf_rb_start;/* 局部干扰起始 RB (<0 表示全带) */
+    int    interf_rb_count;/* 局部干扰 RB 数量 */
+
+    /* 接收机算法可插拔开关 (核心教学对照旋钮) */
+    int    ce_mode;        /* NrCeMode */
+    int    ne_mode;        /* NrNeMode */
+    int    eq_mode;        /* MimoAlgo: MIMO_ALG_ZF / MIMO_ALG_MMSE / MIMO_ALG_RML */
+    int    mrc_en;         /* 1 = 关闭 IRC 空间白化, 强制退化为 MRC */
+    int    rawce_fixed;    /* 1 = 启用 融合基带 RAWCE 定点解扰 (×181 >> 8) */
+    int    llr_s8_3;       /* 1 = 启用 融合基带 PDS-MIMO LLR S(8,3) 量化 */
+    int    remove_tau0;    /* 1 = 启用首径定时同步 (默认 1; 设 0 可复现原版未同步相位卷绕 Bug!) */
+
+    /* HARQ 与 LDPC 配置 */
+    int    harq_mode;      /* NrHarqMode */
+    int    max_retx;       /* 最大传输次数 (1..4, 默认 1) */
+    int    ldpc_max_iter;  /* LDPC 最大迭代次数 (默认 25) */
+    float  ldpc_offset;    /* Layered OMS offset (默认 0.5) */
+    int    ldpc_q_bits;    /* 0 = 浮点; >0 = 定点信道 LLR 位宽 (如 4/6/8 bit) */
+    int    ldpc_q_frac;    /* 定点小数位宽 (默认 2) */
+
+    uint64_t seed;
+} NrCfg;
+
+typedef struct {
+    int    tbs;            /* 传输块大小 (bits) */
+    int    qm;             /* 调制阶数比特数 2/4/6/8 */
+    double code_rate;      /* 目标码率 R */
+    int    bg;             /* LDPC Base Graph 1 或 2 */
+    int    zc;             /* 提升因子 Zc */
+    int    n_cb;           /* 码块数 C */
+    int    crc_ok;         /* 1 = TB 级 CRC 通过 */
+    int    tx_used;        /* HARQ 实际传输次数 (1..max_retx) */
+    int    bit_errors;     /* 译码后误比特数 */
+    double ber;            /* 误比特率 */
+    double bler;           /* 误块率 (单 TB 为 0/1, 平均模式为 0..1) */
+    double throughput_mbps;/* 有效吞吐量 (Mbps, 计入 HARQ 重传与 CP/slot 时长) */
+    double ce_mse_db;      /* 信道估计归一化均方误差 NMSE (dB) */
+    double ne_est_var;     /* 估计噪声方差 (对比真值 10^(-snr/10)) */
+    double avg_iters;      /* LDPC 平均译码迭代次数 */
+    NeDiagInfo ne_diag;    /* Fused NE 色噪声诊断信息 */
+} NrResult;
+
+/* 默认配置 (30 kHz, 12 PRB, MCS 14, 1x1, LMMSE CE, Fused NE, MMSE EQ) */
+void nr_default_cfg(NrCfg *cfg);
+
+/* 3GPP 标准基础算子 (供单测与教学实验直接调用) */
+int      nr_mcs_lookup(int table, int mcs, int *qm_out, double *rate_out);
+int      nr_tbs(int n_prb, int n_sym, int n_dmrs_prb, int x_overhead,
+                int qm, double rate, int n_layers);
+int      nr_pick_bg(int tbs_a, double rate);
+uint32_t nr_crc16(const uint8_t *bits, int n);
+uint32_t nr_crc24a(const uint8_t *bits, int n);
+uint32_t nr_crc24b(const uint8_t *bits, int n);
+
+/* 3GPP TS 38.211 §5.1.3-5.1.5 严格 Gray 映射 + 偶I/奇Q 调制与精确 Max-Log LLR */
+void nr_mod_map(const uint8_t *bits, int n_sym, int qm, float *sI, float *sQ);
+void nr_demod_maxlog(const float *rI, const float *rQ, const float *var_axis,
+                     int n_sym, int qm, float *llr_out);
+
+/* 单 TB 仿真与多 TB 统计平均 (内部复用 NrLdpc 图结构, 无 64 TB 上限!) */
+int nr_run(const NrCfg *cfg, const PathList *pl, NrResult *out);
+int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out);
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* EM3D_NR_PHY_H */

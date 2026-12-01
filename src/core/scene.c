@@ -1,0 +1,766 @@
+/* 3D 场景几何: 材质表 / 四种场景生成 / 三角形化 / 渲染网格 / BVH 求交 */
+#include "em3d/scene.h"
+#include "em3d/curved.h"
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+
+/* ---------- 材质表 (顺序必须匹配 scene.h 的 enum) ----------
+   电磁参数沿用已验证的 2D 版本; 外观为现代城市风格。 */
+const Mat3 MAT3[] = {
+    /* name        er    sigma   thick    r      g      b     rough  metal  opaque */
+    { "混凝土",   6.5f, 0.060f, 0.30f, 0.545f, 0.565f, 0.605f, 0.82f, 0.02f, 0 },
+    { "砖墙",     4.6f, 0.030f, 0.25f, 0.585f, 0.365f, 0.270f, 0.88f, 0.02f, 0 },
+    { "玻璃",     6.0f, 0.006f, 0.02f, 0.400f, 0.660f, 0.760f, 0.08f, 0.55f, 0 },
+    { "金属",     1.0f, 1.0e7f, 0.05f, 0.720f, 0.745f, 0.780f, 0.22f, 0.95f, 0 },
+    { "木材",     2.1f, 0.008f, 0.15f, 0.580f, 0.440f, 0.290f, 0.72f, 0.03f, 0 },
+    { "沥青",     3.0f, 0.001f, 0.10f, 0.145f, 0.150f, 0.165f, 0.95f, 0.00f, 1 },
+    { "草地",     3.0f, 0.001f, 0.10f, 0.235f, 0.420f, 0.215f, 0.98f, 0.00f, 1 },
+    { "石膏板",   2.4f, 0.010f, 0.10f, 0.755f, 0.730f, 0.675f, 0.90f, 0.00f, 0 },
+};
+const int MAT3_COUNT = (int)(sizeof(MAT3) / sizeof(MAT3[0]));
+
+/* ---------- 可复现 PRNG (xorshift64*, 与 src/map.c 一致) ---------- */
+typedef struct { unsigned long long s; } Rng;
+
+static unsigned long long rng_next(Rng *r) {
+    unsigned long long x = r->s;
+    x ^= x >> 12; x ^= x << 25; x ^= x >> 27;
+    r->s = x;
+    return x * 2685821657736338717ULL;
+}
+static float rnd(Rng *r) { return (float)((double)(rng_next(r) >> 11) * (1.0 / 9007199254740992.0)); }
+static float rr(Rng *r, float a, float b) { return a + (b - a) * rnd(r); }
+
+/* ---------- 动态数组 ---------- */
+#define RESERVE(ptr, n, cap, need, T)                                        \
+    do {                                                                     \
+        if ((need) > (cap)) {                                                \
+            int nc_ = (cap) > 0 ? (cap) : 64;                                \
+            while (nc_ < (need)) nc_ *= 2;                                   \
+            void *p_ = realloc((ptr), (size_t)nc_ * sizeof(T));              \
+            if (!p_) { fprintf(stderr, "scene: out of memory\n"); exit(1); } \
+            (ptr) = (T *)p_; (cap) = nc_;                                    \
+        }                                                                    \
+    } while (0)
+
+static Bld3 *push_bld(Scene *s, float x0, float y0, float x1, float y1,
+                      float h, int mat, int kind) {
+    RESERVE(s->bld, s->nbld, s->bcap, s->nbld + 1, Bld3);
+    Bld3 *b = &s->bld[s->nbld++];
+    b->x0 = x0; b->y0 = y0; b->x1 = x1; b->y1 = y1;
+    b->h = h; b->mat = mat; b->kind = kind;
+    if (h > s->max_h) s->max_h = h;
+    return b;
+}
+
+/* 四边形 p0..p3 从法线正向看为 CCW, 拆成两个三角形 */
+static void quad(Scene *s, V3 p0, V3 p1, V3 p2, V3 p3, V3 n, int mat, int bld) {
+    RESERVE(s->tri, s->ntri, s->tcap, s->ntri + 2, Tri);
+    V3 pp[4] = { p0, p1, p2, p3 };
+    int ix[6] = { 0, 1, 2, 0, 2, 3 };
+    for (int k = 0; k < 2; k++) {
+        Tri *t = &s->tri[s->ntri++];
+        for (int j = 0; j < 3; j++) {
+            t->p[j * 3 + 0] = pp[ix[k * 3 + j]].x;
+            t->p[j * 3 + 1] = pp[ix[k * 3 + j]].y;
+            t->p[j * 3 + 2] = pp[ix[k * 3 + j]].z;
+        }
+        t->n[0] = n.x; t->n[1] = n.y; t->n[2] = n.z;
+        t->mat = mat; t->bld = bld;
+    }
+}
+
+/* 实心盒: 注册建筑 + 4 侧面 + 顶面 (底面贴地不生成), 法线朝外、外部看 CCW */
+static int add_box(Scene *s, float x0, float y0, float x1, float y1,
+                   float z0, float z1, int mat, int kind) {
+    if (x1 - x0 < 0.05f || y1 - y0 < 0.05f || z1 - z0 < 0.05f) return -1;
+    int id = s->nbld;
+    push_bld(s, x0, y0, x1, y1, z1, mat, kind);
+    quad(s, v3(x0, y0, z0), v3(x1, y0, z0), v3(x1, y0, z1), v3(x0, y0, z1), v3(0, -1, 0), mat, id);
+    quad(s, v3(x1, y0, z0), v3(x1, y1, z0), v3(x1, y1, z1), v3(x1, y0, z1), v3(1, 0, 0), mat, id);
+    quad(s, v3(x1, y1, z0), v3(x0, y1, z0), v3(x0, y1, z1), v3(x1, y1, z1), v3(0, 1, 0), mat, id);
+    quad(s, v3(x0, y1, z0), v3(x0, y0, z0), v3(x0, y0, z1), v3(x0, y1, z1), v3(-1, 0, 0), mat, id);
+    quad(s, v3(x0, y0, z1), v3(x1, y0, z1), v3(x1, y1, z1), v3(x0, y1, z1), v3(0, 0, 1), mat, id);
+    return id;
+}
+
+/* 道路/铺装: 只有顶面的薄板, 不注册建筑 */
+static void add_slab(Scene *s, float x0, float y0, float x1, float y1, float z, int mat) {
+    if (x1 - x0 < 0.05f || y1 - y0 < 0.05f) return;
+    quad(s, v3(x0, y0, z), v3(x1, y0, z), v3(x1, y1, z), v3(x0, y1, z), v3(0, 0, 1), mat, -1);
+}
+
+static int pick_mat(Rng *r) {
+    float u = rnd(r);
+    if (u < 0.40f) return M_CONCRETE;
+    if (u < 0.66f) return M_BRICK;
+    if (u < 0.82f) return M_GLASS;
+    if (u < 0.92f) return M_WOOD;
+    return M_METAL;
+}
+
+/* 低密度/极小世界时保证至少有一栋楼, 避免空场景 */
+static void fallback_box(Scene *s) {
+    float S = s->size;
+    float w = clampf(S * 0.20f, 4.0f, 40.0f);
+    float c = S * 0.5f;
+    add_box(s, c - w * 0.5f, c - w * 0.5f, c + w * 0.5f, c + w * 0.5f,
+            0.0f, clampf(S * 0.10f, 8.0f, 30.0f), M_CONCRETE, 0);
+}
+
+/* ---------- 场景 1: 城市街区 ---------- */
+static void gen_city(Scene *s, Rng *r, float den) {
+    float S = s->size;
+    float street = rr(r, 0.050f, 0.075f) * S;
+    float block = clampf(0.155f * S, 14.0f, 44.0f);
+    float pitch = block + street;
+    int nx = (int)((S - street) / pitch); if (nx < 1) nx = 1;
+    int ny = (int)((S - street) / pitch); if (ny < 1) ny = 1;
+    float ox = (S - ((float)nx * pitch - street)) * 0.5f;
+    float oy = (S - ((float)ny * pitch - street)) * 0.5f;
+    float cx = S * 0.5f, cy = S * 0.5f;
+    float rad = S * 0.5f;
+
+    for (int j = 0; j < ny; j++) {
+        for (int i = 0; i < nx; i++) {
+            float bx = ox + (float)i * pitch, by = oy + (float)j * pitch;
+            if (rnd(r) > den) continue;                       /* 空地/广场 */
+            float bcx = bx + block * 0.5f, bcy = by + block * 0.5f;
+            float dx = (bcx - cx) / rad, dy = (bcy - cy) / rad;
+            float central = clampf(1.0f - sqrtf(dx * dx + dy * dy), 0.0f, 1.0f);
+
+            int nb = 1 + (int)(den * 3.0f);                   /* 1..4 栋/街区 */
+            if (nb > 4) nb = 4;
+            if (nb >= 2 && rnd(r) < 0.30f) nb--;
+            float inset = clampf(block * 0.05f, 1.0f, 3.0f);
+            float gap = clampf(block * 0.07f, 1.5f, 3.5f);
+            float x0 = bx + inset, y0 = by + inset;
+            float x1 = bx + block - inset, y1 = by + block - inset;
+
+            /* 分隔线必须在 k 循环外抽一次: 否则各栋用不同分隔线会互相重叠 */
+            float f2 = rr(r, 0.40f, 0.60f);
+            int vert2 = rnd(r) < 0.5f;
+            float sx2 = x0 + (x1 - x0) * f2, sy2 = y0 + (y1 - y0) * f2;
+            float fx = rr(r, 0.38f, 0.62f), fy = rr(r, 0.38f, 0.62f);
+            float sx4 = x0 + (x1 - x0) * fx, sy4 = y0 + (y1 - y0) * fy;
+
+            for (int k = 0; k < nb; k++) {
+                float fx0 = x0, fy0 = y0, fx1 = x1, fy1 = y1;
+                if (nb == 2) {
+                    if (vert2) { if (k == 0) fx1 = sx2 - gap; else fx0 = sx2 + gap; }
+                    else       { if (k == 0) fy1 = sy2 - gap; else fy0 = sy2 + gap; }
+                } else if (nb >= 3) {
+                    fx0 = (k & 1) ? sx4 + gap : x0;
+                    fx1 = (k & 1) ? x1 : sx4 - gap;
+                    fy0 = (k & 2) ? sy4 + gap : y0;
+                    fy1 = (k & 2) ? y1 : sy4 - gap;
+                }
+                if (fx1 - fx0 < 4.0f || fy1 - fy0 < 4.0f) continue;
+
+                /* 市中心高、边缘低 */
+                float hmax = 14.0f + 46.0f * central;
+                float h = clampf(8.0f + (hmax - 8.0f) * (0.30f + 0.70f * rnd(r)), 8.0f, 60.0f);
+                int mat = pick_mat(r);
+                if (h > 34.0f && rnd(r) < 0.65f) mat = (rnd(r) < 0.5f) ? M_GLASS : M_METAL;
+                add_box(s, fx0, fy0, fx1, fy1, 0.0f, h, mat, 0);
+
+                /* 退台: 上层更小的盒子 */
+                if (h > 18.0f && rnd(r) < 0.38f) {
+                    float sw = (fx1 - fx0) * rr(r, 0.12f, 0.26f);
+                    float sd = (fy1 - fy0) * rr(r, 0.12f, 0.26f);
+                    float ux0 = fx0 + sw, uy0 = fy0 + sd;
+                    float ux1 = fx1 - sw, uy1 = fy1 - sd;
+                    float h2 = clampf(h + rr(r, 6.0f, 18.0f), 8.0f, 60.0f);
+                    if (ux1 - ux0 > 3.0f && uy1 - uy0 > 3.0f && h2 > h + 1.0f)
+                        add_box(s, ux0, uy0, ux1, uy1, h, h2, mat, 0);
+                }
+            }
+        }
+    }
+    if (s->nbld == 0) fallback_box(s);
+}
+
+/* ---------- 场景 2: 随机散布 (拒绝采样保证不重叠) ---------- */
+static void gen_random(Scene *s, Rng *r, float den) {
+    float S = s->size;
+    float area = S * S;
+    int target = (int)(den * 70.0f * (area / 40000.0f)) + 6;
+    if (target < 4) target = 4;
+    if (target > 600) target = 600;      /* 超大世界时封顶, 拒绝采样不至于空转 */
+    int tries = target * 60;
+    float margin = clampf(0.02f * S, 2.0f, 8.0f);
+    float pad = clampf(0.025f * S, 3.0f, 8.0f);
+    for (int t = 0; t < tries && s->nbld < target; t++) {
+        float bw = rr(r, 0.04f, 0.15f) * S;
+        float bh = rr(r, 0.04f, 0.15f) * S;
+        if (bw < 6.0f) bw = 6.0f;
+        if (bh < 6.0f) bh = 6.0f;
+        if (bw > S - 2.0f * margin || bh > S - 2.0f * margin) continue;
+        float x = rr(r, margin, S - bw - margin);
+        float y = rr(r, margin, S - bh - margin);
+        int ok = 1;
+        for (int i = 0; i < s->nbld; i++) {
+            const Bld3 *b = &s->bld[i];
+            if (x < b->x1 + pad && x + bw > b->x0 - pad &&
+                y < b->y1 + pad && y + bh > b->y0 - pad) { ok = 0; break; }
+        }
+        if (!ok) continue;
+        float h = rr(r, 6.0f, 45.0f);
+        add_box(s, x, y, x + bw, y + bh, 0.0f, h, pick_mat(r), 0);
+    }
+    if (s->nbld == 0) fallback_box(s);
+}
+
+/* ---------- 场景 4: 园区 (大体量建筑 + 草地 + 规则道路) ---------- */
+static void gen_campus(Scene *s, Rng *r, float den) {
+    float S = s->size;
+    float rw = clampf(0.045f * S, 2.0f, 12.0f);
+    float ring = clampf(0.10f * S, 3.0f, 26.0f);
+    if (ring + rw > S * 0.30f) {                 /* 小世界: 等比压缩路网 */
+        float k = S * 0.30f / (ring + rw);
+        ring *= k; rw *= k;
+    }
+    float z = 0.06f;                       /* 略高于地面, 避免共面闪烁 */
+    /* 环形路 */
+    add_slab(s, ring, ring, S - ring, ring + rw, z, M_ASPHALT);
+    add_slab(s, ring, S - ring - rw, S - ring, S - ring, z, M_ASPHALT);
+    add_slab(s, ring, ring, ring + rw, S - ring, z, M_ASPHALT);
+    add_slab(s, S - ring - rw, ring, S - ring, S - ring, z, M_ASPHALT);
+    /* 十字路 */
+    add_slab(s, ring, S * 0.5f - rw * 0.5f, S - ring, S * 0.5f + rw * 0.5f, z, M_ASPHALT);
+    add_slab(s, S * 0.5f - rw * 0.5f, ring, S * 0.5f + rw * 0.5f, S - ring, z, M_ASPHALT);
+
+    int grid = den > 0.66f ? 3 : (den > 0.33f ? 2 : 1);
+    float inner = S - 2.0f * (ring + rw);
+    float cell = inner / (float)grid;
+    for (int j = 0; j < grid; j++) {
+        for (int i = 0; i < grid; i++) {
+            if (rnd(r) > 0.30f + 0.60f * den) continue;       /* 稀疏: 留出开阔草地 */
+            float cx = ring + rw + ((float)i + 0.5f) * cell;
+            float cy = ring + rw + ((float)j + 0.5f) * cell;
+            float bw = cell * rr(r, 0.42f, 0.68f);
+            float bh = cell * rr(r, 0.42f, 0.68f);
+            float x0 = clampf(cx - bw * 0.5f + rr(r, -0.10f, 0.10f) * cell, ring + rw + 2.0f, S - ring - rw - 2.0f);
+            float y0 = clampf(cy - bh * 0.5f + rr(r, -0.10f, 0.10f) * cell, ring + rw + 2.0f, S - ring - rw - 2.0f);
+            float x1 = x0 + bw, y1 = y0 + bh;
+            if (x1 > S - ring - rw - 2.0f) x1 = S - ring - rw - 2.0f;
+            if (y1 > S - ring - rw - 2.0f) y1 = S - ring - rw - 2.0f;
+            if (x1 - x0 < 8.0f || y1 - y0 < 8.0f) continue;
+            float h = rr(r, 10.0f, 34.0f);
+            int mat = (rnd(r) < 0.45f) ? M_CONCRETE : ((rnd(r) < 0.5f) ? M_BRICK : M_GLASS);
+            add_box(s, x0, y0, x1, y1, 0.0f, h, mat, 0);
+            if (rnd(r) < 0.40f) {
+                float sw = (x1 - x0) * rr(r, 0.15f, 0.25f);
+                float sd = (y1 - y0) * rr(r, 0.15f, 0.25f);
+                float h2 = h + rr(r, 4.0f, 10.0f);
+                if (x1 - x0 - 2.0f * sw > 6.0f && y1 - y0 - 2.0f * sd > 6.0f)
+                    add_box(s, x0 + sw, y0 + sd, x1 - sw, y1 - sd, h, h2, mat, 0);
+            }
+        }
+    }
+    if (s->nbld == 0) fallback_box(s);
+}
+
+/* ---------- 场景 3: 室内户型 ----------
+   墙是薄板: 用有厚度的盒体表示, 内外两个面各自朝外,
+   射线从任一侧命中都能拿到指向该侧的正确法线。 */
+static void wall_seg(Scene *s, float ax, float ay, float bx, float by,
+                     float th, float h, int mat) {
+    float dx = bx - ax, dy = by - ay;
+    float L = sqrtf(dx * dx + dy * dy);
+    if (L < 0.30f) return;
+    float t = th * 0.5f;
+    float x0, y0, x1, y1;
+    if (fabsf(dx) >= fabsf(dy)) {
+        x0 = ax; x1 = bx; y0 = ay - t; y1 = ay + t;
+    } else {
+        x0 = ax - t; x1 = ax + t; y0 = ay; y1 = by;
+    }
+    add_box(s, x0, y0, x1, y1, 0.0f, h, mat, 1);
+}
+
+/* 带门洞的墙: 中间留 1.6~3 m 缺口 */
+static void wall_door(Scene *s, Rng *r, float ax, float ay, float bx, float by,
+                      float th, float h, int mat) {
+    float dx = bx - ax, dy = by - ay;
+    float L = sqrtf(dx * dx + dy * dy);
+    float dw = rr(r, 1.6f, 3.0f);
+    if (L < dw + 2.0f) { wall_seg(s, ax, ay, bx, by, th, h, mat); return; }
+    float c = rr(r, 0.25f, 0.75f) * L;
+    float ux = dx / L, uy = dy / L;
+    wall_seg(s, ax, ay, ax + ux * (c - dw * 0.5f), ay + uy * (c - dw * 0.5f), th, h, mat);
+    wall_seg(s, ax + ux * (c + dw * 0.5f), ay + uy * (c + dw * 0.5f), bx, by, th, h, mat);
+}
+
+static void bsp3(Scene *s, Rng *r, float x0, float y0, float x1, float y1, int depth, float th) {
+    float w = x1 - x0, h = y1 - y0;
+    if (depth <= 0 || (w < 16.0f && h < 16.0f)) return;
+    int vert = (w > h) ? 1 : ((h > w) ? 0 : (rnd(r) < 0.5f));
+    if (vert && w < 12.0f) vert = 0;
+    if (!vert && h < 12.0f) vert = 1;
+    float f = rr(r, 0.38f, 0.62f);
+    int mat = (rnd(r) < 0.60f) ? M_DRYWALL : M_BRICK;
+    float wh = 3.2f;
+    if (vert) {
+        float sx = x0 + w * f;
+        wall_door(s, r, sx, y0, sx, y1, th, wh, mat);
+        bsp3(s, r, x0, y0, sx, y1, depth - 1, th);
+        bsp3(s, r, sx, y0, x1, y1, depth - 1, th);
+    } else {
+        float sy = y0 + h * f;
+        wall_door(s, r, x0, sy, x1, sy, th, wh, mat);
+        bsp3(s, r, x0, y0, x1, sy, depth - 1, th);
+        bsp3(s, r, x0, sy, x1, y1, depth - 1, th);
+    }
+}
+
+static void gen_indoor(Scene *s, Rng *r, float den) {
+    float S = s->size;
+    float fw = clampf(0.62f * S, 12.0f, 150.0f);
+    if (fw > S - 4.0f) fw = S - 4.0f;        /* 户型必须留在世界内 */
+    if (fw < 8.0f) fw = 8.0f;
+    float fh = fw * rr(r, 0.72f, 1.0f);
+    float x0 = (S - fw) * 0.5f, y0 = (S - fh) * 0.5f;
+    float x1 = x0 + fw, y1 = y0 + fh;
+    float th = 0.24f, ith = 0.12f, wh = 3.2f;
+    /* 外墙 (南墙留入口) */
+    wall_door(s, r, x0, y0, x1, y0, th, wh, M_CONCRETE);
+    wall_seg(s, x1, y0, x1, y1, th, wh, M_CONCRETE);
+    wall_seg(s, x1, y1, x0, y1, th, wh, M_CONCRETE);
+    wall_seg(s, x0, y1, x0, y0, th, wh, M_CONCRETE);
+    int depth = 3 + (int)(den * 2.99f);          /* 3..5 层递归 */
+    if (depth > 5) depth = 5;
+    bsp3(s, r, x0, y0, x1, y1, depth, ith);
+}
+
+/* ---------- 场景 5: 曲面园区 ----------
+   只生成盒体上下文并输出曲面规格; 曲面必须在 build_mesh 之后追加,
+   因为 build_mesh 按「每三角形 3 顶点」顺序写索引, 先追加会错位。 */
+static int gen_curved(Scene *s, Rng *r, float den, Curved *cv, int cap) {
+    float S = s->size;
+    int n = 0;
+    #define PUSH_CV() do { if (n < cap) cv[n++] = c; } while (0)
+    Curved c;
+
+    /* 中央玻璃穹顶: 椭球下半埋入地面 */
+    c = (Curved){0};
+    c.kind = CURV_ELLIPSOID;
+    c.c = v3(S * 0.5f, S * 0.5f, 0.0f);
+    c.rx = S * 0.14f; c.ry = S * 0.14f; c.rz = S * 0.11f;
+    c.mat = M_GLASS;
+    PUSH_CV();
+
+    /* 四座圆柱塔 + 圆锥顶 */
+    int nt = 3 + (int)(den * 2.99f);
+    if (nt > 5) nt = 5;
+    for (int i = 0; i < nt; i++) {
+        float a = 2.0f * PI3 * (float)i / (float)nt + 0.4f;
+        float rad = S * 0.30f;
+        float x = S * 0.5f + cosf(a) * rad, y = S * 0.5f + sinf(a) * rad;
+        float rr = S * (0.035f + 0.015f * rnd(r));
+        float hh = S * (0.16f + 0.14f * rnd(r));
+        c = (Curved){0};
+        c.kind = CURV_CYLINDER; c.c = v3(x, y, 0); c.axis = v3(0, 0, 1);
+        c.r = rr; c.h = hh; c.mat = (i & 1) ? M_CONCRETE : M_GLASS; c.capped = 1;
+        PUSH_CV();
+        c = (Curved){0};
+        c.kind = CURV_CONE; c.c = v3(x, y, hh); c.axis = v3(0, 0, 1);
+        c.r = rr * 1.08f; c.r2 = 0.0f; c.h = S * 0.05f; c.mat = M_METAL; c.capped = 1;
+        PUSH_CV();
+        if (hh + S * 0.05f > s->max_h) s->max_h = hh + S * 0.05f;
+    }
+
+    /* 金属球地标 */
+    for (int i = 0; i < 2; i++) {
+        float rr = S * (0.035f + 0.02f * rnd(r));
+        float x = S * (0.18f + 0.64f * rnd(r)), y = S * (0.18f + 0.64f * rnd(r));
+        c = (Curved){0};
+        c.kind = CURV_SPHERE; c.c = v3(x, y, rr); c.r = rr; c.mat = M_METAL;
+        PUSH_CV();
+    }
+
+    /* 少量盒体做上下文 */
+    int nb = 2 + (int)(den * 3.99f);
+    for (int i = 0; i < nb; i++) {
+        float w = S * (0.06f + 0.05f * rnd(r));
+        float x = S * (0.08f + 0.80f * rnd(r)), y = S * (0.08f + 0.80f * rnd(r));
+        float hh = S * (0.05f + 0.10f * rnd(r));
+        add_box(s, x, y, x + w, y + w, 0.0f, hh, pick_mat(r), 0);
+        if (hh > s->max_h) s->max_h = hh;
+    }
+    if (s->max_h < S * 0.11f) s->max_h = S * 0.11f;
+    #undef PUSH_CV
+    return n;
+}
+
+/* ---------- 渲染网格 ---------- */
+static void build_mesh(Scene *s) {
+    RESERVE(s->vtx, s->nvtx, s->vcap, s->ntri * 3, Vert3);
+    RESERVE(s->idx, s->nidx, s->icap, s->ntri * 3, unsigned);
+    for (int i = 0; i < s->ntri; i++) {
+        const Tri *t = &s->tri[i];
+        const Mat3 *m = &MAT3[t->mat];
+        float cx = (t->p[0] + t->p[3] + t->p[6]) / 3.0f;
+        float cy = (t->p[1] + t->p[4] + t->p[7]) / 3.0f;
+        float cz = (t->p[2] + t->p[5] + t->p[8]) / 3.0f;
+        float shade = 1.0f;
+        if (t->bld >= 0) {
+            if (t->n[2] > 0.5f) shade = 1.16f;                 /* 顶面略亮 */
+            else {
+                shade = 0.86f + 0.16f * t->n[0] + 0.10f * t->n[1];  /* 侧面按朝向明暗 */
+                shade *= 0.96f + 0.08f * clampf(cz / (s->max_h > 1.0f ? s->max_h : 1.0f), 0.0f, 1.0f);
+            }
+            /* 每栋楼轻微色差, 避免整片同色 */
+            unsigned hsh = (unsigned)(t->bld * 2654435761u);
+            hsh ^= hsh >> 13; hsh *= 1274126177u; hsh ^= hsh >> 16;
+            shade *= 0.95f + 0.10f * (float)(hsh & 1023u) / 1023.0f;
+        } else if (t->n[2] > 0.5f && t->mat == M_ASPHALT) {
+            /* 地面棋盘微变化, 增加尺度感 */
+            int gx = (int)floorf(cx * 0.25f), gy = (int)floorf(cy * 0.25f);
+            shade = ((gx + gy) & 1) ? 1.06f : 0.94f;
+        }
+        for (int j = 0; j < 3; j++) {
+            Vert3 *v = &s->vtx[s->nvtx++];
+            v->px = t->p[j * 3 + 0]; v->py = t->p[j * 3 + 1]; v->pz = t->p[j * 3 + 2];
+            v->nx = t->n[0]; v->ny = t->n[1]; v->nz = t->n[2];
+            v->r = clampf(m->r * shade, 0.0f, 1.0f);
+            v->g = clampf(m->g * shade, 0.0f, 1.0f);
+            v->b = clampf(m->b * shade, 0.0f, 1.0f);
+            v->rough = m->rough; v->metal = m->metal;
+        }
+        for (int j = 0; j < 3; j++) s->idx[s->nidx++] = (unsigned)(i * 3 + j);
+    }
+}
+
+/* ---------- BVH (binned SAH, 叶节点存 order[] 区间) ---------- */
+#define BVH_LEAF 4
+#define BVH_BINS 12
+#define BVH_DEPTH 48
+
+typedef struct { float bmin[3], bmax[3]; } Bounds;
+
+static Bounds bounds_empty(void) {
+    Bounds b;
+    for (int k = 0; k < 3; k++) { b.bmin[k] = 1e30f; b.bmax[k] = -1e30f; }
+    return b;
+}
+static void bounds_grow(Bounds *b, float x, float y, float z) {
+    if (x < b->bmin[0]) b->bmin[0] = x;
+    if (y < b->bmin[1]) b->bmin[1] = y;
+    if (z < b->bmin[2]) b->bmin[2] = z;
+    if (x > b->bmax[0]) b->bmax[0] = x;
+    if (y > b->bmax[1]) b->bmax[1] = y;
+    if (z > b->bmax[2]) b->bmax[2] = z;
+}
+static void bounds_union(Bounds *a, const Bounds *b) {
+    for (int k = 0; k < 3; k++) {
+        if (b->bmin[k] < a->bmin[k]) a->bmin[k] = b->bmin[k];
+        if (b->bmax[k] > a->bmax[k]) a->bmax[k] = b->bmax[k];
+    }
+}
+static float bounds_area(const Bounds *b) {
+    float dx = b->bmax[0] - b->bmin[0];
+    float dy = b->bmax[1] - b->bmin[1];
+    float dz = b->bmax[2] - b->bmin[2];
+    if (dx < 0.0f || dy < 0.0f || dz < 0.0f) return 0.0f;
+    return 2.0f * (dx * dy + dy * dz + dz * dx);
+}
+static void tri_bounds(const Tri *t, Bounds *out) {
+    Bounds b = bounds_empty();
+    for (int j = 0; j < 3; j++) bounds_grow(&b, t->p[j * 3], t->p[j * 3 + 1], t->p[j * 3 + 2]);
+    /* 微膨胀: 退化(平面)包围盒在 slab 测试里更稳健 */
+    for (int k = 0; k < 3; k++) { b.bmin[k] -= 1e-4f; b.bmax[k] += 1e-4f; }
+    *out = b;
+}
+
+static int bvh_push(Scene *s, Bounds b, int left, int right, int start, int count) {
+    RESERVE(s->bvh, s->nbvh, s->bvhcap, s->nbvh + 1, BVHNode);
+    BVHNode *n = &s->bvh[s->nbvh];
+    for (int k = 0; k < 3; k++) { n->bmin[k] = b.bmin[k]; n->bmax[k] = b.bmax[k]; }
+    n->left = left; n->right = right; n->start = start; n->count = count;
+    return s->nbvh++;
+}
+
+static float tri_centroid(const Tri *t, int axis) {
+    return (t->p[axis] + t->p[3 + axis] + t->p[6 + axis]) / 3.0f;
+}
+
+static int bvh_build(Scene *s, int start, int count, int depth) {
+    Bounds b = bounds_empty();
+    Bounds cb = bounds_empty();
+    for (int i = start; i < start + count; i++) {
+        const Tri *t = &s->tri[s->order[i]];
+        Bounds tb; tri_bounds(t, &tb);
+        bounds_union(&b, &tb);
+        bounds_grow(&cb, tri_centroid(t, 0), tri_centroid(t, 1), tri_centroid(t, 2));
+    }
+    int node = bvh_push(s, b, -1, -1, start, count);
+    if (count <= BVH_LEAF || depth >= BVH_DEPTH) return node;
+
+    float ext[3] = { cb.bmax[0] - cb.bmin[0], cb.bmax[1] - cb.bmin[1], cb.bmax[2] - cb.bmin[2] };
+    int axis = 0;
+    if (ext[1] > ext[axis]) axis = 1;
+    if (ext[2] > ext[axis]) axis = 2;
+
+    int best = -1;
+    float bestcost = bounds_area(&b) * (float)count;   /* 不分割的代价 */
+    if (ext[axis] > 1e-6f) {
+        Bounds lb[BVH_BINS], rb[BVH_BINS];
+        int lc[BVH_BINS], rc[BVH_BINS];
+        for (int i = 0; i < BVH_BINS; i++) { lb[i] = rb[i] = bounds_empty(); lc[i] = rc[i] = 0; }
+        float scale = (float)BVH_BINS / ext[axis];
+        for (int i = start; i < start + count; i++) {
+            const Tri *t = &s->tri[s->order[i]];
+            int bi = (int)((tri_centroid(t, axis) - cb.bmin[axis]) * scale);
+            if (bi < 0) bi = 0;
+            if (bi >= BVH_BINS) bi = BVH_BINS - 1;
+            lc[bi]++;
+            Bounds tb; tri_bounds(t, &tb);
+            bounds_union(&lb[bi], &tb);
+        }
+        for (int i = 0; i < BVH_BINS; i++) {
+            rc[i] = 0; rb[i] = bounds_empty();
+            for (int j = i; j < BVH_BINS; j++) { rc[i] += lc[j]; bounds_union(&rb[i], &lb[j]); }
+        }
+        Bounds acc = bounds_empty();
+        int accn = 0;
+        for (int i = 0; i < BVH_BINS - 1; i++) {
+            accn += lc[i];
+            bounds_union(&acc, &lb[i]);
+            if (accn == 0 || rc[i + 1] == 0) continue;
+            float cost = 1.0f + (bounds_area(&acc) * (float)accn + bounds_area(&rb[i + 1]) * (float)rc[i + 1]) / bounds_area(&b);
+            if (cost < bestcost) { bestcost = cost; best = i; }
+        }
+    }
+
+    int mid;
+    if (best >= 0) {
+        float scale = (float)BVH_BINS / ext[axis];
+        float split = cb.bmin[axis] + ((float)best + 1.0f) / scale;
+        mid = start;
+        for (int i = start; i < start + count; i++) {
+            if (tri_centroid(&s->tri[s->order[i]], axis) < split) {
+                int tmp = s->order[i]; s->order[i] = s->order[mid]; s->order[mid] = tmp;
+                mid++;
+            }
+        }
+    } else {
+        mid = start + count / 2;      /* 质心退化时按中点强行二分, 保证递归收敛 */
+    }
+    if (mid <= start || mid >= start + count) mid = start + count / 2;
+    if (mid <= start || mid >= start + count) return node;   /* count==1 兜底 */
+
+    int l = bvh_build(s, start, mid - start, depth + 1);
+    int r = bvh_build(s, mid, start + count - mid, depth + 1);
+    s->bvh[node].left = l;
+    s->bvh[node].right = r;
+    s->bvh[node].start = -1;
+    s->bvh[node].count = 0;
+    return node;
+}
+
+/* ---------- 求交 ---------- */
+static int slab_hit(const BVHNode *n, V3 o, V3 invd, float tmax, float *tenter) {
+    float t0 = 0.0f, t1 = tmax;
+    for (int k = 0; k < 3; k++) {
+        float ov = (k == 0) ? o.x : ((k == 1) ? o.y : o.z);
+        float iv = (k == 0) ? invd.x : ((k == 1) ? invd.y : invd.z);
+        float a = (n->bmin[k] - ov) * iv;
+        float bb = (n->bmax[k] - ov) * iv;
+        if (a > bb) { float tmp = a; a = bb; bb = tmp; }
+        if (a > t0) t0 = a;
+        if (bb < t1) t1 = bb;
+        if (t0 > t1) return 0;
+    }
+    *tenter = t0;
+    return 1;
+}
+
+/* Möller–Trumbore, 双面命中 (薄墙两侧都要能反射) */
+static int tri_hit(const Tri *t, V3 o, V3 d, float tmax, float *tout) {
+    V3 p0 = v3(t->p[0], t->p[1], t->p[2]);
+    V3 p1 = v3(t->p[3], t->p[4], t->p[5]);
+    V3 p2 = v3(t->p[6], t->p[7], t->p[8]);
+    V3 e1 = sb(p1, p0), e2 = sb(p2, p0);
+    V3 pv = cr(d, e2);
+    float det = dt(e1, pv);
+    if (det > -1e-12f && det < 1e-12f) return 0;
+    float inv = 1.0f / det;
+    V3 tv = sb(o, p0);
+    float u = dt(tv, pv) * inv;
+    if (u < 0.0f || u > 1.0f) return 0;
+    V3 qv = cr(tv, e1);
+    float v = dt(d, qv) * inv;
+    if (v < 0.0f || u + v > 1.0f) return 0;
+    float tt = dt(e2, qv) * inv;
+    if (tt <= 1e-4f || tt >= tmax) return 0;
+    *tout = tt;
+    return 1;
+}
+
+/* 共面相邻三角形在共享边上的 t 会有浮点抖动;
+   容差内视为并列, 取原始索引更小者 —— 使结果与遍历顺序无关, BVH 与暴力一致。 */
+#define HIT_TOL(bt) (1e-5f * (1.0f + (bt)))
+static int better_hit(float t, int id, float bt, int bid) {
+    if (bid < 0) return 1;
+    if (t < bt - HIT_TOL(bt)) return 1;
+    if (t <= bt + HIT_TOL(bt) && id < bid) return 1;
+    return 0;
+}
+
+int scene_hit(const Scene *s, V3 o, V3 d, float tmax, int skip,
+              float *t_out, int *tri_out, V3 *n_out) {
+    float best = tmax;
+    int bid = -1;
+    float tn = 0.0f;
+    int dummy_i = -1;
+    V3 dummy_n = v3(0, 0, 1);
+    if (!t_out) t_out = &tn;
+    if (!tri_out) tri_out = &dummy_i;
+    if (!n_out) n_out = &dummy_n;
+    *t_out = tmax; *tri_out = -1; *n_out = v3(0, 0, 0);
+    if (!s || s->ntri <= 0 || tmax <= 1e-4f) return 0;
+
+    /* 外部手工填充 tri[] 而未建 BVH 时退化为暴力遍历, 结果与 BVH 路径一致 */
+    if (s->bvh_root < 0 || !s->bvh || !s->order) {
+        for (int id = 0; id < s->ntri; id++) {
+            if (id == skip) continue;
+            float t;
+            if (tri_hit(&s->tri[id], o, d, tmax, &t) && better_hit(t, id, best, bid)) {
+                best = t; bid = id;
+            }
+        }
+        if (bid < 0) return 0;
+        *t_out = best;
+        *tri_out = bid;
+        *n_out = v3(s->tri[bid].n[0], s->tri[bid].n[1], s->tri[bid].n[2]);
+        return 1;
+    }
+
+    V3 invd = v3(fabsf(d.x) > 1e-20f ? 1.0f / d.x : 1e20f,
+                 fabsf(d.y) > 1e-20f ? 1.0f / d.y : 1e20f,
+                 fabsf(d.z) > 1e-20f ? 1.0f / d.z : 1e20f);
+    float te = 0.0f;
+    if (!slab_hit(&s->bvh[s->bvh_root], o, invd, tmax, &te)) return 0;
+
+    int stack[64];
+    float stack_t[64];
+    int sp = 0;
+    stack[sp] = s->bvh_root; stack_t[sp] = te; sp++;
+    while (sp > 0) {
+        sp--;
+        int ni = stack[sp];
+        float nt = stack_t[sp];
+        /* 放宽到容差带: 并列命中可能落在 best 之外一点点 */
+        float lim = best + HIT_TOL(best);
+        if (lim > tmax) lim = tmax;
+        if (nt > lim) continue;
+        const BVHNode *n = &s->bvh[ni];
+        if (n->left < 0) {
+            for (int i = n->start; i < n->start + n->count; i++) {
+                int id = s->order[i];
+                if (id == skip) continue;
+                float t;
+                if (tri_hit(&s->tri[id], o, d, lim, &t) && better_hit(t, id, best, bid)) {
+                    best = t; bid = id;
+                }
+            }
+        } else {
+            float tl = 0.0f, tr = 0.0f;
+            int hl = slab_hit(&s->bvh[n->left], o, invd, lim, &tl);
+            int hr = slab_hit(&s->bvh[n->right], o, invd, lim, &tr);
+            if (hl && hr) {
+                if (tl <= tr) {
+                    stack[sp] = n->right; stack_t[sp] = tr; sp++;
+                    stack[sp] = n->left;  stack_t[sp] = tl; sp++;
+                } else {
+                    stack[sp] = n->left;  stack_t[sp] = tl; sp++;
+                    stack[sp] = n->right; stack_t[sp] = tr; sp++;
+                }
+            } else if (hl) {
+                stack[sp] = n->left; stack_t[sp] = tl; sp++;
+            } else if (hr) {
+                stack[sp] = n->right; stack_t[sp] = tr; sp++;
+            }
+        }
+    }
+    if (bid < 0) return 0;
+    *t_out = best;
+    *tri_out = bid;
+    *n_out = v3(s->tri[bid].n[0], s->tri[bid].n[1], s->tri[bid].n[2]);
+    return 1;
+}
+
+int scene_inside(const Scene *s, V3 p) {
+    if (!s) return 0;
+    for (int i = 0; i < s->nbld; i++) {
+        const Bld3 *b = &s->bld[i];
+        if (p.x >= b->x0 && p.x <= b->x1 && p.y >= b->y0 && p.y <= b->y1 &&
+            p.z >= 0.0f && p.z < b->h) return 1;
+    }
+    return 0;
+}
+
+/* ---------- 生命周期 ---------- */
+void scene_init(Scene *s, float size) {
+    memset(s, 0, sizeof(*s));
+    s->size = size > 1.0f ? size : 1.0f;
+    s->bvh_root = -1;
+}
+
+void scene_free(Scene *s) {
+    if (!s) return;
+    free(s->bld); free(s->tri); free(s->order);
+    free(s->vtx); free(s->idx); free(s->bvh);
+    float size = s->size;
+    memset(s, 0, sizeof(*s));
+    s->size = size;
+    s->bvh_root = -1;
+}
+
+void scene_generate(Scene *s, SceneMode mode, unsigned seed, float density) {
+    float size = s->size;
+    scene_free(s);
+    s->size = size > 1.0f ? size : 1.0f;
+    s->mode = mode;
+    s->seed = seed;
+    s->density = density;
+
+    Rng r;
+    r.s = (unsigned long long)seed * 6364136223846793005ULL + 1442695040888963407ULL;
+    if (r.s == 0) r.s = 0x9E3779B97F4A7C15ULL;
+    rng_next(&r); rng_next(&r);
+
+    float den = clampf(density, 0.05f, 1.0f);
+    s->density = den;
+
+    /* 地面: 覆盖 0..size 的大四边形, 法线 +Z, bld = -1 */
+    float S = s->size;
+    int gmat = (mode == SC_CAMPUS || mode == SC_INDOOR) ? M_GRASS : M_ASPHALT;
+    quad(s, v3(0, 0, 0), v3(S, 0, 0), v3(S, S, 0), v3(0, S, 0), v3(0, 0, 1), gmat, -1);
+
+    Curved cv[32];
+    int ncv = 0;
+    switch (mode) {
+        case SC_CITY:   gen_city(s, &r, den);   break;
+        case SC_RANDOM: gen_random(s, &r, den); break;
+        case SC_INDOOR: gen_indoor(s, &r, den); break;
+        case SC_CAMPUS: gen_campus(s, &r, den); break;
+        case SC_CURVED: ncv = gen_curved(s, &r, den, cv, 32); break;
+    }
+
+    build_mesh(s);
+
+    /* 曲面在 build_mesh 之后追加: 顶点/索引带正确偏移, 法线为解析值 */
+    for (int i = 0; i < ncv; i++) curved_append(s, &cv[i], 96);
+
+    if (s->ntri > 0) {
+        /* order 无独立 cap 字段, 按三角形数精确分配 */
+        s->order = (int *)malloc((size_t)s->ntri * sizeof(int));
+        if (!s->order) { fprintf(stderr, "scene: out of memory\n"); exit(1); }
+        for (int i = 0; i < s->ntri; i++) s->order[i] = i;
+        RESERVE(s->bvh, s->nbvh, s->bvhcap, 2 * s->ntri + 1, BVHNode);
+        s->bvh_root = bvh_build(s, 0, s->ntri, 0);
+    }
+}

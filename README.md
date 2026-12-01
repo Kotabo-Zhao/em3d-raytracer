@@ -1,63 +1,45 @@
-# em3d — 三维电磁射线追踪 + 5G NR 下行链路仿真器
+# em3d-phy-lab（`em3d-raytracer` 全面重构版）
 
-Windows 原生 C11 + Win32/WGL + OpenGL 3.3。**零第三方依赖**（不用 SDL/GLFW/ImGui/FFTW/numpy），
-编译只需 MSYS2 的 ucrt64 GCC（`C:\msys64\ucrt64\bin`）与系统自带的 opengl32/gdi32/user32/comdlg32。
+> **3D 电磁射线追踪 × 3GPP TS 38.211/212/214 5G NR 链路 × 融合基带 工业级基带接收机算法学习平台**
 
-## 功能
+本项目对原 `em3d-raytracer` 进行了彻底的物理审计、协议纠偏、跨平台架构解耦与 UI 全面重构：
+- **零 Win32 污染的纯 C11 计算核心（`libem3d_core.a`）**：Linux / macOS / Windows (MSYS2/CMake) 一键编译，全部 35 项自动化单元测试严格断言通过。
+- **深度融合 融合基带 工业级下行基带接收机算法**：涵盖 **ALL RAWCE**（定点 `×181 >> 8` 解扰、CDM2/4/8 DeOCC、2048 点对称相位旋转 LUT、15 场景去 DC）、**融合 NE**（`H_raw - H_mmse` 残差提取、频域平滑、MMSE 噪声损耗补偿、色噪声检测 `InterfRBSet` 与连续 `>3` 邻域扩展）、**CTP-MIMO**（1/2 端口 IRC + Alamouti SFBC + 全链路定点指数追踪）、**PDS-MIMO**（对角加载 Cholesky 白化、8×5 增广矩阵 Givens QRD、RML 树搜索与 Gray-QAM 分段线性折叠 LLR）以及 **PDCCH 盲检控制层**（哈希 `Y_p`、56 槽位 Non-ovlp CCE 缓存、Candi-SNR ET 早停、Polar 32 子块解速率匹配与 FA Checker）。
+- **人性化跨平台 Web 工作台 UI（`web_ui/`）**：彻底告别原版 GDI 静态字形图集缺字与 60+ 全局变量卡顿，提供 4 大教学工作室标签页、一键预设实验与实时 C11 后端联调。
 
-**射线追踪引擎**
-- 三维场景内镜像法/射线弹射，支持平面与圆柱等曲面（`curved.c`）
-- 反射、绕射（UTD）、穿墙损耗
-- 逐路径生成宽带 CIR，可作为下游信道模型
+## 快速开始
 
-**5G NR 下行链路（PDSCH，按 38.212 / 38.211 / 38.214 实现）**
+```bash
+# 1. 编译纯 C11 核心静态库与无头 CLI 引擎（零第三方依赖）
+make all
 
-发端：
-```
-TB → CRC24A → 码块分段(§5.2.2, 多块加 CRC24B)
-   → LDPC 编码(§5.3.2, BG1/BG2, base graph 表内置于 nrldpc_tables.h)
-   → 速率匹配(§5.4.2, 位选择 + 位交织)
-   → 加扰(§7.3.1.1, length-31 Gold)
-   → 调制(§5.1.1–5.1.5, QPSK/16QAM/64QAM/256QAM)
-   → 资源映射(DM-RS 占第 2 符号, 38.211 §7.4.1.1)
-```
-信道：把射线追踪 CIR 的频域响应 `H(f)` 逐子载波施加，平均功率归一为 1，
-因此 SNR 可按链路级仿真口径直接设置。
+# 2. 运行全部 4 套自动化单元测试（35 项物理与协议黄金向量断言）
+make test
 
-收端（逐环节可观测）：
-```
-DM-RS LS 信道估计 + 子载波线性插值 → 单抽头 ZF 均衡
-→ 每比特 max-log LLR → 解扰 → 速率解匹配(软合并)
-→ 分层 offset min-sum LDPC 译码 → CRC 判决(BLER/BER/吞吐)
+# 3. 启动重构后的跨平台人性化 Web 工作台 UI（浏览器打开 http://127.0.0.1:8765）
+python3 web_ui/server.py
+
+# 4. 或一键运行全部 5 组命令行物理层对照实验并生成 CSV + 图表
+python3 labs/run_all_labs.py
 ```
 
-**实时可视化**：资源栅格、`|H(f)|` 真值 vs 估计（含 LS 估计点）、均衡后星座图、
-接收频谱、LLR 分布、译码收敛曲线；所有面板可拖动、可折叠。
+## 目录架构
 
-## 构建
-
-```bat
-build3.bat          :: 生成 em3d.exe
-build3.bat test     :: 编译并运行全部测试
-build3.bat clean
-```
-
-测试覆盖：scene / rt3 / perf / models / channel / diffraction / interference /
-phy ber / curved / nr / ui —— 每套自带断言，全部通过才返回 0。
-
-旧版 `src/` + `Makefile` 是早期原型（`em_raytracer.exe`），由 `build3.bat` 之外独立构建。
-
-## 目录
-
-| 路径 | 说明 |
+| 目录 | 定位与核心内容 |
 |---|---|
-| `src3/` | 现役实现：`app.c` 界面与页面、`ui.c` 立即模式 GUI 与图表控件、`gfx.c` GDI 字形图集 + GL 文本、`rt3.c`/`curved.c` 射线追踪、`channel.c` 宽带 CIR、`interf.c` 同频干扰 SINR、`phy.c` 物理层 BER、`nr.c`/`nrldpc.c` NR 下行链路 |
-| `tests/` | 各模块自测程序（纯 C，无第三方测试框架） |
-| `tools/` | `charset.py` 扫描源码中的 `L"..."` 中文字面量补全字符集；`gfx_test.c` 字体渲染自检；`shot.ps1`/`runsim.ps1` 截图与批跑脚本 |
-| `src/` | 早期原型（保留，供对照） |
+| `include/em3d/` | 纯 C11 公共头文件（零 `<windows.h>`、`cir.h` 解耦契约、UTF-8 字符串） |
+| `src/core/` | 14 个核心计算模块：EM 射线追踪（`scene`/`curved`/`rt3`/`channel`/`models`/`interf`）+ 融合基带 基带（`rawce`/`ne_engine`/`mimo_rx`/`pdcch_rx`）+ 3GPP NR PHY（`nrldpc`/`nr_phy`/`phy_legacy`） |
+| `src/cli/` | 跨平台无头实验 CLI（`probe` / `nr-sweep` / `ce-compare` / `ne-color-demo` / `harq-compare` / `ldpc-quant` / `mimo-compare` / `pdcch-demo`） |
+| `web_ui/` | 全新跨平台人性化 Web 工作台（`server.py` 零依赖桥接原生 `em3d_cli` + 4 标签交互式前端 `index.html`） |
+| `src/gui_win32/` | 原版 Windows OpenGL 3.3 GUI 源码归档隔离区 |
+| `tests/` | 4 套纯 C11 单元测试（`test_rt3_physics` / `test_nr_3gpp` / `test_nr_baseband` / `test_nr_rx_algos`） |
+| `labs/` | 5 组循序渐进的物理层与数字基带 IC 学习实验指南 + 一键跑数脚本 `run_all_labs.py` |
+| `docs/` | `ARCHITECTURE.md`（分层架构设计）与 `AUDIT_AND_CHANGELOG.md`（原仓库缺陷复盘与修复台账） |
 
-## 说明
+## 物理层学习路径（5 大核心实验）
 
-- 字形图集：`gfx.c` 用 `CreateFontW` + `TextOutW` 把整字表烘到一张单通道纹理（`ATLAS_SZ × ATLAS_SZ`，每格 `CELL`）。
-  容量不足时只会在 stderr 打印告警、后面的字会静默消失，因此字符集扩展后请留意图集尺寸。
-- NR 链路当前仅单层、rv0；多码块已支持（C 可 > 1）。
+1. **Lab 1（电磁传播与信道）**：`em3d_cli probe --scene city` — 观察 3D 射线追踪多径 CIR、Fresnel 反射相移、首径定时同步（`tau - tau0`）对频域 `H(f)` 相位卷绕的影响。
+2. **Lab 2（信道估计 CE）**：`em3d_cli ce-compare` — 对比 `Ideal` / `LMMSE Wiener` / `DFT-Denoised (CP窗)` / `LS-Linear` 在 3GPP TDL-C 300ns 信道下的 NMSE 与 BLER 增益。
+3. **Lab 3（融合基带 融合 NE + IRC）**：`em3d_cli ne-color-demo` — 在 10 dB 定向同频色噪声干扰下，对比传统 MRC 与 Fused NE（色噪声检测 + 空间协方差白化 IRC）的 BLER 碾压级增益。
+4. **Lab 4（HARQ-IR 与定点 IC 量化）**：`em3d_cli harq-compare` & `em3d_cli ldpc-quant` — 对比 HARQ-CC (`rv 0,0,0,0`) vs HARQ-IR (`rv 0,2,3,1`) 有效吞吐，并直接测出 8-bit / 6-bit / 4-bit LLR 定点 LDPC 的 Implementation Loss（芯片位宽选型核心直觉）。
+5. **Lab 5（2×2 MIMO 与 PDCCH 盲检）**：`em3d_cli mimo-compare` & `em3d_cli pdcch-demo` — 对比 2×2 空间复用 ZF / 增广 QRD MMSE / PDS-MIMO RML 树搜索，以及 PDCCH 56 槽位 Non-ovlp CCE 缓存与 Candi-SNR 早停。

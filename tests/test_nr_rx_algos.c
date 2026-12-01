@@ -1,0 +1,58 @@
+#include "test_harness.h"
+#include "em3d/nr_phy.h"
+#include "em3d/channel.h"
+
+int main(void) {
+    PathList pl;
+    chan_make_preset(CHAN_PRESET_TDL_C_300NS, 3.5, 42, &pl);
+
+    /* 1. CE 算法对比: LMMSE 与 DFT 的 NMSE 必须优于基础 LS-Linear */
+    NrCfg c; nr_default_cfg(&c);
+    c.mcs = 12; c.n_prb = 12; c.snr_db = 10.0; c.ne_mode = NR_NE_NR_BB;
+    NrResult r_ls, r_dft, r_lmmse;
+    c.ce_mode = NR_CE_LS_LINEAR; nr_run_avg(&c, &pl, 10, &r_ls);
+    c.ce_mode = NR_CE_DFT;       nr_run_avg(&c, &pl, 10, &r_dft);
+    c.ce_mode = NR_CE_LMMSE;     nr_run_avg(&c, &pl, 10, &r_lmmse);
+    CHECK("LMMSE CE NMSE outperforms LS-Linear on TDL-C 300ns", r_lmmse.ce_mse_db < r_ls.ce_mse_db);
+    CHECK("DFT-Denoised CE NMSE outperforms LS-Linear on TDL-C 300ns", r_dft.ce_mse_db < r_ls.ce_mse_db);
+
+    /* 2. Fused NE + IRC 在 10 dB 定向同频干扰下显著碾压 MRC! */
+    PathList pl_a; chan_make_preset(CHAN_PRESET_TDL_A_100NS, 3.5, 99, &pl_a);
+    nr_default_cfg(&c);
+    c.mcs = 10; c.n_prb = 12; c.n_rx = 2; c.n_layers = 1;
+    c.snr_db = 8.0; c.interf_inr_db = 10.0; c.interf_aoa_rad = 0.85;
+    c.ce_mode = NR_CE_LMMSE; c.ne_mode = NR_NE_NR_BB;
+    NrResult r_mrc, r_irc;
+    c.mrc_en = 1; nr_run_avg(&c, &pl_a, 15, &r_mrc);
+    c.mrc_en = 0; nr_run_avg(&c, &pl_a, 15, &r_irc);
+    CHECK("Fused NE + IRC achieves lower BLER than MRC under 10dB colored interference",
+          r_irc.bler < r_mrc.bler);
+
+    /* 3. HARQ-IR (rv 0,2,3,1) 在中低 SNR 下显著优于单次传输 */
+    PathList awgn; chan_make_preset(CHAN_PRESET_AWGN, 3.5, 7, &awgn);
+    nr_default_cfg(&c);
+    c.mcs = 15; c.n_prb = 8; c.snr_db = 3.5; c.ce_mode = NR_CE_IDEAL; c.ne_mode = NR_NE_IDEAL;
+    NrResult r_1tx, r_ir;
+    c.harq_mode = NR_HARQ_NONE; c.max_retx = 1; nr_run_avg(&c, &awgn, 15, &r_1tx);
+    c.harq_mode = NR_HARQ_IR;   c.max_retx = 4; nr_run_avg(&c, &awgn, 15, &r_ir);
+    CHECK("HARQ-IR (rv 0,2,3,1) achieves lower BLER than 1-Tx at SNR=3.5 dB", r_ir.bler < r_1tx.bler);
+
+    /* 4. 2x2 空间复用 MIMO: PDS-MIMO RML 树搜索与 MMSE 正常收敛 */
+    nr_default_cfg(&c);
+    c.mcs = 10; c.n_prb = 8; c.n_rx = 2; c.n_layers = 2;
+    c.snr_db = 16.0; c.ce_mode = NR_CE_IDEAL; c.ne_mode = NR_NE_IDEAL;
+    NrResult r_mmse, r_rml;
+    c.eq_mode = MIMO_ALG_MMSE; nr_run_avg(&c, &pl_a, 10, &r_mmse);
+    c.eq_mode = MIMO_ALG_RML;  nr_run_avg(&c, &pl_a, 10, &r_rml);
+    CHECK("2x2 MIMO PDS-MIMO RML Tree Search decodes cleanly at SNR=16 dB", r_rml.bler <= 0.1);
+
+    /* 5. 定点 Q-Format LDPC (8-bit LLR) 高 SNR 正常译码 */
+    nr_default_cfg(&c);
+    c.mcs = 12; c.n_prb = 8; c.snr_db = 8.0; c.ce_mode = NR_CE_IDEAL; c.ne_mode = NR_NE_IDEAL;
+    c.ldpc_q_bits = 8; c.ldpc_q_frac = 3;
+    NrResult r_q8;
+    nr_run_avg(&c, &awgn, 10, &r_q8);
+    CHECK("Fixed-point 8-bit Q-Format LDPC decodes with 0 BLER at SNR=8 dB", r_q8.bler == 0.0);
+
+    TEST_SUMMARY("test_nr_rx_algos");
+}

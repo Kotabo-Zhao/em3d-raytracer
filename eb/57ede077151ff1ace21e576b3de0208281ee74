@@ -1,0 +1,19 @@
+README.md
+  s_160c6ef139ce24::t_071ffa647f8d86 1-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.7-release1027",
+  "base_commit_sha": "eb57ede077151ff1ace21e576b3de0208281ee74",
+  "prompts": {},
+  "sessions": {
+    "s_160c6ef139ce24": {
+      "agent_id": {
+        "tool": "zcode",
+        "id": "sess_ee0cfe8f-e749-419f-9ca5-69cec8c3ac1d",
+        "model": "unknown"
+      },
+      "human_author": "Kotabo-Zhao <223526503+Kotabo-Zhao@users.noreply.github.com>"
+    }
+  }
+}

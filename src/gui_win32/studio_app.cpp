@@ -445,6 +445,137 @@ static bool prop_toggle_pill(const char *label, bool *v, ImVec4 col) {
     return false;
 }
 
+
+static int g_formula_stage = 0; /* 0=关闭, 1..8=实时公式与中间变量透视浮窗 */
+
+static void draw_formula_line(const char *txt) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.42f, 0.86f, 0.96f, 0.95f));
+    ImGui::TextUnformatted(txt);
+    ImGui::PopStyleColor();
+}
+
+static void draw_formula_inspector_window() {
+    if (g_formula_stage < 1 || g_formula_stage > 8) return;
+    bool open = true;
+    ImGui::SetNextWindowSize(ImVec2(560, 340), ImGuiCond_FirstUseEver);
+    const char *titles[9] = {
+        "",
+        "环节 1 公式透视 · 3D 电磁射线追踪 (Friis / Fresnel / 多径统计)",
+        "环节 2 公式透视 · 宽带 OFDM 频率响应 CFR 与定时同步",
+        "环节 3 公式透视 · ALL RAWCE 定点解扰与信道估计 (LS / DFT / LMMSE)",
+        "环节 4 公式透视 · Fused NE 色噪声检测与 2×2 噪声协方差矩阵 R_nn",
+        "环节 5 公式透视 · CTP / PDS-MIMO 均衡与软比特检测",
+        "环节 6 公式透视 · Gray-QAM 软解调与定点 LLR 饱和截断",
+        "环节 7 公式透视 · HARQ-IR 软合并与 Layered OMS LDPC 译码",
+        "环节 8 公式透视 · PDCCH 搜索空间哈希 / Non-ovlp CCE / Candi-ET"
+    };
+    if (ImGui::Begin(titles[g_formula_stage], &open, ImGuiWindowFlags_NoCollapse)) {
+        float lam = 0.299792458f / std::max(0.1f, g_cfg.freq_ghz);
+        V3 rxp = g_has_probe ? g_probe.rx : g_rb;
+        float d3d = ln(sb(rxp, g_cfg.tx));
+        float fspl = 20.0f * log10f(std::max(1.0f, 4.0f * 3.14159265f * std::max(1.0f, d3d) / lam));
+
+        if (g_formula_stage == 1) {
+            ImGui::TextDisabled("核心电磁传播公式:");
+            draw_formula_line("1) 波长:  λ = c / f");
+            draw_formula_line("2) 自由空间损耗:  PL_FSPL = 20·log10(4π·d / λ)");
+            draw_formula_line("3) Fresnel 反射:  Γ_TE = (cosθ_i - √(ε_r - sin²θ_i)) / (cosθ_i + √(ε_r - sin²θ_i))");
+            draw_formula_line("                  Γ_TM = (ε_r·cosθ_i - √(ε_r - sin²θ_i)) / (ε_r·cosθ_i + √(ε_r - sin²θ_i))");
+            draw_formula_line("4) 时延扩展与相干带宽:  τ_rms = √(E[τ²] - E[τ]²),  B_c ≈ 1 / (5·τ_rms)");
+            ImGui::Separator();
+            ImGui::Text("当前 C11 实时代入值:");
+            ImGui::BulletText("f = %.2f GHz  →  λ = %.4f m  |  TX→RX 3D距离 d = %.2f m", g_cfg.freq_ghz, lam, d3d);
+            ImGui::BulletText("PL_FSPL(d) = %.2f dB  |  极化 = %s  |  掩码 = 0x%02X", fspl, g_cfg.pol ? "TM(水平)" : "TE(垂直)", g_cfg.prop_mask);
+            ImGui::BulletText("有效多径 = %d 径 (%s)  |  合成总功率 = %.2f dBm", g_has_probe ? g_probe.n : 0, (g_has_probe && g_cst.has_los) ? "LOS" : "NLOS", (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0);
+            ImGui::BulletText("首径 τ_0 = %.2f ns  |  τ_rms = %.2f ns  |  B_c = %.3f MHz  |  角度扩展 σ_θ = %.1f°",
+                              g_has_probe ? g_probe.tau0_ns : 0.0, g_has_probe ? (double)g_cst.rms_delay_ns : 0.0,
+                              g_has_probe ? (double)g_cst.coh_bw_mhz : 0.0, g_has_probe ? (double)g_cst.ang_spread_deg : 0.0);
+        } else if (g_formula_stage == 2) {
+            double bw_hz = (double)g_nrcfg.n_prb * 12.0 * g_nrcfg.scs_khz * 1e3;
+            double wrap_cycles = g_nrcfg.remove_tau0 ? 0.0 : (bw_hz * (g_has_probe ? g_probe.tau0_ns * 1e-9 : 0.0));
+            ImGui::TextDisabled("宽带 OFDM 信道频响与首径同步公式:");
+            draw_formula_line("1) 宽带 CFR:  H(f_k) = Σ α_l · exp( -j·2π·f_k·(τ_l - τ_ref) + j·φ_l )");
+            draw_formula_line("2) 未同步线性相位卷绕圈数:  N_wrap = B · τ_0   (当 τ_ref = 0)");
+            ImGui::Separator();
+            ImGui::Text("当前 C11 实时代入值:");
+            ImGui::BulletText("分配带宽 B = %d PRB × 12 × %.0f kHz = %.2f MHz", g_nrcfg.n_prb, g_nrcfg.scs_khz, bw_hz * 1e-6);
+            ImGui::BulletText("首径定时同步 (remove_tau0) = %s  |  τ_0 = %.2f ns", g_nrcfg.remove_tau0 ? "开启 (τ_ref = τ_0)" : "关闭 (τ_ref = 0)", g_has_probe ? g_probe.tau0_ns : 0.0);
+            ImGui::BulletText("带边相位卷绕 N_wrap = %.2f 圈  (%.1f rad)", wrap_cycles, wrap_cycles * 6.2831853);
+        } else if (g_formula_stage == 3) {
+            ImGui::TextDisabled("ALL RAWCE 定点解扰 & 信道估计公式:");
+            draw_formula_line("1) 定点 Gold QPSK 导频:  r(m) = (1-2c(2m))·(181/256) + j·(1-2c(2m+1))·(181/256)");
+            draw_formula_line("2) RAWCE 解扰:  H_raw(p) = y(p) · r*(p)   (×181>>8 误差 = -82.4 dB)");
+            draw_formula_line("3) DFT-RAWCE:   H_DFT = FFT( W_CP · IFFT(H_LS) )");
+            draw_formula_line("4) Wiener LMMSE: H_LMMSE = R_hh · (R_hh + σ²·I)^(-1) · H_LS");
+            draw_formula_line("5) 归一化均方误差: NMSE = 10·log10( E[|H_hat - H|²] / E[|H|²] )");
+            ImGui::Separator();
+            ImGui::Text("当前 C11 实时代入值:");
+            ImGui::BulletText("DM-RS Gold 种子 c_init = %u (0x%08X)", g_nr.rawce_cinit, g_nr.rawce_cinit);
+            ImGui::BulletText("首导频 RAWCE 解扰 H_raw[0] = %+.4f %+.4fj", g_nr.pil0_raw_re, g_nr.pil0_raw_im);
+            ImGui::BulletText("首导频 CE 滤波后 H_est[0] = %+.4f %+.4fj", g_nr.pil0_est_re, g_nr.pil0_est_im);
+            ImGui::BulletText("当前实测 CE NMSE = %.2f dB", g_nr.ce_mse_db);
+        } else if (g_formula_stage == 4) {
+            ImGui::TextDisabled("Fused NE 残差协方差与色噪声白化公式:");
+            draw_formula_line("1) 导频噪声残差:  n_p = H_raw(p) - H_mmse(p)");
+            draw_formula_line("2) 逐 RB 协方差:  R_nn(rb) = (1/N_p) · Σ n_p · n_p^H");
+            draw_formula_line("3) 空间相关性判据: ρ_off = |R_01| / √(R_00 · R_11) > Th_W (0.25)");
+            draw_formula_line("4) Cholesky 白化: R_nn = L·L^H,  H_w = L^(-1)·H,  y_w = L^(-1)·y");
+            ImGui::Separator();
+            ImGui::Text("当前 C11 实时估计 RB0 噪声协方差矩阵 R_nn:");
+            ImGui::BulletText("R_nn[0,0] = %.5f + j0.00000  |  R_nn[0,1] = %+.5f %+.5fj", g_nr.ne_rn00, g_nr.ne_rn01_re, g_nr.ne_rn01_im);
+            ImGui::BulletText("R_nn[1,0] = %+.5f %+.5fj  |  R_nn[1,1] = %.5f + j0.00000", g_nr.ne_rn01_re, -g_nr.ne_rn01_im, g_nr.ne_rn11);
+            ImGui::BulletText("非对角相关系数 ρ_off = %.3f  |  色噪声判定 = %s  |  受扰 RB 数 = %d",
+                              g_nr.ne_rho_off, g_nr.ne_diag.is_wb_colored ? "是 (触发IRC)" : "否 (白噪)", g_nr.ne_diag.n_interf_rb);
+            ImGui::BulletText("估计噪声方差 σ²_hat = %.5f  (理论真值 10^(-SNR/10) = %.5f)", g_nr.ne_est_var, pow(10.0, -g_nrcfg.snr_db / 10.0));
+        } else if (g_formula_stage == 5) {
+            ImGui::TextDisabled("CTP / PDS-MIMO 均衡与树搜索软解调公式:");
+            draw_formula_line("1) MMSE-IRC 均衡:  W_IRC = (H^H · R_nn^(-1) · H + I)^(-1) · H^H · R_nn^(-1)");
+            draw_formula_line("2) ZF 迫零均衡:    W_ZF  = (H_w^H · H_w)^(-1) · H_w^H");
+            draw_formula_line("3) PDS-RML 树搜索: LLR(b_k) = min_{x∈S0}||y_w - H_w·x||² - min_{x∈S1}||y_w - H_w·x||²");
+            draw_formula_line("4) 实测 EVM 与 SINR: EVM = √(E[|s_hat-s|²]/E[|s|²]),  SINR = -10·log10(EVM²)");
+            ImGui::Separator();
+            ImGui::Text("当前 C11 实时代入值:");
+            ImGui::BulletText("天线配置 = %dRx × %dLayer  |  调制阶数 Qm = %d (%dQAM)", g_nrcfg.n_rx, g_nrcfg.n_layers, g_nr.qm, 1 << g_nr.qm);
+            ImGui::BulletText("实测均衡后 EVM = %.2f%%  →  后均衡有效 SINR = %.2f dB", g_nr.evm_pct, g_nr.post_sinr_db);
+        } else if (g_formula_stage == 6) {
+            double q_lim = (g_nrcfg.ldpc_q_bits > 0) ? ((double)((1 << (g_nrcfg.ldpc_q_bits - 1)) - 1) / (double)(1 << g_nrcfg.ldpc_q_frac)) : 16.0;
+            ImGui::TextDisabled("Gray-QAM 折叠 LLR 与硬件定点量化公式:");
+            draw_formula_line("1) Max-Log LLR:  LLR(b_k) = (1 / 2σ²_axis) · ( min_{s∈S1}|r-s|² - min_{s∈S0}|r-s|² )");
+            draw_formula_line("2) 定点饱和截断: LLR_Q = clip( round(LLR · 2^f), -(2^(B-1)-1), +(2^(B-1)-1) ) / 2^f");
+            ImGui::Separator();
+            ImGui::Text("当前 C11 实时代入值:");
+            ImGui::BulletText("定点格式 = %s (限幅 ±%.2f)", g_nrcfg.ldpc_q_bits ? (g_nrcfg.ldpc_q_bits == 8 ? "Q8" : g_nrcfg.ldpc_q_bits == 6 ? "Q6" : "Q4") : "Float32", q_lim);
+            ImGui::BulletText("实测 LLR 范围 = [%.2f, %.2f]  |  平均幅值 E[|LLR|] = %.2f", g_nr.llr_min, g_nr.llr_max, g_nr.llr_mean_abs);
+            ImGui::BulletText("定点饱和截断比例 clip%% = %.1f%%  (Q4 时大幅升高引发译码平层)", g_nr.llr_clip_pct);
+        } else if (g_formula_stage == 7) {
+            ImGui::TextDisabled("HARQ-IR 软合并与 Layered OMS LDPC 译码公式:");
+            draw_formula_line("1) HARQ-IR 合并:  LLR_buf[n] ← LLR_buf[n] + LLR_rx[n]   (RV 序列 0→2→3→1)");
+            draw_formula_line("2) OMS 校验更新:  m_{c→v} = (∏ sgn(q)) · max(0, min_{v'≠v}|q_{v'→c}| - β),  β=0.5");
+            draw_formula_line("3) 伴随式校验:    s = H · u_hat^T (mod 2),  w(s) == 0 即提前收敛");
+            ImGui::Separator();
+            ImGui::Text("当前 C11 实时代入值:");
+            ImGui::BulletText("TBS = %d bit  |  BG%d  Zc=%d  码块数 C=%d  |  目标码率 R = %.3f", g_nr.tbs, g_nr.bg, g_nr.zc, g_nr.n_cb, g_nr.code_rate);
+            ImGui::BulletText("HARQ 传输 = %d 次  |  LDPC 迭代 = %.1f 次  |  CRC = %s", g_nr.tx_used, g_nr.avg_iters, g_nr.crc_ok ? "通过" : "失败");
+            ImGui::BulletText("真实伴随式重量轨迹 w(s): 首轮=%d → 末轮=%d  |  BLER=%.3f  吞吐=%.2f Mbps",
+                              g_nr.conv_n > 0 ? g_nr.conv_wts[0] : 0, g_nr.conv_n > 0 ? g_nr.conv_wts[g_nr.conv_n - 1] : 0,
+                              g_nr.bler, g_nr.throughput_mbps);
+        } else if (g_formula_stage == 8) {
+            int cr_eq_al4 = 48 >> 2;
+            ImGui::TextDisabled("3GPP TS 38.213 PDCCH 盲检与早停公式:");
+            draw_formula_line("1) 迭代哈希:      Y_p = (39827 · Y_{p-1}) mod 65537,  Y_{-1} = RNTI");
+            draw_formula_line("2) 候选起始 CCE:  CCE_0 = L · ( (Y_p + floor(m·N_CCE/(L·M))) mod floor(N_CCE/L) )");
+            draw_formula_line("3) 免除法码率:    CR_eq = K >> log2(AL)   (Candi-SNR ET 早停判据)");
+            ImGui::Separator();
+            ImGui::Text("当前 C11 实时代入值:");
+            ImGui::BulletText("RNTI = %d  →  Y_0 = (39827 × %d) mod 65537 = %d", g_pdcch_rnti, g_pdcch_rnti, g_pdcch_yp);
+            ImGui::BulletText("Non-ovlp 缓存唯一 CCE = %d / 48  |  去重节省 CCE 运算 = %d 次", g_pdcch_uniq, g_pdcch_saved);
+            ImGui::BulletText("DCI K=48 bit, AL=4 → 免除法等效码率 CR_eq = 48 >> 2 = %d", cr_eq_al4);
+        }
+    }
+    ImGui::End();
+    if (!open) g_formula_stage = 0;
+}
+
 /* ==================== 单屏一体化全环节主界面 ==================== */
 static void draw_studio_ui() {
     const ImGuiViewport *vp = ImGui::GetMainViewport();
@@ -751,8 +882,10 @@ static void draw_studio_ui() {
         ImGui::TextColored(ImVec4(0.13f, 0.83f, 0.93f, 1.0f), "环节 1");
         ImGui::SameLine();
         const char *rf1m[] = { "多径 CIR (PDP)", "路径损耗 PL 对照", "多站 SINR CDF" };
-        ImGui::SetNextItemWidth(-1);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 46.0f);
         ImGui::Combo("##rf1", &g_rf_left_mode, rf1m, 3);
+        ImGui::SameLine(); if (ImGui::SmallButton("公式##f1")) g_formula_stage = 1;
+        draw_formula_line("PL=20lg(4πd/λ) | Bc≈1/(5·τ_rms)");
         float ph1 = ImGui::GetContentRegionAvail().y;
         if (g_rf_left_mode == 0) {
             if (ImPlot::BeginPlot("##CIR1", ImVec2(-1, ph1), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
@@ -806,8 +939,10 @@ static void draw_studio_ui() {
         ImGui::TextColored(ImVec4(0.13f, 0.83f, 0.93f, 1.0f), "环节 2");
         ImGui::SameLine();
         const char *rf2m[] = { "宽带 CFR 幅相响应", "实时多径明细表" };
-        ImGui::SetNextItemWidth(-1);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 46.0f);
         ImGui::Combo("##rf2", &g_rf_right_mode, rf2m, 2);
+        ImGui::SameLine(); if (ImGui::SmallButton("公式##f2")) g_formula_stage = 2;
+        draw_formula_line("H(f)=Σα·e^(-j2πf(τ-τ0)+jφ)");
         float ph2 = ImGui::GetContentRegionAvail().y;
         if (g_rf_right_mode == 0) {
             if (ImPlot::BeginPlot("##CFR2", ImVec2(-1, ph2), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
@@ -858,6 +993,8 @@ static void draw_studio_ui() {
         if (ImGui::Combo("##ce3", &g_nrcfg.ce_mode, ce_it, 4)) start_nr();
         ImGui::SameLine();
         ImGui::TextDisabled("%.1fdB", g_nr_ok ? g_nr.ce_mse_db : 0.0);
+        ImGui::SameLine(); if (ImGui::SmallButton("公式##f3")) g_formula_stage = 3;
+        draw_formula_line("H_raw=y·r*(×181>>8) | H_DFT=FFT(W·IFFT(H))");
         if (ImPlot::BeginPlot("##P3", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
             ImPlot::SetupAxes("SC", "|H|", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
             if (g_nr_ok && g_nr.n_sc_vis > 0) {
@@ -879,7 +1016,9 @@ static void draw_studio_ui() {
         ImGui::SetNextItemWidth(88);
         if (ImGui::Combo("##ne4", &g_nrcfg.mrc_en, ne_it, 2)) start_nr();
         ImGui::SameLine();
-        ImGui::TextDisabled("色RB:%d", g_nr_ok ? g_nr.ne_diag.n_interf_rb : 0);
+        ImGui::TextDisabled("ρ=%.2f", g_nr_ok ? g_nr.ne_rho_off : 0.0f);
+        ImGui::SameLine(); if (ImGui::SmallButton("公式##f4")) g_formula_stage = 4;
+        draw_formula_line("R_nn=E[n·n^H], L·L^H=R_nn, H_w=L^-1 H");
         if (ImPlot::BeginPlot("##P4", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
             ImPlot::SetupAxes("RB", "噪声(dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
             if (g_nr_ok && g_nr.n_rb_vis > 0) {
@@ -910,7 +1049,9 @@ static void draw_studio_ui() {
         ImGui::SetNextItemWidth(84);
         if (ImGui::Combo("##mm5", &g_nrcfg.eq_mode, mm_it, 3)) start_nr();
         ImGui::SameLine();
-        ImGui::TextDisabled("EVM %.0f%%", g_nr_ok ? g_nr.evm_pct : 0.0);
+        ImGui::TextDisabled("EVM%.0f%%", g_nr_ok ? g_nr.evm_pct : 0.0);
+        ImGui::SameLine(); if (ImGui::SmallButton("公式##f5")) g_formula_stage = 5;
+        draw_formula_line("W=(H^H R_nn^-1 H+I)^-1 H^H R_nn^-1");
         if (ImPlot::BeginPlot("##P5", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_Equal | ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
             ImPlot::SetupAxes("I", "Q");
             ImPlot::SetupAxisLimits(ImAxis_X1, -1.6, 1.6, ImPlotCond_Once);
@@ -944,7 +1085,9 @@ static void draw_studio_ui() {
         ImGui::SetNextItemWidth(72);
         if (ImGui::Combo("##q6", &qi, q_it, 4)) { int qm[4] = { 0, 8, 6, 4 }; g_nrcfg.ldpc_q_bits = qm[qi]; start_nr(); }
         ImGui::SameLine();
-        ImGui::TextDisabled("Qm=%d", g_nr_ok ? g_nr.qm : 4);
+        ImGui::TextDisabled("截%.0f%%", g_nr_ok ? g_nr.llr_clip_pct : 0.0f);
+        ImGui::SameLine(); if (ImGui::SmallButton("公式##f6")) g_formula_stage = 6;
+        draw_formula_line("LLR_Q=clip(round(LLR·2^f),±(2^(B-1)-1))");
         if (ImPlot::BeginPlot("##P6", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
             ImPlot::SetupAxes("LLR", "计数", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
             if (g_nr_ok) {
@@ -969,6 +1112,8 @@ static void draw_studio_ui() {
         }
         ImGui::SameLine();
         ImGui::TextDisabled("BG%d %d次", g_nr_ok ? g_nr.bg : 2, g_nr_ok ? g_nr.tx_used : 1);
+        ImGui::SameLine(); if (ImGui::SmallButton("公式##f7")) g_formula_stage = 7;
+        draw_formula_line("LLR+=LLR_rx | m=sgn·max(0,min|q|-β)");
         if (ImPlot::BeginPlot("##P7", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
             ImPlot::SetupAxes("迭代", "伴随式", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
             if (g_nr_ok && g_nr.conv_n > 0) {
@@ -989,6 +1134,8 @@ static void draw_studio_ui() {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(76);
         if (ImGui::DragInt("##rnti8", &g_pdcch_rnti, 1, 1, 4095, "RNTI:%d")) compute_pdcch_live();
+        ImGui::SameLine(); if (ImGui::SmallButton("公式##f8")) g_formula_stage = 8;
+        draw_formula_line("Yp=(39827·Y_{p-1}) mod 65537 | CR=K>>log2(AL)");
         ImGui::Text("哈希 Yp=%d | 唯一CCE:%d | 去重省:%d次", g_pdcch_yp, g_pdcch_uniq, g_pdcch_saved);
         ImGui::TextDisabled("CORESET 48-CCE (青:占用  绿:Non-ovlp复用命中)");
 
@@ -1019,6 +1166,7 @@ static void draw_studio_ui() {
     ImGui::EndChild();
 
     ImGui::End();
+    draw_formula_inspector_window();
 }
 
 /* ==================== Win32 消息与 OpenGL 3.3 入口 ==================== */

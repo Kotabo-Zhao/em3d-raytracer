@@ -836,12 +836,15 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
 
             uint8_t *u_hat = (uint8_t *)calloc((size_t)(ldpc->nb * zc), 1);
             int iters = 0;
+            int *sh_ptr = (r == 0) ? out->conv_wts : NULL;
+            int  sh_cap = (r == 0) ? 32 : 0;
             int dec_ok = (cfg->ldpc_q_bits > 0)
                 ? nrldpc_decode_fixed(ldpc, cb_llr_buf[r], cfg->ldpc_max_iter, cfg->ldpc_offset,
                                       cfg->ldpc_q_bits, cfg->ldpc_q_bits + 2, cfg->ldpc_q_frac,
-                                      u_hat, &iters, NULL, 0)
+                                      u_hat, &iters, sh_ptr, sh_cap)
                 : nrldpc_decode_ex(ldpc, cb_llr_buf[r], cfg->ldpc_max_iter, cfg->ldpc_offset,
-                                   u_hat, &iters, NULL, 0);
+                                   u_hat, &iters, sh_ptr, sh_cap);
+            if (r == 0) out->conv_n = (iters > 32) ? 32 : (iters > 0 ? iters : 1);
             iters_acc += (double)iters / (double)C;
 
             int take = (C == 1) ? B : (Kp - 24);
@@ -917,12 +920,37 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         double off_mag = (n_rx >= 2) ? hypot(rb_rn_fin[rb].m[0][1].re, rb_rn_fin[rb].m[0][1].im) : 0.0;
         out->ne_rb_interf[rb] = (v_rb > med_var * 1.45 || off_mag > 0.25 * v_rb) ? 1u : 0u;
     }
-    /* 采集 LDPC 迭代收敛曲线 */
-    out->conv_n = (int)fmin(32.0, fmax(1.0, round(out->avg_iters)));
-    for (int it = 0; it < out->conv_n; it++) {
-        if (out->crc_ok && it == out->conv_n - 1) out->conv_wts[it] = 0;
-        else out->conv_wts[it] = (int)fmax(1.0, round((double)(out->conv_n - it) * 14.0));
+    /* 采集 RAWCE/CE 首导频、Fused NE 真实 2x2 协方差 R_nn 与 LLR 定点截断统计 */
+    out->rawce_cinit = rawce_cinit_nr_pdsch(0, 2, cfg->n_id, 0, 0);
+    if (n_pil > 0) {
+        out->pil0_raw_re = (float)h_raw_pil[0].re;
+        out->pil0_raw_im = (float)h_raw_pil[0].im;
+        out->pil0_est_re = (float)h_est_all[0].re;
+        out->pil0_est_im = (float)h_est_all[0].im;
     }
+    out->ne_rn00 = (float)rb_rn_fin[0].m[0][0].re;
+    out->ne_rn11 = (float)((n_rx >= 2) ? rb_rn_fin[0].m[1][1].re : rb_rn_fin[0].m[0][0].re);
+    out->ne_rn01_re = (float)((n_rx >= 2) ? rb_rn_fin[0].m[0][1].re : 0.0);
+    out->ne_rn01_im = (float)((n_rx >= 2) ? rb_rn_fin[0].m[0][1].im : 0.0);
+    double denom_rn = sqrt(fmax(1e-12, (double)out->ne_rn00 * (double)out->ne_rn11));
+    out->ne_rho_off = (float)(hypot((double)out->ne_rn01_re, (double)out->ne_rn01_im) / denom_rn);
+
+    double lmin = 1e9, lmax = -1e9, labs_sum = 0.0;
+    int n_clip = 0;
+    double q_lim = (cfg->ldpc_q_bits > 0)
+        ? ((double)((1 << (cfg->ldpc_q_bits - 1)) - 1) / (double)(1 << cfg->ldpc_q_frac))
+        : 1e9;
+    for (int i = 0; i < G_total; i++) {
+        double v = (double)rx_llr_all[i];
+        if (v < lmin) lmin = v;
+        if (v > lmax) lmax = v;
+        labs_sum += fabs(v);
+        if (cfg->ldpc_q_bits > 0 && fabs(v) >= q_lim) n_clip++;
+    }
+    out->llr_min = (G_total > 0) ? (float)lmin : 0.0f;
+    out->llr_max = (G_total > 0) ? (float)lmax : 0.0f;
+    out->llr_mean_abs = (G_total > 0) ? (float)(labs_sum / (double)G_total) : 0.0f;
+    out->llr_clip_pct = (G_total > 0) ? (float)(100.0 * (double)n_clip / (double)G_total) : 0.0f;
     out->n_const = n_const_cap;
     if (const_cap_sig > 1e-12) {
         double evm2 = const_cap_err / const_cap_sig;
@@ -1032,6 +1060,14 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     out->n_rb_vis = last.n_rb_vis;
     memcpy(out->ne_rb_var,    last.ne_rb_var,    sizeof(out->ne_rb_var));
     memcpy(out->ne_rb_interf, last.ne_rb_interf, sizeof(out->ne_rb_interf));
+    out->rawce_cinit = last.rawce_cinit;
+    out->pil0_raw_re = last.pil0_raw_re; out->pil0_raw_im = last.pil0_raw_im;
+    out->pil0_est_re = last.pil0_est_re; out->pil0_est_im = last.pil0_est_im;
+    out->ne_rn00 = last.ne_rn00; out->ne_rn11 = last.ne_rn11;
+    out->ne_rn01_re = last.ne_rn01_re; out->ne_rn01_im = last.ne_rn01_im;
+    out->ne_rho_off = last.ne_rho_off;
+    out->llr_min = last.llr_min; out->llr_max = last.llr_max;
+    out->llr_mean_abs = last.llr_mean_abs; out->llr_clip_pct = last.llr_clip_pct;
     out->ne_est_var = ne_sum / (double)n_ok;
     out->avg_iters = it_sum / (double)n_ok;
     out->tx_used = (int)round(tx_sum / (double)n_ok);

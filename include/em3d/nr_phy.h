@@ -103,6 +103,13 @@ typedef struct {
     int    n_rb_vis;       /* 逐 RB 噪声估计可视化数量 (<=24) */
     float  ne_rb_var[24];  /* 每 RB 估计噪声对角功率 (dB) */
     unsigned char ne_rb_interf[24]; /* 1 = 检测到色噪声/强干扰 RB */
+    /* 各算法环节实时公式中间变量 (供公式透视可视化) */
+    uint32_t rawce_cinit;  /* DM-RS Gold LFSR c_init */
+    float  pil0_raw_re, pil0_raw_im; /* 首导频 RAWCE 解扰复值 */
+    float  pil0_est_re, pil0_est_im; /* 首导频 CE 滤波后复值 */
+    float  ne_rn00, ne_rn01_re, ne_rn01_im, ne_rn11; /* RB0 真实 2x2 噪声协方差 R_nn */
+    float  ne_rho_off;     /* 非对角空间相关系数 |R01|/sqrt(R00*R11) */
+    float  llr_min, llr_max, llr_mean_abs, llr_clip_pct; /* LLR 动态范围与定点截断率(%) */
 } NrResult;
 
 /* 默认配置 (30 kHz, 12 PRB, MCS 14, 1x1, LMMSE CE, Fused NE, MMSE EQ) */

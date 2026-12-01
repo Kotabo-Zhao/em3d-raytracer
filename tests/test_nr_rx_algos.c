@@ -54,5 +54,16 @@ int main(void) {
     nr_run_avg(&c, &awgn, 10, &r_q8);
     CHECK("Fixed-point 8-bit Q-Format LDPC decodes with 0 BLER at SNR=8 dB", r_q8.bler == 0.0);
 
+    /* 7. 验证全链路公式中间变量与真实 LDPC 伴随式收敛记录 */
+    NrCfg fc; nr_default_cfg(&fc);
+    fc.n_prb = 8; fc.mcs = 12; fc.snr_db = 12.0; fc.n_rx = 2; fc.n_layers = 1;
+    fc.ce_mode = NR_CE_DFT; fc.ne_mode = NR_NE_NR_BB; fc.ldpc_q_bits = 4; fc.ldpc_q_frac = 2;
+    NrResult fr;
+    nr_run_avg(&fc, NULL, 2, &fr);
+    CHECK("Formula telemetry: R_nn diagonal & LLR stats finite & positive",
+          isfinite(fr.ne_rn00) && fr.ne_rn00 > 0.0f && fr.llr_mean_abs > 0.0f && fr.n_rb_vis == 8);
+    CHECK("Formula telemetry: Q4 fixed-point triggers measurable LLR clipping",
+          fr.llr_clip_pct > 5.0f && fr.conv_n >= 1);
+
     TEST_SUMMARY("test_nr_rx_algos");
 }

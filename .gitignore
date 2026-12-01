@@ -1,7 +1,27 @@
+# 构建产物
 build/
 *.o
+*.obj
 *.a
+*.lib
 *.exe
+*.dll
+*.pdb
+*.ilk
+*.exp
+
+# Python
 __pycache__/
 *.pyc
+
+# 编辑器 / 系统
+*.swp
+*~
+Thumbs.db
+desktop.ini
 .DS_Store
+
+# 临时与探测输出（labs 生成的图表也在这里被挡掉，docs 下的示意图除外）
+*.log
+*.png
+!docs/*.png

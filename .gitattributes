@@ -1,0 +1,11 @@
+# 行尾策略
+#
+# labs/run_all_labs.py 在 Windows 上跑出的 CSV 是 CRLF（CLI 用 "w" 文本模式写），
+# 而仓库里存的是 LF。没有这条规则时，每跑一次实验，6 个结果 CSV 都会被
+# 整份标记为已修改，diff 里全是假的增删。这里让 git 在入库时统一转成 LF。
+*.csv   text eol=lf
+
+# 生成物与二进制按字节比对，不做任何行尾转换。
+*.png   binary
+*.exe   binary
+*.a     binary

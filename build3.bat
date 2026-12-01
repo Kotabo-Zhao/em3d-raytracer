@@ -17,41 +17,14 @@ if "%1"=="clean" (
   goto :eof
 )
 
+REM 重构后旧测试已移出 tests/, 单元测试改由新核心库 (libem3d_core.a) 承担.
+REM make 未安装时退回 mingw32-make —— MSYS2 ucrt64 通常只带后者.
+set "MK=make"
+where make >nul 2>nul || set "MK=mingw32-make"
+
 if "%1"=="test" (
-  echo === scene ===
-  %CC% %TCFLAGS% tests\test_scene.c src3\scene.c src3\curved.c -o test_scene.exe -lgdi32 -luser32 && test_scene.exe
-  echo === rt3 ===
-  %CC% %TCFLAGS% tests\test_rt3.c tests\stub_scene.c src3\rt3.c -o test_rt3.exe -lgdi32 -luser32 && test_rt3.exe
-  echo === perf ===
-  %CC% %TCFLAGS% tests\test_perf.c tests\stub_scene.c src3\rt3.c -o test_perf.exe -lgdi32 -luser32 %WRAP% && test_perf.exe
-  echo === models ===
-  %CC% %TCFLAGS% tests\test_models.c src3\models.c -o test_models.exe && test_models.exe
-  echo === channel ===
-  %CC% %TCFLAGS% tests\test_channel.c tests\stub_scene.c src3\rt3.c src3\channel.c -o test_channel.exe -lgdi32 -luser32 && test_channel.exe
-  if exist tests\test_diff.c (
-    echo === diffraction ===
-    %CC% %TCFLAGS% tests\test_diff.c src3\scene.c src3\curved.c src3\rt3.c src3\channel.c -o test_diff.exe -lgdi32 -luser32 && test_diff.exe
-  )
-  if exist tests\test_interf.c (
-    echo === interference ===
-    %CC% %TCFLAGS% tests\test_interf.c src3\interf.c src3\rt3.c src3\scene.c src3\curved.c src3\channel.c -o test_interf.exe -lgdi32 -luser32 && test_interf.exe
-  )
-  if exist tests\test_phy.c (
-    echo === phy ber ===
-    %CC% %TCFLAGS% tests\test_phy.c src3\phy.c src3\rt3.c src3\scene.c src3\curved.c src3\channel.c -o test_phy.exe -lgdi32 -luser32 && test_phy.exe
-  )
-  if exist tests\test_curved.c (
-    echo === curved ===
-    %CC% %TCFLAGS% tests\test_curved.c src3\curved.c src3\scene.c -o test_curved.exe -lgdi32 -luser32 && test_curved.exe
-  )
-  if exist tests\test_nr.c (
-    echo === nr ===
-    %CC% %TCFLAGS% tests\test_nr.c src3\nr.c src3\nrldpc.c -o test_nr.exe && test_nr.exe
-  )
-  if exist tests\test_ui.c (
-    echo === ui ===
-    %CC% %TCFLAGS% tests\test_ui.c src3\models.c src3\phy.c -o test_ui.exe -lgdi32 -luser32 && test_ui.exe
-  )
+  %MK% test
+  if errorlevel 1 exit /b 1
   goto :eof
 )
 

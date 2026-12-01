@@ -1,0 +1,27 @@
+.gitattributes
+  s_160c6ef139ce24::t_1a53dbcfa0d2cc 6,9-11
+  s_160c6ef139ce24::t_f367c8bd8f91e8 1-5,7-8
+build3.bat
+  s_160c6ef139ce24::t_610e46cf242b08 20-24
+  s_160c6ef139ce24::t_13c93e387e9eb0 26-27
+build_win_gui.bat
+  s_160c6ef139ce24::t_15f7e4f75fc6d7 4,9-28
+.gitignore
+  s_160c6ef139ce24::t_385281333c6970 2,6-7,23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.7-release1027",
+  "base_commit_sha": "6ca7b1a50befe744e7043b588c6ae317ba1190f1",
+  "prompts": {},
+  "sessions": {
+    "s_160c6ef139ce24": {
+      "agent_id": {
+        "tool": "zcode",
+        "id": "sess_ee0cfe8f-e749-419f-9ca5-69cec8c3ac1d",
+        "model": "unknown"
+      },
+      "human_author": "Kotabo-Zhao <223526503+Kotabo-Zhao@users.noreply.github.com>"
+    }
+  }
+}

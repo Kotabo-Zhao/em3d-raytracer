@@ -563,8 +563,12 @@ static void draw_formula_inspector_window() {
             snprintf(vbuf, sizeof(vbuf), "= %.1f dB (削波 %.2f%%)", g_nr.adc_sqnr_db, g_nr.adc_clip_pct);
             draw_math_frac("ADC SQNR = 10·log10(", "P_sig", "E[ |x - Q_B(x)|² ]", vbuf);
             ImGui::Separator();
-            ImGui::BulletText("定时同步 remove_tau0=%s | 相位卷绕 N_wrap=%.2f 圈 | OFDM PAPR=%.2f dB | CP峰=%.3f",
-                              g_nrcfg.remove_tau0 ? "开" : "关", wrap_c, g_nr.papr_db, g_nr.cp_corr[28]);
+            ImGui::BulletText("定时同步 remove_tau0=%s | 相位卷绕 N_wrap=%.2f 圈 | OFDM PAPR=%.2f dB | CP峰[%d]=%.3f",
+                              g_nrcfg.remove_tau0 ? "开" : "关", wrap_c, g_nr.papr_db, g_nr.sto_cp_peak_idx,
+                              g_nr.cp_corr[g_nr.sto_cp_peak_idx >= 0 && g_nr.sto_cp_peak_idx < 64 ? g_nr.sto_cp_peak_idx : 28]);
+            ImGui::BulletText("两级CFO: CP粗=%.1fHz | 双DMRS细=%.1fHz | 残余=%+.1fHz || 两级STO: CP粗=%+.1f | DMRS细=%+.2f samp (%.0fns) | 残余=%+.2f",
+                              g_nr.cfo_coarse_hz, g_nr.cfo_fine_hz, g_nr.cfo_res_hz,
+                              g_nr.sto_coarse_samp, g_nr.sto_fine_samp, g_nr.sto_est_ns, g_nr.sto_res_samp);
         } else if (g_formula_stage == 3) {
             snprintf(vbuf, sizeof(vbuf), "= 0.707031 (误差 -82.4 dB)");
             draw_math_frac("ALL RAWCE 定点 1/√2 ≈ ", "181", "256 (>> 8)", vbuf);
@@ -1085,6 +1089,10 @@ static void draw_studio_ui() {
         if (ImGui::SliderFloat("频偏CFO", &cfo, -800.0f, 800.0f, "%.0f Hz")) { g_nrcfg.cfo_hz = cfo; nr_chg = true; }
         bool cfo_en = g_nrcfg.cfo_comp_en != 0;
         if (ImGui::Checkbox("盲CFO估计与NCO补偿", &cfo_en)) { g_nrcfg.cfo_comp_en = cfo_en ? 1 : 0; nr_chg = true; }
+        float sto = (float)g_nrcfg.sto_samples;
+        if (ImGui::SliderFloat("时偏STO", &sto, -6.0f, 6.0f, "%+.2f samp")) { g_nrcfg.sto_samples = sto; nr_chg = true; }
+        bool sto_en = g_nrcfg.sto_comp_en != 0;
+        if (ImGui::Checkbox("盲STO估计与相位斜坡补偿", &sto_en)) { g_nrcfg.sto_comp_en = sto_en ? 1 : 0; nr_chg = true; }
         const char *adc_it[] = { "Float", "12-bit", "10-bit", "8-bit", "6-bit" };
         int ai = g_nrcfg.adc_bits == 0 ? 0 : g_nrcfg.adc_bits == 12 ? 1 : g_nrcfg.adc_bits == 10 ? 2 : g_nrcfg.adc_bits == 8 ? 3 : 4;
         if (ImGui::Combo("ADC位宽", &ai, adc_it, 5)) { int am[5] = { 0, 12, 10, 8, 6 }; g_nrcfg.adc_bits = am[ai]; nr_chg = true; }

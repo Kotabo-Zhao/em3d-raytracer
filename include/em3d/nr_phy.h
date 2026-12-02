@@ -69,7 +69,9 @@ typedef struct {
     /* 真实射频/数字前端损伤与闭环补偿 (RF / DFE) */
     double ue_speed_kmh;   /* UE 移动速度 (km/h), 产生真实多普勒频移 f_d = v*f_c/c */
     double cfo_hz;         /* 载波频偏 CFO (Hz), 产生跨符号相位旋转与 ICI */
-    int    cfo_comp_en;    /* 1 = 启用 DM-RS 盲 CFO 估计与 NCO 补偿 */
+    int    cfo_comp_en;    /* 1 = 启用 CP粗+双DM-RS细 盲 CFO 估计与 NCO 补偿 */
+    double sto_samples;    /* 符号定时偏移 STO (采样点, 支持小数采样), 产生频域相位斜坡 */
+    int    sto_comp_en;    /* 1 = 启用 CP粗+DM-RS相位斜率细 STO 估计与频域去旋转补偿 */
     int    adc_bits;       /* 0 = 浮点; 6/8/10/12 = 真实 ADC 定点量化位宽 */
 
     int    probe_sc;       /* 指定追踪的子载波索引 k (0..n_sc-1) */
@@ -209,6 +211,30 @@ typedef struct {
     uint8_t polar_bit_role[256];   /* 0=冻结 1=信息 2=打孔/缩短 3=FA错位 */
     float  harq_tx_llr_abs[4];     /* HARQ 第 1..4 次传输合并后均绝对 LLR */
     uint8_t harq_tx_crc[4];        /* HARQ 第 1..4 次传输 CRC 状态 */
+
+    /* 真实接收机两级同步估计 (CFO / STO) 与 2D 频域/时域信道插值系数遥测 */
+    float  cfo_coarse_hz;          /* CP 自相关 (Moose/van de Beek) 粗频偏估计 (Hz) */
+    float  cfo_fine_hz;            /* 双 DM-RS 符号 (l=2,11) 细频偏估计 (Hz) */
+    float  cfo_sym_phase_raw[14];  /* 14 符号未补偿相位旋转轨迹 (rad) */
+    float  cfo_sym_phase_comp[14]; /* 14 符号 NCO 补偿后残余相位轨迹 (rad) */
+    int    sto_cp_peak_idx;        /* 真实 CP 滑窗自相关峰值索引 (0..63) */
+    float  sto_coarse_samp;        /* CP 粗定时偏移估计 (samples) */
+    float  sto_fine_samp;          /* DM-RS 频域相位斜率细定时估计 (samples) */
+    float  sto_est_ns;             /* 细定时偏移估计 (ns) */
+    float  sto_res_samp;           /* 补偿后残余定时偏移 (samples) */
+    int    sto_phase_n;            /* 相位斜坡可视化点数 (<=64) */
+    float  sto_phase_raw[64];      /* 补偿前导频相位斜坡 (rad, 解卷绕) */
+    float  sto_phase_comp[64];     /* 补偿后导频相位斜坡 (rad, 解卷绕) */
+    int    ce_w_n;                 /* 频域插值窗内导频数 (<=12) */
+    int    ce_w_target_sc;         /* 插值系数追踪的目标子载波 k */
+    int    ce_w_pil_sc[12];        /* 窗内各导频子载波索引 */
+    float  ce_w_lmmse[12];         /* 频域 Wiener/LMMSE 插值系数 */
+    float  ce_w_linear[12];        /* 频域 Linear 线性插值系数 */
+    float  ce_w_sinc[12];          /* 频域 Windowed-Sinc (DFT等效) 插值系数 */
+    float  ce_tau_rms_est_ns;      /* CIR 估计均方根时延扩展 tau_rms (ns) */
+    float  ce_coh_bw_mhz;          /* 估计信道相干带宽 B_c (MHz) */
+    float  ce_wt_d0[14];           /* 14 符号 Jakes-Wiener 时域插值系数 (前导 DM-RS l=2) */
+    float  ce_wt_d1[14];           /* 14 符号 Jakes-Wiener 时域插值系数 (附加 DM-RS l=11) */
 } NrResult;
 
 #define NR_SWEEP_PTS 7

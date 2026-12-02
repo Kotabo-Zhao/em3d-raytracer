@@ -69,14 +69,12 @@ static int bm_get(const BitMat *m, int r, int c) {
 /* 求逆 (GF(2) Gauss-Jordan)。singular 返回 -1。 */
 static int bm_invert(const BitMat *src, BitMat *dst) {
     int n = src->n, w = src->words;
-    BitMat t;
-    if (bm_init(&t, n)) return -1;
 
     /* 增广矩阵: [src | I], 行宽 2n 位 */
     int w2 = (2 * n + 63) / 64;
     unsigned long long *aug =
         (unsigned long long *)calloc((size_t)n * (size_t)w2, sizeof(unsigned long long));
-    if (!aug) { bm_free(&t); return -1; }
+    if (!aug) return -1;
     for (int r = 0; r < n; r++) {
         for (int c = 0; c < n; c++)
             if (bm_get(src, r, c)) aug[(size_t)r * w2 + (c >> 6)] |= 1ull << (c & 63);
@@ -87,7 +85,7 @@ static int bm_invert(const BitMat *src, BitMat *dst) {
         int piv = -1;
         for (int r = col; r < n; r++)
             if (aug[(size_t)r * w2 + (col >> 6)] >> (col & 63) & 1ull) { piv = r; break; }
-        if (piv < 0) { free(aug); bm_free(&t); return -1; }
+        if (piv < 0) { free(aug); return -1; }
         if (piv != col) {
             for (int k = 0; k < w2; k++) {
                 unsigned long long tmp = aug[(size_t)piv * w2 + k];

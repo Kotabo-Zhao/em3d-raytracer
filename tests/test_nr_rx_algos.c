@@ -1,6 +1,7 @@
 #include "test_harness.h"
 #include "em3d/nr_phy.h"
 #include "em3d/channel.h"
+#include <stdlib.h>
 
 int main(void) {
     PathList pl;
@@ -124,6 +125,41 @@ int main(void) {
         CHECK("Teaching waterfall: nr_sweep_snr produces valid 7-pt IRC vs MRC & LMMSE vs LS curves",
               sw_ok == 0 && sw.valid == 1 && sw.bler_irc[6] <= sw.bler_irc[0] &&
               sw.nmse_lmmse[5] < sw.nmse_ls[5]);
+    }
+
+    /* 14. 真实两级同步 (CP粗+DM-RS细 STO/CFO) 与 2D 频域/时域插值系数验证 */
+    {
+        NrCfg sc; nr_default_cfg(&sc);
+        sc.snr_db = 16.0; sc.mcs = 12; sc.n_prb = 12; sc.n_rx = 2; sc.n_layers = 1;
+        sc.sto_samples = 3.5; sc.sto_comp_en = 1;
+        sc.cfo_hz = 420.0; sc.ue_speed_kmh = 120.0; sc.cfo_comp_en = 1;
+        sc.interf_inr_db = -100.0; sc.probe_sc = 35;
+        NrResult sr; nr_run_avg(&sc, &awgn, 1, &sr);
+
+        CHECK("Real Two-Stage STO: CP peak shifts to ~32 & DM-RS fine STO recovers 3.5 samp within 0.25",
+              abs(sr.sto_cp_peak_idx - 32) <= 2 && fabsf(sr.sto_fine_samp - 3.5f) < 0.25f &&
+              fabsf(sr.sto_res_samp) < 0.25f && sr.crc_ok == 1);
+        float slope_raw  = fabsf(sr.sto_phase_raw[sr.sto_phase_n - 1]  - sr.sto_phase_raw[0]);
+        float slope_comp = fabsf(sr.sto_phase_comp[sr.sto_phase_n - 1] - sr.sto_phase_comp[0]);
+        CHECK("Real STO Phase-Ramp Compensation: flattens unwrapped pilot phase slope > 80%",
+              sr.sto_phase_n >= 16 && slope_comp < slope_raw * 0.2f);
+        CHECK("Real Two-Stage CFO: Dual-DMRS fine CFO tracks 420Hz+Doppler with residual < 25 Hz",
+              fabsf(sr.cfo_res_hz) < 25.0f &&
+              fabsf(sr.cfo_sym_phase_comp[13]) < fabsf(sr.cfo_sym_phase_raw[13]) * 0.1f);
+
+        float sum_lin = 0.0f, sum_sinc = 0.0f;
+        for (int i = 0; i < sr.ce_w_n; i++) {
+            sum_lin += sr.ce_w_linear[i];
+            sum_sinc += sr.ce_w_sinc[i];
+        }
+        CHECK("2D CE Interp Weights: 12-tap Freq (LMMSE/Linear/Sinc) & 14-sym Time (Jakes-Wiener) valid",
+              sr.ce_w_n == 12 && fabsf(sum_lin - 1.0f) < 1e-4f && fabsf(sum_sinc - 1.0f) < 1e-3f &&
+              sr.ce_wt_d0[2] > sr.ce_wt_d1[2] && sr.ce_wt_d1[11] > sr.ce_wt_d0[11]);
+
+        int false_interf = 0;
+        for (int rb = 0; rb < sr.n_rb_vis; rb++) if (sr.ne_rb_interf[rb]) false_interf++;
+        CHECK("Fused NE Bug Fix: Clean AWGN channel does not falsely flag all RBs as interfered",
+              false_interf < sr.n_rb_vis / 2);
     }
 
     TEST_SUMMARY("test_nr_rx_algos");

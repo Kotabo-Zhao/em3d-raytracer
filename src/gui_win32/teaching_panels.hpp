@@ -245,6 +245,8 @@ static void draw_polar_heatmap() {
 static void draw_auto_diagnosis_inline() {
     if (g_nrcfg.remove_tau0 == 0) {
         ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "[诊断] 未开首径定时同步(remove_tau0=0)，频域严重相位卷绕!");
+    } else if (fabs(g_nrcfg.sto_samples) > 0.5 && !g_nrcfg.sto_comp_en) {
+        ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.25f, 1.0f), "[诊断] 注入时偏 STO=%+.2f samp 且关闭了相位斜坡补偿，频域信道剧烈旋转!", g_nrcfg.sto_samples);
     } else if (g_nrcfg.ue_speed_kmh >= 120.0 && !g_nrcfg.cfo_comp_en) {
         ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.25f, 1.0f), "[诊断] 高速移动(%.0fkm/h)未开CFO补偿，跨符号相位旋转致星座发散!", g_nrcfg.ue_speed_kmh);
     } else if (g_nrcfg.n_layers >= 2 && g_nr.mimo_cond_num > 10.0f) {
@@ -265,7 +267,7 @@ static void draw_auto_diagnosis_inline() {
 static void handle_term_search() {
     if (g_term_search[0] == '\0') return;
     if (strstr(g_term_search, "子载波") || strstr(g_term_search, "SC") || strstr(g_term_search, "sc")) g_show_sc_probe = true;
-    else if (strstr(g_term_search, "扫频") || strstr(g_term_search, "瀑布") || strstr(g_term_search, "定点") || strstr(g_term_search, "椭圆") || strstr(g_term_search, "AoA")) g_show_teach_lab = true;
+    else if (strstr(g_term_search, "扫频") || strstr(g_term_search, "瀑布") || strstr(g_term_search, "定点") || strstr(g_term_search, "椭圆") || strstr(g_term_search, "AoA") || strstr(g_term_search, "时偏") || strstr(g_term_search, "STO") || strstr(g_term_search, "插值") || strstr(g_term_search, "Wiener") || strstr(g_term_search, "同步")) g_show_teach_lab = true;
     else if (strstr(g_term_search, "射线") || strstr(g_term_search, "Friis") || strstr(g_term_search, "Fresnel")) g_formula_stage = 1;
     else if (strstr(g_term_search, "CFO") || strstr(g_term_search, "ADC") || strstr(g_term_search, "多普勒")) g_formula_stage = 2;
     else if (strstr(g_term_search, "RAWCE") || strstr(g_term_search, "Gold") || strstr(g_term_search, "DeOCC") || strstr(g_term_search, "CE")) g_formula_stage = 3;
@@ -393,6 +395,91 @@ static void draw_teaching_lab_window() {
                 ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.35f, 1.0f),
                                    "#16 硬件帕累托估算: 算力 ≈ %d MAC/RE (CE:%d + EQ:%d) | HARQ SRAM ≈ %d KB | 实测吞吐 = %.2f Mbps (BLER=%.2f)",
                                    mac_ce + mac_eq, mac_ce, mac_eq, sram_kb, g_nr.throughput_mbps, g_nr.bler);
+                ImGui::EndTabItem();
+            }
+
+            /* Tab 0/New: 真实接收机两级同步 (CFO/STO) & 2D 信道插值系数可视化 */
+            if (ImGui::BeginTabItem("同步估计与插值系数 (CFO/STO/Wiener)")) {
+                ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f),
+                    "两级时偏 (STO): 注入=%+.2f samp | CP粗估计=%+.1f (峰idx=%d) | DM-RS细估计=%+.2f samp (%.1f ns) | 残余=%+.2f samp",
+                    g_nrcfg.sto_samples, g_nr.sto_coarse_samp, g_nr.sto_cp_peak_idx,
+                    g_nr.sto_fine_samp, g_nr.sto_est_ns, g_nr.sto_res_samp);
+                ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f),
+                    "两级频偏 (CFO): 多普勒f_d=%.1f Hz | CP粗估计=%+.1f Hz | 双DM-RS细估计=%+.1f Hz | 补偿后残余=%+.1f Hz",
+                    g_nr.doppler_hz, g_nr.cfo_coarse_hz, g_nr.cfo_fine_hz, g_nr.cfo_res_hz);
+
+                ImGui::Columns(2, nullptr, false);
+                /* 图1: 真实 van de Beek CP 滑窗自相关 + 定时峰值 */
+                if (ImPlot::BeginPlot("真实 CP 滑窗自相关 (van de Beek ML)", ImVec2(-1, 155))) {
+                    ImPlot::SetupAxes("样点索引 d", "Λ(d)");
+                    ImPlot::SetupAxisLimits(ImAxis_Y1, 0.0, 1.08);
+                    ImPlot::PlotLine("Λ(d)", g_nr.cp_corr, 64);
+                    float pk = (float)g_nr.sto_cp_peak_idx;
+                    ImPlot::PlotInfLines("CP粗同步峰", &pk, 1);
+                    ImPlot::EndPlot();
+                }
+                ImGui::NextColumn();
+                /* 图2: STO 频域相位斜坡 (补偿前 vs 补偿后) */
+                int np_p = std::min(64, std::max(2, g_nr.sto_phase_n));
+                if (ImPlot::BeginPlot("STO 频域导频相位斜坡 (去旋转前后)", ImVec2(-1, 155))) {
+                    ImPlot::SetupAxes("导频序号 p", "解卷绕相位 (rad)");
+                    ImPlot::PlotLine("补偿前 (含STO斜坡)", g_nr.sto_phase_raw, np_p);
+                    ImPlot::PlotLine("去旋转补偿后", g_nr.sto_phase_comp, np_p);
+                    ImPlot::EndPlot();
+                }
+                ImGui::Columns(1);
+
+                ImGui::Columns(2, nullptr, false);
+                /* 图3: CFO 14符号相位旋转轨迹 (补偿前 vs NCO补偿后) */
+                float sym_x[14];
+                for (int s = 0; s < 14; s++) sym_x[s] = (float)s;
+                if (ImPlot::BeginPlot("14 符号 CFO 公共相位误差轨迹 (CPE)", ImVec2(-1, 155))) {
+                    ImPlot::SetupAxes("OFDM 符号 l (0..13)", "累积相位 (rad)");
+                    ImPlot::PlotLine("NCO 补偿前", sym_x, g_nr.cfo_sym_phase_raw, 14);
+                    ImPlot::PlotLine("NCO 补偿后", sym_x, g_nr.cfo_sym_phase_comp, 14);
+                    ImPlot::EndPlot();
+                }
+                ImGui::NextColumn();
+                /* 图4: 时域 14 符号 Jakes-Wiener 插值系数 (l0=2, l1=11) */
+                if (ImPlot::BeginPlot("时域 14 符号 Jakes-Wiener 插值系数", ImVec2(-1, 155))) {
+                    ImPlot::SetupAxes("OFDM 符号 l (0..13)", "时域权重 w_t(l)");
+                    ImPlot::PlotLine("w_t0 (前导DM-RS l=2)", sym_x, g_nr.ce_wt_d0, 14);
+                    ImPlot::PlotLine("w_t1 (附加DM-RS l=11)", sym_x, g_nr.ce_wt_d1, 14);
+                    ImPlot::EndPlot();
+                }
+                ImGui::Columns(1);
+
+                /* 图5: 频域信道插值系数对比 (LMMSE/Wiener vs Linear vs Windowed-Sinc) */
+                int wn = std::min(12, std::max(0, g_nr.ce_w_n));
+                ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.0f),
+                    "频域插值系数对比 (目标子载波 SC k=%d | 估计时延扩展 τ_rms=%.1f ns | 相干带宽 B_c=%.2f MHz)",
+                    g_nr.ce_w_target_sc, g_nr.ce_tau_rms_est_ns, g_nr.ce_coh_bw_mhz);
+                if (wn > 0) {
+                    float px[12];
+                    for (int i = 0; i < wn; i++) px[i] = (float)g_nr.ce_w_pil_sc[i];
+                    if (ImPlot::BeginPlot("频域 12-Tap 导频插值权重 w_f(k, p)", ImVec2(-1, 170))) {
+                        ImPlot::SetupAxes("导频子载波索引 p_sc", "插值系数 w_i");
+                        ImPlot::PlotLine("Wiener / LMMSE", px, g_nr.ce_w_lmmse, wn);
+                        ImPlot::PlotLine("Linear 线性", px, g_nr.ce_w_linear, wn);
+                        ImPlot::PlotLine("Windowed-Sinc (DFT等效)", px, g_nr.ce_w_sinc, wn);
+                        float tsc = (float)g_nr.ce_w_target_sc;
+                        ImPlot::PlotInfLines("目标 SC k", &tsc, 1);
+                        ImPlot::EndPlot();
+                    }
+                    if (ImGui::BeginTable("##CeWeightsTbl", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
+                        ImGui::TableSetupColumn("导频 SC"); ImGui::TableSetupColumn("Wiener/LMMSE");
+                        ImGui::TableSetupColumn("Linear"); ImGui::TableSetupColumn("Windowed-Sinc");
+                        ImGui::TableHeadersRow();
+                        for (int i = 0; i < wn; i++) {
+                            ImGui::TableNextRow();
+                            ImGui::TableSetColumnIndex(0); ImGui::Text("SC %d", g_nr.ce_w_pil_sc[i]);
+                            ImGui::TableSetColumnIndex(1); ImGui::Text("%+.4f", g_nr.ce_w_lmmse[i]);
+                            ImGui::TableSetColumnIndex(2); ImGui::Text("%+.4f", g_nr.ce_w_linear[i]);
+                            ImGui::TableSetColumnIndex(3); ImGui::Text("%+.4f", g_nr.ce_w_sinc[i]);
+                        }
+                        ImGui::EndTable();
+                    }
+                }
                 ImGui::EndTabItem();
             }
 

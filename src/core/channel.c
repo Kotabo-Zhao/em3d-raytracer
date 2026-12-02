@@ -209,18 +209,39 @@ void chan_cfr_mimo(const PathList *pl, int n_sc, double scs_hz,
 
     double p_sum = 0.0;
     double half = 0.5 * (double)n_sc;
+    /* 3GPP TR 38.901 §7.3.2 双极化 (±45° X-Pol) 天线阵列模型:
+     * 真实 5G gNB/UE 采用交叉极化阵元，保证即使在纯 LOS 单径下 2x2 MIMO 仍保持满秩 (Rank-2) 而非秩亏崩溃!
+     * 同极化 (r&1)==(t&1) 增益 1.0; 交叉极化按 LOS XPD≈15dB (0.18) / NLOS XPD≈7dB (0.45) 耦合。 */
+    int use_xpol = (n_rx >= 2 && n_tx >= 2);
     for (int sc = 0; sc < n_sc; sc++) {
         double f = ((double)sc - half) * scs_hz;
         for (int r = 0; r < n_rx; r++) {
+            int r_spa = use_xpol ? (r / 2) : r;
+            int r_pol = r & 1;
             for (int t = 0; t < n_tx; t++) {
+                int t_spa = use_xpol ? (t / 2) : t;
+                int t_pol = t & 1;
                 double re = 0.0, im = 0.0;
                 for (int i = 0; i < np; i++) {
+                    int is_los_ray = (pl->p[i].nref == 0 && pl->p[i].ntrans == 0 && pl->p[i].ndiff == 0 && pl->p[i].nscat == 0);
+                    double pol_g = 1.0;
+                    double pol_ph = 0.0;
+                    if (use_xpol) {
+                        if (r_pol == t_pol) {
+                            pol_g = 1.0;
+                            pol_ph = (r_pol == 1 && !is_los_ray) ? 1.0472 : 0.0; /* 反射对 +45/-45° 引入不同 Fresnel 相移 */
+                        } else {
+                            pol_g = is_los_ray ? 0.1778 : 0.4467; /* LOS XPD=15dB, NLOS XPD=7dB */
+                            pol_ph = 1.5707963 * (double)(r_pol - t_pol) + 0.37 * (double)i;
+                        }
+                    }
                     double ph = pl->p[i].phase_rad
                               - 2.0 * PI3 * f * tau_s[i]
-                              - (double)r * s_rx[i]
-                              + (double)t * s_tx[i];
-                    re += amp[i] * cos(ph);
-                    im += amp[i] * sin(ph);
+                              - (double)r_spa * s_rx[i]
+                              + (double)t_spa * s_tx[i]
+                              + pol_ph;
+                    re += amp[i] * pol_g * cos(ph);
+                    im += amp[i] * pol_g * sin(ph);
                 }
                 int idx = sc * mat_sz + r * n_tx + t;
                 hI[idx] = (float)re;

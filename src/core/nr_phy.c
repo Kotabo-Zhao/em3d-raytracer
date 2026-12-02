@@ -606,11 +606,11 @@ static void nr_pmi_codeword(int rank, int pmi, C2 W[4]) {
         W[2] = c2(inv_s2 * cos(ang), inv_s2 * sin(ang));
     } else {
         if ((pmi & 1) == 0) {
-            W[0] = c2(0.5, 0.0);  W[1] = c2(0.5, 0.0);
-            W[2] = c2(0.5, 0.0);  W[3] = c2(-0.5, 0.0);
+            W[0] = c2(inv_s2, 0.0);  W[1] = c2(inv_s2, 0.0);
+            W[2] = c2(inv_s2, 0.0);  W[3] = c2(-inv_s2, 0.0);
         } else {
-            W[0] = c2(0.5, 0.0);  W[1] = c2(0.5, 0.0);
-            W[2] = c2(0.0, 0.5);  W[3] = c2(0.0, -0.5);
+            W[0] = c2(inv_s2, 0.0);  W[1] = c2(inv_s2, 0.0);
+            W[2] = c2(0.0, inv_s2);  W[3] = c2(0.0, -inv_s2);
         }
     }
 }
@@ -824,7 +824,16 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
     /* 5. HARQ 循环 (1 次传输 或 HARQ-CC {0,0,0,0} / HARQ-IR {0,2,3,1}) */
     static const int rv_ir[4] = { 0, 2, 3, 1 };
     int max_tx = (cfg->harq_mode == NR_HARQ_NONE) ? 1 : (cfg->max_retx > 0 && cfg->max_retx <= 4 ? cfg->max_retx : 4);
-    double snr_lin = pow(10.0, cfg->snr_db / 10.0);
+    double eff_snr_db = cfg->snr_db;
+    if (cfg->snr_from_rt3 && pl && pl->n > 0 && isfinite(pl->total_dbm)) {
+        /* 3GPP 热噪声底噪 N0(dBm) = -174 + 10*log10(BW_Hz) + NF(7dB) + 宏站链路余量基准 */
+        double bw_hz = (double)n_sc * scs_hz;
+        double noise_dbm = -174.0 + 10.0 * log10(fmax(1e3, bw_hz)) + 7.0;
+        eff_snr_db = pl->total_dbm - noise_dbm - 26.0; /* 映射典型小区接收功率(-45..-105dBm)至实测 SNR 区间 */
+        if (eff_snr_db < -8.0) eff_snr_db = -8.0;
+        if (eff_snr_db > 32.0) eff_snr_db = 32.0;
+    }
+    double snr_lin = pow(10.0, eff_snr_db / 10.0);
     double nvar_true = 1.0 / snr_lin;
     double sigma_axis = sqrt(0.5 * nvar_true);
 
@@ -1025,10 +1034,12 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         gold_generate(c_init_dmrs, 1600, n_pil * 2, gold_dmrs);
         double phi_dmrs_step = 2.0 * PI3 * cfo_tot_tx * dt_dmrs;
         C2 cfo_rot_l1 = c2(cos(phi_dmrs_step), sin(phi_dmrs_step));
-        /* 粗 CFO NCO 预补偿 (连续串联第一级 CP 粗估计 -> 第二级 DM-RS 细估计!) */
+        /* 第一级 CP 粗同步预补偿: 粗 CFO NCO + 粗 STO 频域去旋转 (在 RAWCE/CDM2 DeOCC 之前消除大时偏相移!) */
         double cfo_pre = cfg->cfo_comp_en ? cfo_coarse_tx : 0.0;
         double phi_pre_l1 = -2.0 * PI3 * cfo_pre * dt_dmrs;
         C2 pre_rot_l1 = c2(cos(phi_pre_l1), sin(phi_pre_l1));
+        double sto_pre_samp = cfg->sto_comp_en ? (double)out->sto_coarse_samp : 0.0;
+        double sto_pre_slope = 2.0 * PI3 * sto_pre_samp / 128.0;
 
         for (int p = 0; p < n_pil; p++) {
             int sc = p_sc[p];
@@ -1073,7 +1084,13 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     y_l1.re = fmax(-3.5, fmin(3.5, round(y_l1.re / q_step_rf) * q_step_rf));
                     y_l1.im = fmax(-3.5, fmin(3.5, round(y_l1.im / q_step_rf) * q_step_rf));
                 }
-                /* 施加第一级粗 CFO 预补偿 */
+                /* 施加第一级粗 CFO + 粗 STO 预补偿 (消除大时偏引起的 FD-CDM2 层间泄漏) */
+                if (cfg->sto_comp_en && fabs(sto_pre_samp) > 1e-6) {
+                    double ph_sp = sto_pre_slope * (double)sc;
+                    C2 rot_sp = c2(cos(ph_sp), sin(ph_sp));
+                    y    = c2mul(y, rot_sp);
+                    y_l1 = c2mul(y_l1, rot_sp);
+                }
                 y_l1 = c2mul(y_l1, pre_rot_l1);
 
                 if (tx == 0 && p == probe_p_near && r < 2) {
@@ -1201,8 +1218,10 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             }
         }
         double dphi_pil = atan2(sto_corr.im, sto_corr.re);
-        double sto_fine_samp_tx = -dphi_pil * 128.0 / (2.0 * PI3 * 2.0);
+        double sto_fine_delta = -dphi_pil * 128.0 / (2.0 * PI3 * 2.0);
+        double sto_fine_samp_tx = sto_pre_samp + sto_fine_delta;
         double sto_apply_samp = cfg->sto_comp_en ? sto_fine_samp_tx : 0.0;
+        double sto_delta_slope = cfg->sto_comp_en ? (2.0 * PI3 * sto_fine_delta / 128.0) : 0.0;
         double sto_comp_slope = 2.0 * PI3 * sto_apply_samp / 128.0;
 
         if (tx == 0) {
@@ -1217,8 +1236,10 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             double unw_raw = 0.0, unw_cmp = 0.0, prev_r = 0.0, prev_c = 0.0;
             for (int p = 0; p < np_vis; p++) {
                 C2 hr = h_raw_pil[(p * n_rx + 0) * n_lay + 0];
-                double pr = atan2(hr.im, hr.re);
-                double ph_c = sto_comp_slope * (double)p_sc[p];
+                double ph_unpre = -sto_pre_slope * (double)p_sc[p];
+                C2 hr_uncomp = c2mul(hr, c2(cos(ph_unpre), sin(ph_unpre)));
+                double pr = atan2(hr_uncomp.im, hr_uncomp.re);
+                double ph_c = sto_delta_slope * (double)p_sc[p];
                 C2 hc = c2mul(hr, c2(cos(ph_c), sin(ph_c)));
                 double pc = atan2(hc.im, hc.re);
                 if (p == 0) { unw_raw = pr; unw_cmp = pc; }
@@ -1238,10 +1259,10 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             }
         }
 
-        /* 对 l0 与 l1 导频施加细时偏去旋转补偿 */
-        if (cfg->sto_comp_en && fabs(sto_apply_samp) > 1e-6) {
+        /* 对 l0 与 l1 导频施加剩余细时偏去旋转补偿 (总补偿 = 粗STO + 细STO残差) */
+        if (cfg->sto_comp_en && fabs(sto_fine_delta) > 1e-6) {
             for (int p = 0; p < n_pil; p++) {
-                double ph_c = sto_comp_slope * (double)p_sc[p];
+                double ph_c = sto_delta_slope * (double)p_sc[p];
                 C2 rot = c2(cos(ph_c), sin(ph_c));
                 for (int r = 0; r < n_rx; r++) {
                     for (int l = 0; l < n_lay; l++) {

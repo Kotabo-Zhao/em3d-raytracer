@@ -74,6 +74,7 @@ typedef struct {
     int    sto_comp_en;    /* 1 = 启用 CP粗+DM-RS相位斜率细 STO 估计与频域去旋转补偿 */
     int    adc_bits;       /* 0 = 浮点; 6/8/10/12 = 真实 ADC 定点量化位宽 */
 
+    int    snr_from_rt3;     /* 1 = 按 3D 射线追踪实测接收功率 P_rx - 3GPP 热底噪自动联动 SNR */
     int    pmi_precoding_en; /* 1 = 启用 3GPP TS 38.214 Type I 码本 PMI 闭环预编码 W */
     int    probe_sc;       /* 指定追踪的子载波索引 k (0..n_sc-1) */
     uint64_t seed;

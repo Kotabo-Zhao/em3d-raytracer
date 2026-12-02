@@ -125,6 +125,7 @@ static BaselineSnap g_baseA;
 /* ==================== 窗口自适应缩放、持续通信仿真与全链路公式数据流状态 ==================== */
 static float g_ui_scale = 1.0f;
 static float g_applied_scale = -1.0f;
+static ImFont *g_math_font = nullptr; /* LaTeX 风格衬线数学公式字体 (Cambria / Times Italic) */
 static inline float S(float px) { return px * g_ui_scale; }
 
 static bool   g_show_flow_map   = false; /* 全链路公式与数据流向串联图独立视窗 */
@@ -530,10 +531,6 @@ static void kpi_badge(const char *label, const char *val, ImVec4 col, const char
     dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), bd, S(6.0f), 0, 1.0f);
     dl->AddRectFilled(ImVec2(p0.x + 1.0f, p0.y + S(5.0f)), ImVec2(p0.x + S(3.5f), p0.y + h - S(5.0f)), ac, S(2.0f));
 
-    /* 先提交占位 item 把整块 40px 高度（含父窗口边界）保留下来，再把文字画回去。
-       反过来（先 SetCursorScreenPos 再补 Dummy）会触发 ImGui 断言
-       "Code uses SetCursorPos()/SetCursorScreenPos() to extend window/parent boundaries" (imgui.cpp)。 */
-    ImGui::Dummy(ImVec2(w, h));
     ImGui::SetCursorScreenPos(ImVec2(p0.x + S(9.0f), p0.y + S(3.0f)));
     ImGui::BeginGroup();
     ImGui::TextDisabled("%s", label);
@@ -547,10 +544,7 @@ static void kpi_badge(const char *label, const char *val, ImVec4 col, const char
         ImGui::PopStyleColor();
     }
     ImGui::EndGroup();
-    /* 文字组结束后把光标放回卡片底部；此时 CursorMaxPos 已被开头的 Dummy(w,h) 撑到同一高度，
-       所以这一步只是回位，不会越界，也不会触发 ImGui 边界断言。 */
     ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + h));
-    ImGui::Dummy(ImVec2(0.0f, 0.0f));
 }
 
 static bool prop_toggle_pill(const char *label, bool *v, ImVec4 col) {
@@ -631,6 +625,129 @@ static void draw_math_mat2(const char *name, const char *c00, const char *c01, c
     dl->AddText(ImVec2(mx + 8, p.y + 4 + row_h),  IM_COL32(250, 185, 80, 255),  c10);
     dl->AddText(ImVec2(mx + 8 + w0, p.y + 4 + row_h), IM_COL32(125, 225, 250, 255), c11);
     ImGui::Dummy(ImVec2(sn.x + mw + 16.0f, mh + 6.0f));
+}
+
+/* ==================== LaTeX 风格 2D 数学公式排版引擎 (支持上下标/分式/求和/矩阵/公式框) ==================== */
+static void draw_latex_text_at(ImDrawList *dl, ImVec2 pos, float base_sz, ImU32 col, const char *expr, float *out_w = nullptr) {
+    ImFont *mf = g_math_font ? g_math_font : ImGui::GetFont();
+    float x = pos.x;
+    const char *p = expr;
+    while (*p) {
+        if ((*p == '_' || *p == '^') && p[1] != '\0') {
+            bool is_sup = (*p == '^');
+            p++;
+            char sub[64]; int k = 0;
+            if (*p == '{') {
+                p++;
+                while (*p && *p != '}' && k < 62) sub[k++] = *p++;
+                if (*p == '}') p++;
+            } else {
+                /* 单个 UTF-8 字符 */
+                unsigned char c0 = (unsigned char)*p;
+                int clen = (c0 < 0x80) ? 1 : ((c0 & 0xE0) == 0xC0 ? 2 : ((c0 & 0xF0) == 0xE0 ? 3 : 4));
+                for (int i = 0; i < clen && *p && k < 62; i++) sub[k++] = *p++;
+            }
+            sub[k] = '\0';
+            float ssz = base_sz * 0.70f;
+            float dy = is_sup ? (-base_sz * 0.24f) : (base_sz * 0.34f);
+            dl->AddText(mf, ssz, ImVec2(x, pos.y + dy), col, sub);
+            ImVec2 sz = mf->CalcTextSizeA(ssz, FLT_MAX, 0.0f, sub);
+            x += sz.x + S(1.0f);
+        } else {
+            const char *st = p;
+            while (*p && *p != '_' && *p != '^') p++;
+            dl->AddText(mf, base_sz, ImVec2(x, pos.y), col, st, p);
+            ImVec2 sz = mf->CalcTextSizeA(base_sz, FLT_MAX, 0.0f, st, p);
+            x += sz.x;
+        }
+    }
+    if (out_w) *out_w = x - pos.x;
+}
+
+static float measure_latex_w(float base_sz, const char *expr) {
+    ImFont *mf = g_math_font ? g_math_font : ImGui::GetFont();
+    float w = 0.0f;
+    const char *p = expr;
+    while (*p) {
+        if ((*p == '_' || *p == '^') && p[1] != '\0') {
+            p++;
+            char sub[64]; int k = 0;
+            if (*p == '{') { p++; while (*p && *p != '}' && k < 62) sub[k++] = *p++; if (*p == '}') p++; }
+            else {
+                unsigned char c0 = (unsigned char)*p;
+                int clen = (c0 < 0x80) ? 1 : ((c0 & 0xE0) == 0xC0 ? 2 : ((c0 & 0xF0) == 0xE0 ? 3 : 4));
+                for (int i = 0; i < clen && *p && k < 62; i++) sub[k++] = *p++;
+            }
+            sub[k] = '\0';
+            w += mf->CalcTextSizeA(base_sz * 0.70f, FLT_MAX, 0.0f, sub).x + S(1.0f);
+        } else {
+            const char *st = p;
+            while (*p && *p != '_' && *p != '^') p++;
+            w += mf->CalcTextSizeA(base_sz, FLT_MAX, 0.0f, st, p).x;
+        }
+    }
+    return w;
+}
+
+/* LaTeX 独立学术公式盒: 支持居中行内上下标、上下分式、大求和号 Σ、右对齐公式编号 (eq_no) */
+static void draw_latex_eq_box(const char *eq_no, const char *lhs, const char *num, const char *den,
+                              const char *rhs_suffix, const char *live_val) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    float box_w = ImGui::GetContentRegionAvail().x;
+    float fsz = S(18.5f);
+    bool is_frac = (den && den[0]);
+    float box_h = is_frac ? S(58.0f) : S(38.0f);
+
+    ImU32 bg = g_dark_theme ? IM_COL32(10, 17, 31, 245) : IM_COL32(246, 249, 254, 255);
+    ImU32 bd = g_dark_theme ? IM_COL32(42, 72, 114, 210) : IM_COL32(190, 206, 226, 255);
+    ImU32 accent = IM_COL32(56, 218, 245, 235);
+    ImU32 c_lhs  = g_dark_theme ? IM_COL32(236, 244, 255, 255) : IM_COL32(20, 32, 52, 255);
+    ImU32 c_math = g_dark_theme ? IM_COL32(125, 230, 255, 255) : IM_COL32(12, 95, 165, 255);
+
+    dl->AddRectFilled(p0, ImVec2(p0.x + box_w, p0.y + box_h), bg, S(6.0f));
+    dl->AddRect(p0, ImVec2(p0.x + box_w, p0.y + box_h), bd, S(6.0f));
+    dl->AddRectFilled(ImVec2(p0.x + 1.0f, p0.y + S(5)), ImVec2(p0.x + S(4.0f), p0.y + box_h - S(5)), accent, S(2.0f));
+
+    float cx = p0.x + S(16.0f);
+    float mid_y = p0.y + box_h * 0.5f;
+    if (lhs && lhs[0]) {
+        float w_l = 0.0f;
+        draw_latex_text_at(dl, ImVec2(cx, mid_y - fsz * 0.52f), fsz, c_lhs, lhs, &w_l);
+        cx += w_l + S(6.0f);
+    }
+    if (is_frac) {
+        float wn = measure_latex_w(fsz * 0.92f, num);
+        float wd = measure_latex_w(fsz * 0.92f, den);
+        float bar_w = std::max(wn, wd) + S(16.0f);
+        draw_latex_text_at(dl, ImVec2(cx + (bar_w - wn) * 0.5f, p0.y + S(5.0f)), fsz * 0.92f, c_math, num);
+        dl->AddLine(ImVec2(cx, mid_y), ImVec2(cx + bar_w, mid_y), IM_COL32(110, 235, 220, 235), 1.5f);
+        draw_latex_text_at(dl, ImVec2(cx + (bar_w - wd) * 0.5f, mid_y + S(4.0f)), fsz * 0.92f, c_math, den);
+        cx += bar_w + S(8.0f);
+    } else if (num && num[0]) {
+        float wn = 0.0f;
+        draw_latex_text_at(dl, ImVec2(cx, mid_y - fsz * 0.52f), fsz, c_math, num, &wn);
+        cx += wn + S(8.0f);
+    }
+    if (rhs_suffix && rhs_suffix[0]) {
+        float ws = 0.0f;
+        draw_latex_text_at(dl, ImVec2(cx, mid_y - fsz * 0.52f), fsz, c_lhs, rhs_suffix, &ws);
+        cx += ws + S(10.0f);
+    }
+    if (live_val && live_val[0]) {
+        ImVec2 vsz = ImGui::CalcTextSize(live_val);
+        float vx = cx + S(6.0f);
+        if (vx + vsz.x + S(54.0f) < p0.x + box_w) {
+            dl->AddRectFilled(ImVec2(vx - S(6), mid_y - vsz.y * 0.5f - S(3)), ImVec2(vx + vsz.x + S(6), mid_y + vsz.y * 0.5f + S(3)), IM_COL32(16, 185, 129, 38), S(4.0f));
+            dl->AddRect(ImVec2(vx - S(6), mid_y - vsz.y * 0.5f - S(3)), ImVec2(vx + vsz.x + S(6), mid_y + vsz.y * 0.5f + S(3)), IM_COL32(16, 185, 129, 145), S(4.0f));
+            dl->AddText(ImVec2(vx, mid_y - vsz.y * 0.5f), IM_COL32(62, 235, 165, 255), live_val);
+        }
+    }
+    if (eq_no && eq_no[0]) {
+        ImVec2 esz = ImGui::CalcTextSize(eq_no);
+        dl->AddText(ImVec2(p0.x + box_w - esz.x - S(12.0f), mid_y - esz.y * 0.5f), IM_COL32(130, 155, 188, 210), eq_no);
+    }
+    ImGui::Dummy(ImVec2(box_w, box_h + S(4.0f)));
 }
 
 static void draw_formula_inspector_window() {
@@ -1371,7 +1488,12 @@ static void draw_studio_ui() {
         nr_chg |= ImGui::SliderInt("MCS", &g_nrcfg.mcs, 0, 27);
         nr_chg |= ImGui::SliderInt("PRB", &g_nrcfg.n_prb, 4, 24);
         float snr = (float)g_nrcfg.snr_db;
-        if (ImGui::SliderFloat("SNR", &snr, -4.0f, 28.0f, "%.1f dB")) { g_nrcfg.snr_db = snr; nr_chg = true; }
+        bool auto_snr = g_nrcfg.snr_from_rt3 != 0;
+        if (ImGui::Checkbox("按3D实测功率联动SNR (LOS>NLOS)", &auto_snr)) { g_nrcfg.snr_from_rt3 = auto_snr ? 1 : 0; nr_chg = true; }
+        help_tip("勾选后依据 3D 射线追踪实测接收功率 P_rx 与 3GPP 热噪声底噪自动计算链路 SNR，取消勾选则使用下方手动 SNR 滑块");
+        if (!auto_snr) {
+            if (ImGui::SliderFloat("手动SNR", &snr, -4.0f, 28.0f, "%.1f dB")) { g_nrcfg.snr_db = snr; nr_chg = true; }
+        }
         float inr = (g_nrcfg.interf_inr_db > -50.0) ? (float)g_nrcfg.interf_inr_db : 0.0f;
         if (ImGui::SliderFloat("色噪INR", &inr, 0.0f, 16.0f, "%.1f dB")) {
             g_nrcfg.interf_inr_db = (inr > 0.5f) ? (double)inr : -100.0;
@@ -2272,6 +2394,23 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
         }
     }
     if (!font_loaded) io.Fonts->AddFontDefault();
+    const char *math_fonts[] = {
+        "C:\\Windows\\Fonts\\cambria.ttc",
+        "C:\\Windows\\Fonts\\timesi.ttf",
+        "C:\\Windows\\Fonts\\georgiai.ttf",
+        "C:\\Windows\\Fonts\\times.ttf"
+    };
+    static ImVector<ImWchar> math_only_ranges;
+    ImFontGlyphRangesBuilder mb;
+    mb.AddRanges(io.Fonts->GetGlyphRangesDefault());
+    mb.AddRanges(math_ranges);
+    mb.BuildRanges(&math_only_ranges);
+    for (const char *mfp : math_fonts) {
+        if (GetFileAttributesA(mfp) != INVALID_FILE_ATTRIBUTES) {
+            g_math_font = io.Fonts->AddFontFromFileTTF(mfp, 28.0f, nullptr, math_only_ranges.Data);
+            break;
+        }
+    }
 
     ImGui_ImplWin32_InitForOpenGL(g_hw);
     ImGui_ImplOpenGL3_Init("#version 330");
@@ -2291,7 +2430,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     g_view.sun_el = 0.72f; g_view.ray_stride = 6; g_view.exposure = 1.18f;
 
     nr_default_cfg(&g_nrcfg);
-    g_nrcfg.n_rx = 2; g_nrcfg.n_layers = 1; g_nrcfg.snr_db = 12.0;
+    g_nrcfg.n_rx = 2; g_nrcfg.n_layers = 2; g_nrcfg.snr_db = 14.0; g_nrcfg.snr_from_rt3 = 1;
     g_nrcfg.ce_mode = NR_CE_DFT; g_nrcfg.ne_mode = NR_NE_NR_BB;
     g_nrcfg.harq_mode = NR_HARQ_IR; g_nrcfg.max_retx = 4; g_nrcfg.ldpc_q_bits = 6;
 

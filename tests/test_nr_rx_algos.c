@@ -175,5 +175,23 @@ int main(void) {
               w_norm > 1.3 && pr.crc_ok == 1);
     }
 
+    /* 16. 3GPP 双极化 X-Pol 验证: 纯 LOS 单径下 2x2 MIMO 保持满秩高 SINR & 低 EVM (修复单极化 ULA 秩亏崩溃!) */
+    {
+        NrCfg lc; nr_default_cfg(&lc);
+        lc.snr_db = 12.0; lc.mcs = 10; lc.n_prb = 12; lc.n_rx = 2; lc.n_layers = 2;
+        NrResult r_los, r_nlos;
+        nr_run_avg(&lc, &awgn, 2, &r_los);
+        nr_run_avg(&lc, &pl, 2, &r_nlos);
+        CHECK("3GPP X-Pol MIMO: Pure LOS 2x2 stays full-rank with SINR > 10 dB, EVM < 32% & 0 BLER",
+              r_los.post_sinr_db > 10.0 && r_los.evm_pct < 32.0 && r_los.mimo_cond_num < 3.0f &&
+              r_los.bler == 0.0 && r_los.post_sinr_db >= r_nlos.post_sinr_db - 1.0);
+
+        /* 大时偏 +6.0 samp 下 2x2 MIMO 经粗 STO 预补偿消除 CDM2 层间泄漏 */
+        lc.snr_db = 16.0; lc.sto_samples = 6.0; lc.sto_comp_en = 1;
+        NrResult r_sto6; nr_run_avg(&lc, &pl, 2, &r_sto6);
+        CHECK("Pre-DeOCC Coarse STO: Large +6.0 samp STO keeps 2x2 NMSE < -14 dB & 0 BLER",
+              r_sto6.ce_mse_db < -14.0 && r_sto6.evm_pct < 40.0 && r_sto6.bler == 0.0);
+    }
+
     TEST_SUMMARY("test_nr_rx_algos");
 }

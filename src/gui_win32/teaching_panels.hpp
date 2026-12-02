@@ -589,225 +589,357 @@ static void draw_teaching_lab_window() {
 }
 
 
-/* ==================== 全链路 9 环节公式与数据流向串联可视化图 ==================== */
+/* ==================== 全链路 9 环节 LaTeX 公式、正交蛇形数据流与互动教学课堂 ==================== */
+static bool  g_flow_auto_play = false;
+static float g_flow_auto_acc  = 0.0f;
+static int   g_quiz_ans[10]   = { -1,-1,-1,-1,-1,-1,-1,-1,-1,-1 };
+
 static void draw_pipeline_flow_window() {
     if (!g_show_flow_map) return;
-    ImGui::SetNextWindowSize(ImVec2(S(1120.0f), S(760.0f)), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("5G NR 全链路公式与数据流向串联图 (点击任意节点查看原理、公式、实时数值代入与硬件要点)", &g_show_flow_map, ImGuiWindowFlags_NoCollapse)) {
-        ImGui::TextWrapped("本图完整串联了从 3D 电磁射线追踪到 5G NR 物理层译码的全部 9 个连续算子环节。每条有向箭头代表真实的信号/矩阵数据流（无跳过环节），流动光点表示实时数据帧传递。点击下方任意模块卡片，即可在底部展开该环节的完整数学公式、物理直觉、当前 Slot 真实数值代入与数字 IC 硬件设计要点。");
+    ImGui::SetNextWindowSize(ImVec2(S(1180.0f), S(820.0f)), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("5G NR 交互式教学课堂 · 全链路正交数据流与 LaTeX 公式推演", &g_show_flow_map, ImGuiWindowFlags_NoCollapse)) {
+        if (ImGui::Button("◀ 上一步", ImVec2(S(82), S(26)))) { g_flow_sel_node = (g_flow_sel_node > 1) ? (g_flow_sel_node - 1) : 9; g_flow_auto_play = false; }
+        ImGui::SameLine();
+        if (ImGui::Button("下一步 ▶", ImVec2(S(82), S(26)))) { g_flow_sel_node = (g_flow_sel_node < 9) ? (g_flow_sel_node + 1) : 1; g_flow_auto_play = false; }
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, g_flow_auto_play ? ImVec4(0.86f, 0.35f, 0.18f, 1.0f) : ImVec4(0.08f, 0.56f, 0.42f, 1.0f));
+        if (ImGui::Button(g_flow_auto_play ? "⏸ 停止自动讲解" : "▶ 自动走查全链路", ImVec2(S(132), S(26)))) g_flow_auto_play = !g_flow_auto_play;
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.35f, 0.90f, 1.0f, 1.0f), "当前学习进度: 第 %d / 9 环节", g_flow_sel_node);
+        ImGui::SameLine();
+        ImGui::TextDisabled("  |  点击下方正交数据流图中的任意模块，查看 LaTeX 排版公式、对照破坏实验与随堂测验");
+
+        if (g_flow_auto_play) {
+            g_flow_auto_acc += ImGui::GetIO().DeltaTime;
+            if (g_flow_auto_acc >= 3.5f) {
+                g_flow_auto_acc = 0.0f;
+                g_flow_sel_node = (g_flow_sel_node < 9) ? (g_flow_sel_node + 1) : 1;
+            }
+        }
         ImGui::Separator();
 
-        /* 1. 绘制 3x3 蛇形/分层交互式矢量数据流向图 (含流动光点动画) */
-        struct FlowNode {
+        struct FlowCard {
             int id;
+            int grid_r, grid_c;
             const char *title;
-            const char *formula;
-            char live_out[96];
+            const char *io_tag;
+            const char *mini_tex;
+            char live_val[84];
             ImU32 accent;
         };
-        FlowNode nodes[9] = {
-            { 1, "1. 3D 电磁射线追踪 & 信道", "H(f) = Σ a_l·e^{-j2πf(τ_l-τ_0)}", "", IM_COL32(34, 211, 238, 255) },
-            { 2, "2. RF/ADC & 两级同步 (CFO/STO)", "Λ(d)=|γ|/Φ, Δf=arg(R_cfo)/2πΔT", "", IM_COL32(251, 191, 36, 255) },
-            { 3, "3. ALL RAWCE 导频解扰 & DeOCC", "H_raw = y·r* (×181>>8), (D0±D1)/2", "", IM_COL32(52, 211, 153, 255) },
-            { 4, "4. 2D 频/时域信道估计 & 插值", "w_f=(R_pp+σ²I)⁻¹r_kp, w_t=R_tt⁻¹J0", "", IM_COL32(96, 165, 250, 255) },
-            { 5, "5. Fused NE 噪声协方差 & 色噪", "R_nn=E[e·e^H], ρ_off=|R01|/√(R00R11)", "", IM_COL32(248, 113, 113, 255) },
-            { 6, "6. Cholesky 白化 & MIMO 均衡", "L·L^H=R_nn, H_w=L⁻¹H, ŝ=R⁻¹z", "", IM_COL32(192, 132, 252, 255) },
-            { 7, "7. Gray-QAM 折叠 LLR & 解扰", "λ_j=-|λ_{j-1}|+thr, LLR→S(8,3)", "", IM_COL32(45, 212, 191, 255) },
-            { 8, "8. HARQ-IR & LDPC 分层 OMS 译码", "RV={0,2,3,1}, APP+=Δc2v, CRC24A/B", "", IM_COL32(74, 222, 128, 255) },
-            { 9, "9. PDCCH 控制信道 (IRC+Polar)", "CTP-IRC → Candi-ET → SC → CRC24C", "", IM_COL32(244, 114, 182, 255) }
+        FlowCard cards[9] = {
+            { 1, 0, 0, "1. TX 编码与 Gray-QAM 调制", "[Bits] → [ℂ 2×1]", "s = GrayQAM(LDPC(b) ⊕ c)", "", IM_COL32(56, 189, 248, 255) },
+            { 2, 0, 1, "2. 3D 射线追踪多径信道",     "[ℂ] → H_{true}(f_k)", "H(f_k) = Σ a_l e^{-j2πf_kΔτ_l}", "", IM_COL32(34, 211, 238, 255) },
+            { 3, 0, 2, "3. RF/ADC & 两级同步",       "TD+CP → y_{sync}", "Λ(d)=|γ|/Φ, Δf, Δτ", "", IM_COL32(251, 191, 36, 255) },
+            { 4, 1, 2, "4. RAWCE & 2D 频/时域 CE",   "y_{pil} → H_{2D}(l,k)", "w_f=(R_{pp}+σ^2I)^{-1}r_{kp}", "", IM_COL32(52, 211, 153, 255) },
+            { 5, 1, 1, "5. Fused NE 色噪协方差",     "H_{raw}-H_{est} → R_{nn}", "R_{nn}=E[e·e^H], ρ_{off}", "", IM_COL32(248, 113, 113, 255) },
+            { 6, 1, 0, "6. Cholesky 白化 & MIMO",    "R_{nn},H_{2D} → ŝ(k)", "L·L^H=R_{nn}, H_w=L^{-1}H", "", IM_COL32(192, 132, 252, 255) },
+            { 7, 2, 0, "7. Gray-QAM 折叠 LLR",       "ŝ(k) → LLR[S8.3]", "λ_j = -|λ_{j-1}| + thr_j", "", IM_COL32(45, 212, 191, 255) },
+            { 8, 2, 1, "8. HARQ-IR & LDPC 译码",     "LLR → TB CRC24A/B", "APP ← APP + Δc_{2v}", "", IM_COL32(74, 222, 128, 255) },
+            { 9, 2, 2, "9. 闭环 CSI/PMI & PDCCH",    "SINR → CQI/RI/PMI", "H_{eff}=H·W_{PMI}, CRC24C", "", IM_COL32(244, 114, 182, 255) }
         };
-        snprintf(nodes[0].live_out, sizeof(nodes[0].live_out), "%d径 | %.1fdBm | τ_rms=%.0fns", g_has_probe ? g_probe.n : 0, (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0, g_has_probe ? g_cst.rms_delay_ns : 0.0f);
-        snprintf(nodes[1].live_out, sizeof(nodes[1].live_out), "ΔCFO=%+.1fHz | ΔSTO=%+.2f | SQNR=%.0fdB", g_nr.cfo_res_hz, g_nr.sto_res_samp, g_nr.adc_sqnr_db);
-        snprintf(nodes[2].live_out, sizeof(nodes[2].live_out), "H_raw0=(%+.2f%+.2fj) | RSSI=%.1fdBm", g_nr.pil0_raw_re, g_nr.pil0_raw_im, g_nr.rawce_rssi_dbm);
-        snprintf(nodes[3].live_out, sizeof(nodes[3].live_out), "NMSE=%.1fdB | w0=%.2f | w_t(6)=%.2f/%.2f", g_nr.ce_mse_db, g_nr.ce_w_n > 0 ? g_nr.ce_w_lmmse[g_nr.ce_w_n/2] : 0.0f, g_nr.ce_wt_d0[6], g_nr.ce_wt_d1[6]);
-        snprintf(nodes[4].live_out, sizeof(nodes[4].live_out), "R00=%.4f | ρ_off=%.2f | 受扰RB=%d", g_nr.ne_rn00, g_nr.ne_rho_off, g_nr.ne_diag.n_interf_rb);
-        snprintf(nodes[5].live_out, sizeof(nodes[5].live_out), "L00=%.3f | κ(H)=%.2f | SINR=%.1fdB", g_nr.chol_l00, g_nr.mimo_cond_num, g_nr.post_sinr_db);
-        snprintf(nodes[6].live_out, sizeof(nodes[6].live_out), "均|LLR|=%.2f | 截断=%.1f%% | EVM=%.1f%%", g_nr.llr_mean_abs, g_nr.llr_clip_pct, g_nr.evm_pct);
-        snprintf(nodes[7].live_out, sizeof(nodes[7].live_out), "BG%d Z%d | %d次HARQ | %s (%.1fMbps)", g_nr.bg, g_nr.zc, g_nr.tx_used, g_nr.crc_ok ? "CRC PASS" : "CRC FAIL", g_nr.throughput_mbps);
-        snprintf(nodes[8].live_out, sizeof(nodes[8].live_out), "Polar N=%d | IBC=%d | DCI %s", g_nr.pdcch_polar_N, g_nr.pdcch_fa_ibc, g_nr.pdcch_crc_ok ? "PASS" : "FAIL");
+        snprintf(cards[0].live_val, sizeof(cards[0].live_val), "TBS=%db | MCS%d (Qm=%d) | PMI=%s", g_nr.tbs, g_nrcfg.mcs, g_nr.qm, g_nrcfg.pmi_precoding_en ? "开" : "关");
+        snprintf(cards[1].live_val, sizeof(cards[1].live_val), "%d径 (%s) | %.1fdBm | τ_rms=%.0fns", g_has_probe ? g_probe.n : 0, (g_has_probe && g_cst.has_los) ? "LOS" : "NLOS", (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0, g_has_probe ? g_cst.rms_delay_ns : 0.0f);
+        snprintf(cards[2].live_val, sizeof(cards[2].live_val), "ΔCFO=%+.1fHz | ΔSTO=%+.2f | SQNR=%.0fdB", g_nr.cfo_res_hz, g_nr.sto_res_samp, g_nr.adc_sqnr_db);
+        snprintf(cards[3].live_val, sizeof(cards[3].live_val), "NMSE=%.1fdB | w_f0=%.2f | w_t=%.2f/%.2f", g_nr.ce_mse_db, g_nr.ce_w_n > 0 ? g_nr.ce_w_lmmse[g_nr.ce_w_n/2] : 0.0f, g_nr.ce_wt_d0[6], g_nr.ce_wt_d1[6]);
+        snprintf(cards[4].live_val, sizeof(cards[4].live_val), "R00=%.4f | ρ_off=%.2f | 受扰RB=%d", g_nr.ne_rn00, g_nr.ne_rho_off, g_nr.ne_diag.n_interf_rb);
+        snprintf(cards[5].live_val, sizeof(cards[5].live_val), "L00=%.3f | κ(H)=%.2f | SINR=%.1fdB", g_nr.chol_l00, g_nr.mimo_cond_num, g_nr.post_sinr_db);
+        snprintf(cards[6].live_val, sizeof(cards[6].live_val), "均|LLR|=%.2f | 截断=%.1f%% | EVM=%.1f%%", g_nr.llr_mean_abs, g_nr.llr_clip_pct, g_nr.evm_pct);
+        snprintf(cards[7].live_val, sizeof(cards[7].live_val), "BG%d Z%d | %d次HARQ | %s", g_nr.bg, g_nr.zc, g_nr.tx_used, g_nr.crc_ok ? "CRC PASS" : "CRC FAIL");
+        snprintf(cards[8].live_val, sizeof(cards[8].live_val), "CQI=%d RI=%d PMI=%d | DCI %s", g_nr.csi_cqi, g_nr.csi_ri, g_nr.csi_pmi, g_nr.pdcch_crc_ok ? "PASS" : "FAIL");
 
         ImVec2 org = ImGui::GetCursorScreenPos();
         float avail_w = ImGui::GetContentRegionAvail().x;
-        float canvas_h = S(310.0f);
+        float canvas_h = S(356.0f);
         ImDrawList *dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(org, ImVec2(org.x + avail_w, org.y + canvas_h), IM_COL32(8, 12, 22, 235), S(8.0f));
-        dl->AddRect(org, ImVec2(org.x + avail_w, org.y + canvas_h), IM_COL32(36, 56, 88, 200), S(8.0f));
+        dl->AddRectFilled(org, ImVec2(org.x + avail_w, org.y + canvas_h), IM_COL32(7, 11, 20, 245), S(8.0f));
+        dl->AddRect(org, ImVec2(org.x + avail_w, org.y + canvas_h), IM_COL32(36, 56, 90, 210), S(8.0f));
 
-        float pad_x = S(18.0f), pad_y = S(16.0f);
-        float gap_x = S(34.0f), gap_y = S(26.0f);
-        float nw = (avail_w - 2.0f * pad_x - 2.0f * gap_x) / 3.0f;
-        float nh = (canvas_h - 2.0f * pad_y - 2.0f * gap_y) / 3.0f;
-
-        ImVec2 npos[9];
-        for (int i = 0; i < 9; i++) {
-            int row = i / 3, col = i % 3;
-            npos[i] = ImVec2(org.x + pad_x + col * (nw + gap_x), org.y + pad_y + row * (nh + gap_y));
+        float lane_top = org.y + S(26.0f);
+        float lane_h   = (canvas_h - S(38.0f)) / 3.0f;
+        const char *lane_lbl[3] = {
+            "阶段 A · 发射、3D 传播与前端两级同步 (左 → 右)",
+            "阶段 B · 导频解扰、2D 信道估计与空间白化均衡 (右 → 左)",
+            "阶段 C · 软解调、HARQ/LDPC 译码与闭环 CSI/PMI 反馈 (左 → 右)"
+        };
+        ImU32 lane_bg[3] = { IM_COL32(14, 24, 42, 110), IM_COL32(18, 22, 44, 110), IM_COL32(12, 28, 36, 110) };
+        for (int r = 0; r < 3; r++) {
+            float y0 = lane_top + r * lane_h + S(2.0f);
+            float y1 = lane_top + (r + 1) * lane_h - S(4.0f);
+            dl->AddRectFilled(ImVec2(org.x + S(10), y0), ImVec2(org.x + avail_w - S(10), y1), lane_bg[r], S(6.0f));
+            dl->AddText(ImVec2(org.x + S(18), y0 + S(3.0f)), IM_COL32(130, 165, 205, 185), lane_lbl[r]);
         }
 
-        /* 绘制连续数据流向箭头 + 流动光点 */
-        auto draw_arrow = [&](ImVec2 a, ImVec2 b, const char *tag, ImU32 col, bool hi) {
-            float thick = hi ? 2.6f : 1.6f;
-            dl->AddLine(a, b, col, thick);
-            float ang = atan2f(b.y - a.y, b.x - a.x);
-            float al = S(7.5f);
-            ImVec2 t1(b.x - al * cosf(ang - 0.45f), b.y - al * sinf(ang - 0.45f));
-            ImVec2 t2(b.x - al * cosf(ang + 0.45f), b.y - al * sinf(ang + 0.45f));
-            dl->AddTriangleFilled(b, t1, t2, col);
-            /* 动态光点沿数据流向移动 */
-            float phase = fmodf(g_time * (g_live_sim ? 1.4f : 0.45f), 1.0f);
-            ImVec2 dot(a.x + (b.x - a.x) * phase, a.y + (b.y - a.y) * phase);
-            dl->AddCircleFilled(dot, S(hi ? 4.0f : 3.0f), IM_COL32(255, 255, 255, 230));
-            if (tag && tag[0]) {
-                ImVec2 mid((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f - S(13.0f));
-                ImVec2 tsz = ImGui::CalcTextSize(tag);
-                dl->AddText(ImVec2(mid.x - tsz.x * 0.5f, mid.y), IM_COL32(180, 215, 245, 220), tag);
+        float pad_l = S(42.0f), pad_r = S(48.0f), gap_x = S(46.0f);
+        float cw = (avail_w - pad_l - pad_r - 2.0f * gap_x) / 3.0f;
+        float ch = lane_h - S(28.0f);
+        ImVec2 cpos[9];
+        for (int i = 0; i < 9; i++) {
+            float x = org.x + pad_l + cards[i].grid_c * (cw + gap_x);
+            float y = lane_top + cards[i].grid_r * lane_h + S(20.0f);
+            cpos[i] = ImVec2(x, y);
+        }
+
+        auto draw_ortho_bus = [&](const ImVec2 *pts, int npts, const char *lbl, ImU32 col, bool hi, float phase_off) {
+            float thick = hi ? 2.6f : 1.7f;
+            for (int i = 0; i + 1 < npts; i++) dl->AddLine(pts[i], pts[i + 1], col, thick);
+            ImVec2 b = pts[npts - 1], a = pts[npts - 2];
+            float ang = atan2f(b.y - a.y, b.x - a.x), al = S(7.5f);
+            dl->AddTriangleFilled(b, ImVec2(b.x - al*cosf(ang - 0.45f), b.y - al*sinf(ang - 0.45f)),
+                                     ImVec2(b.x - al*cosf(ang + 0.45f), b.y - al*sinf(ang + 0.45f)), col);
+            float tot = 0.0f;
+            for (int i = 0; i + 1 < npts; i++) tot += hypotf(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+            float dist = fmodf(g_time * (g_live_sim ? 1.35f : 0.45f) + phase_off, 1.0f) * tot;
+            float acc = 0.0f;
+            for (int i = 0; i + 1 < npts; i++) {
+                float seg = hypotf(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+                if (acc + seg >= dist && seg > 1e-4f) {
+                    float t = (dist - acc) / seg;
+                    ImVec2 dot(pts[i].x + (pts[i + 1].x - pts[i].x) * t, pts[i].y + (pts[i + 1].y - pts[i].y) * t);
+                    dl->AddCircleFilled(dot, S(hi ? 4.2f : 3.2f), IM_COL32(255, 255, 255, 240));
+                    break;
+                }
+                acc += seg;
+            }
+            if (lbl && lbl[0]) {
+                ImVec2 mid((pts[0].x + pts[npts - 1].x) * 0.5f, (pts[0].y + pts[npts - 1].y) * 0.5f - S(15.0f));
+                ImVec2 ts = ImGui::CalcTextSize(lbl);
+                dl->AddText(ImVec2(mid.x - ts.x * 0.5f, mid.y), IM_COL32(205, 228, 250, 230), lbl);
             }
         };
 
-        /* Row 0: 1 -> 2 -> 3 */
-        draw_arrow(ImVec2(npos[0].x + nw, npos[0].y + nh*0.5f), ImVec2(npos[1].x, npos[1].y + nh*0.5f), "H_true", IM_COL32(80, 215, 245, 210), g_flow_sel_node==1||g_flow_sel_node==2);
-        draw_arrow(ImVec2(npos[1].x + nw, npos[1].y + nh*0.5f), ImVec2(npos[2].x, npos[2].y + nh*0.5f), "y_sync", IM_COL32(250, 200, 70, 210), g_flow_sel_node==2||g_flow_sel_node==3);
-        /* 3 -> 4 (跨行回折) */
-        draw_arrow(ImVec2(npos[2].x + nw*0.5f, npos[2].y + nh), ImVec2(npos[3].x + nw*0.5f, npos[3].y), "H_raw(l0,l1)", IM_COL32(60, 225, 165, 200), g_flow_sel_node==3||g_flow_sel_node==4);
-        /* Row 1: 4 -> 5 -> 6 */
-        draw_arrow(ImVec2(npos[3].x + nw, npos[3].y + nh*0.5f), ImVec2(npos[4].x, npos[4].y + nh*0.5f), "H_raw-H_est", IM_COL32(105, 175, 255, 210), g_flow_sel_node==4||g_flow_sel_node==5);
-        draw_arrow(ImVec2(npos[4].x + nw, npos[4].y + nh*0.5f), ImVec2(npos[5].x, npos[5].y + nh*0.5f), "R_nn, H_2D", IM_COL32(250, 125, 125, 210), g_flow_sel_node==5||g_flow_sel_node==6);
-        /* 6 -> 7 (跨行) */
-        draw_arrow(ImVec2(npos[5].x + nw*0.5f, npos[5].y + nh), ImVec2(npos[6].x + nw*0.5f, npos[6].y), "ŝ(k), α, σ²", IM_COL32(195, 140, 255, 200), g_flow_sel_node==6||g_flow_sel_node==7);
-        /* Row 2: 7 -> 8, 并行分支 6 -> 9 */
-        draw_arrow(ImVec2(npos[6].x + nw, npos[6].y + nh*0.5f), ImVec2(npos[7].x, npos[7].y + nh*0.5f), "LLR_descr", IM_COL32(65, 225, 195, 210), g_flow_sel_node==7||g_flow_sel_node==8);
-        draw_arrow(ImVec2(npos[5].x + nw*0.75f, npos[5].y + nh), ImVec2(npos[8].x + nw*0.5f, npos[8].y), "PDCCH H,R_nn", IM_COL32(244, 125, 185, 200), g_flow_sel_node==6||g_flow_sel_node==9);
+        {
+            ImVec2 b12[2] = { ImVec2(cpos[0].x + cw, cpos[0].y + ch*0.5f), ImVec2(cpos[1].x, cpos[1].y + ch*0.5f) };
+            draw_ortho_bus(b12, 2, "s(k)", IM_COL32(56, 189, 248, 220), g_flow_sel_node==1||g_flow_sel_node==2, 0.0f);
 
-        /* 绘制 9 个可点击节点卡片 */
+            ImVec2 b23[2] = { ImVec2(cpos[1].x + cw, cpos[1].y + ch*0.5f), ImVec2(cpos[2].x, cpos[2].y + ch*0.5f) };
+            draw_ortho_bus(b23, 2, "H_true", IM_COL32(34, 211, 238, 220), g_flow_sel_node==2||g_flow_sel_node==3, 0.12f);
+
+            float rx_bus = cpos[2].x + cw + S(18.0f);
+            ImVec2 b34[4] = {
+                ImVec2(cpos[2].x + cw, cpos[2].y + ch*0.5f),
+                ImVec2(rx_bus, cpos[2].y + ch*0.5f),
+                ImVec2(rx_bus, cpos[3].y + ch*0.5f),
+                ImVec2(cpos[3].x + cw, cpos[3].y + ch*0.5f)
+            };
+            draw_ortho_bus(b34, 4, "", IM_COL32(251, 191, 36, 220), g_flow_sel_node==3||g_flow_sel_node==4, 0.25f);
+
+            ImVec2 b45[2] = { ImVec2(cpos[3].x, cpos[3].y + ch*0.5f), ImVec2(cpos[4].x + cw, cpos[4].y + ch*0.5f) };
+            draw_ortho_bus(b45, 2, "e_pil", IM_COL32(52, 211, 153, 220), g_flow_sel_node==4||g_flow_sel_node==5, 0.37f);
+
+            ImVec2 b56[2] = { ImVec2(cpos[4].x, cpos[4].y + ch*0.5f), ImVec2(cpos[5].x + cw, cpos[5].y + ch*0.5f) };
+            draw_ortho_bus(b56, 2, "R_nn", IM_COL32(248, 113, 113, 220), g_flow_sel_node==5||g_flow_sel_node==6, 0.50f);
+
+            float lx_bus = cpos[5].x - S(18.0f);
+            ImVec2 b67[4] = {
+                ImVec2(cpos[5].x, cpos[5].y + ch*0.5f),
+                ImVec2(lx_bus, cpos[5].y + ch*0.5f),
+                ImVec2(lx_bus, cpos[6].y + ch*0.5f),
+                ImVec2(cpos[6].x, cpos[6].y + ch*0.5f)
+            };
+            draw_ortho_bus(b67, 4, "", IM_COL32(192, 132, 252, 220), g_flow_sel_node==6||g_flow_sel_node==7, 0.62f);
+
+            ImVec2 b78[2] = { ImVec2(cpos[6].x + cw, cpos[6].y + ch*0.5f), ImVec2(cpos[7].x, cpos[7].y + ch*0.5f) };
+            draw_ortho_bus(b78, 2, "LLR", IM_COL32(45, 212, 191, 220), g_flow_sel_node==7||g_flow_sel_node==8, 0.75f);
+
+            ImVec2 b89[2] = { ImVec2(cpos[7].x + cw, cpos[7].y + ch*0.5f), ImVec2(cpos[8].x, cpos[8].y + ch*0.5f) };
+            draw_ortho_bus(b89, 2, "CRC/SINR", IM_COL32(74, 222, 128, 220), g_flow_sel_node==8||g_flow_sel_node==9, 0.87f);
+
+            float fb_rx = org.x + avail_w - S(12.0f);
+            float fb_ty = org.y + S(12.0f);
+            ImVec2 fb[5] = {
+                ImVec2(cpos[8].x + cw, cpos[8].y + ch*0.5f),
+                ImVec2(fb_rx, cpos[8].y + ch*0.5f),
+                ImVec2(fb_rx, fb_ty),
+                ImVec2(cpos[0].x + cw*0.5f, fb_ty),
+                ImVec2(cpos[0].x + cw*0.5f, cpos[0].y)
+            };
+            draw_ortho_bus(fb, 5, "", IM_COL32(244, 114, 182, 185), g_flow_sel_node==9||g_flow_sel_node==1, 0.95f);
+            dl->AddText(ImVec2(org.x + avail_w * 0.42f, fb_ty - S(7.0f)), IM_COL32(244, 150, 200, 235),
+                        "◀━━ 闭环反馈总线: CQI / RI / PMI 预编码矩阵 W ━━");
+        }
+
         ImVec2 mpos = ImGui::GetMousePos();
         for (int i = 0; i < 9; i++) {
-            ImVec2 p0 = npos[i], p1(p0.x + nw, p0.y + nh);
+            ImVec2 p0 = cpos[i], p1(p0.x + cw, p0.y + ch);
             bool hov = (mpos.x >= p0.x && mpos.x <= p1.x && mpos.y >= p0.y && mpos.y <= p1.y && ImGui::IsWindowHovered());
-            bool sel = (g_flow_sel_node == nodes[i].id);
-            if (hov && ImGui::IsMouseClicked(0)) g_flow_sel_node = nodes[i].id;
+            bool sel = (g_flow_sel_node == cards[i].id);
+            if (hov && ImGui::IsMouseClicked(0)) { g_flow_sel_node = cards[i].id; g_flow_auto_play = false; }
 
-            ImU32 bg = sel ? IM_COL32(20, 42, 72, 248) : (hov ? IM_COL32(16, 30, 52, 245) : IM_COL32(11, 18, 32, 240));
+            ImU32 bg = sel ? IM_COL32(22, 46, 78, 250) : (hov ? IM_COL32(16, 32, 56, 245) : IM_COL32(11, 18, 32, 242));
             dl->AddRectFilled(p0, p1, bg, S(7.0f));
-            dl->AddRect(p0, p1, sel ? nodes[i].accent : IM_COL32(50, 75, 115, 190), S(7.0f), 0, sel ? 2.2f : 1.1f);
-            dl->AddRectFilled(ImVec2(p0.x + 1.0f, p0.y + S(6)), ImVec2(p0.x + S(4.5f), p1.y - S(6)), nodes[i].accent, S(2.0f));
+            dl->AddRect(p0, p1, sel ? cards[i].accent : IM_COL32(52, 78, 120, 195), S(7.0f), 0, sel ? 2.4f : 1.1f);
+            dl->AddRectFilled(ImVec2(p0.x + 1.0f, p0.y + S(5)), ImVec2(p0.x + S(4.5f), p1.y - S(5)), cards[i].accent, S(2.0f));
 
-            dl->AddText(ImVec2(p0.x + S(10), p0.y + S(6)), nodes[i].accent, nodes[i].title);
-            dl->AddText(ImVec2(p0.x + S(10), p0.y + S(27)), IM_COL32(235, 242, 252, 240), nodes[i].formula);
-            dl->AddText(ImVec2(p0.x + S(10), p0.y + S(48)), IM_COL32(140, 225, 200, 235), nodes[i].live_out);
+            dl->AddText(ImVec2(p0.x + S(10), p0.y + S(5)), cards[i].accent, cards[i].title);
+            ImVec2 tsz = ImGui::CalcTextSize(cards[i].io_tag);
+            if (tsz.x < cw * 0.46f) dl->AddText(ImVec2(p1.x - tsz.x - S(8), p0.y + S(5)), IM_COL32(150, 175, 210, 210), cards[i].io_tag);
+            draw_latex_text_at(dl, ImVec2(p0.x + S(10), p0.y + S(27)), S(15.5f), IM_COL32(236, 244, 255, 245), cards[i].mini_tex);
+            dl->AddText(ImVec2(p0.x + S(10), p0.y + S(50)), IM_COL32(125, 235, 195, 240), cards[i].live_val);
         }
         ImGui::Dummy(ImVec2(avail_w, canvas_h + S(6.0f)));
 
-        /* 2. 下半区: 当前选中节点的深度教学解析 (数学公式 + 通俗原理 + 实时数值代入 + 硬件要点) */
         ImGui::BeginChild("##FlowDetailCard", ImVec2(-1, -1), true);
         int nid = g_flow_sel_node;
         if (nid < 1 || nid > 9) nid = 1;
-        ImGui::TextColored(ImVec4(0.30f, 0.90f, 1.0f, 1.0f), "【节点 %d 深度解析】%s", nid, nodes[nid - 1].title);
+
+        ImGui::TextColored(ImVec4(0.30f, 0.92f, 1.0f, 1.0f), "【第 %d 环节深度精讲】%s", nid, cards[nid - 1].title);
         ImGui::SameLine();
         if (ImGui::SmallButton("打开单子载波数值透视")) g_show_sc_probe = true;
         ImGui::SameLine();
-        if (ImGui::SmallButton("打开分析实验室对应图表")) g_show_teach_lab = true;
+        if (ImGui::SmallButton("打开分析实验室图表")) g_show_teach_lab = true;
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.76f, 0.34f, 0.14f, 1.0f));
+        if (nid == 2 && ImGui::SmallButton("对照实验: 关闭首径同步(看相位卷绕)")) { capture_ghost_h(); g_nrcfg.remove_tau0 = 0; start_nr(); }
+        else if (nid == 3 && ImGui::SmallButton("对照实验: 关闭CFO/STO补偿(看星座发散)")) { g_nrcfg.cfo_hz = 450.0; g_nrcfg.sto_samples = 3.5; g_nrcfg.cfo_comp_en = 0; g_nrcfg.sto_comp_en = 0; start_nr(); }
+        else if (nid == 4 && ImGui::SmallButton("对照实验: 退化为 LS-Linear (看 NMSE 恶化)")) { g_nrcfg.ce_mode = NR_CE_LS_LINEAR; start_nr(); }
+        else if (nid == 5 && ImGui::SmallButton("对照实验: 注入12dB色噪+关IRC (看雪崩)")) { g_nrcfg.interf_inr_db = 12.0; g_nrcfg.interf_rb_start = 4; g_nrcfg.interf_rb_count = 4; g_nrcfg.mrc_en = 1; start_nr(); }
+        else if (nid == 6 && ImGui::SmallButton("对照实验: 开启 3GPP Type I PMI 预编码")) { g_nrcfg.pmi_precoding_en = 1; if (g_nrcfg.n_rx < 2) g_nrcfg.n_rx = 2; start_nr(); }
+        else if (nid == 7 && ImGui::SmallButton("对照实验: 切换 Q4 定点(看 LLR 截断)")) { g_nrcfg.ldpc_q_bits = 4; g_nrcfg.ldpc_q_frac = 1; g_nrcfg.llr_s8_3 = 1; start_nr(); }
+        else if (nid == 8 && ImGui::SmallButton("对照实验: 低SNR开启 HARQ-IR 4次救活")) { g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = 3.5; g_nrcfg.mcs = 6; g_nrcfg.harq_mode = NR_HARQ_IR; g_nrcfg.max_retx = 4; start_nr(); }
+        else if ((nid == 1 || nid == 9) && ImGui::SmallButton("对照实验: 切换 256QAM 高阶调制")) { g_nrcfg.mcs_table = 1; g_nrcfg.mcs = 24; g_nrcfg.snr_db = 22.0; start_nr(); }
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        if (ImGui::SmallButton("恢复标准配置")) {
+            g_nrcfg.remove_tau0 = 1; g_nrcfg.cfo_comp_en = 1; g_nrcfg.sto_comp_en = 1; g_nrcfg.sto_samples = 0.0;
+            g_nrcfg.ce_mode = NR_CE_LMMSE; g_nrcfg.mrc_en = 0; g_nrcfg.ldpc_q_bits = 6; g_nrcfg.adc_bits = 12; g_nrcfg.snr_from_rt3 = 1; start_nr();
+        }
         ImGui::Separator();
 
+        ImGui::Columns(2, "##FlowSplit", true);
+        char lv1[96], lv2[96];
+
         if (nid == 1) {
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "① 核心数学公式:");
-            ImGui::TextWrapped("   H_{r,t}(f_k) = Σ_l a_l · exp(j·φ_l - j·2π·f_k·(τ_l - τ_0) - j·π·r·sin(AoA_l) + j·π·t·sin(AoD_l))");
-            ImGui::TextWrapped("   相干带宽 B_c ≈ 1 / (5 · τ_rms)，自由空间路径损耗 PL(dB) = 20·lg(4πd/λ)");
-            ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "② 物理意义与学习理解:");
-            ImGui::TextWrapped("   无线电磁波在城市建筑间发生直射(LOS)、反射、透射、绕射与散射，多条不同时延 τ_l 和到达角 AoA_l 的路径叠加形成频率选择性衰落。若不做首径定时同步(τ_l - τ_0)，几百纳秒的绝对传播时延会导致频域相位剧烈卷绕，使后续所有信道估计直接失效。");
-            ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "③ 当前 Slot 真实数据流:");
-            ImGui::TextWrapped("   输入: TX(%.1f,%.1f,%.1f)m → RX(%.1f,%.1f,%.1f)m @ %.2f GHz  ==>  输出: %d 条多径 (%s), 接收总功率 %.1f dBm, τ_rms = %.1f ns, B_c = %.2f MHz",
-                               g_cfg.tx.x, g_cfg.tx.y, g_cfg.tx.z, g_rb.x, g_rb.y, g_rb.z, g_cfg.freq_ghz,
-                               g_has_probe ? g_probe.n : 0, (g_has_probe && g_cst.has_los) ? "LOS" : "NLOS",
-                               (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0,
-                               g_has_probe ? g_cst.rms_delay_ns : 0.0f, g_has_probe ? g_cst.coh_bw_mhz : 0.0f);
+            snprintf(lv1, sizeof(lv1), "TBS=%d bits, BG%d (Zc=%d, C=%d)", g_nr.tbs, g_nr.bg, g_nr.zc, g_nr.n_cb);
+            draw_latex_eq_box("(1a)", "c_{scram}(i) = ", "(b_{RM}(i) + c_{Gold}(i)) mod 2", "", "", lv1);
+            snprintf(lv2, sizeof(lv2), "Qm=%d, R=%.3f, PMI=%s", g_nr.qm, g_nr.code_rate, g_nrcfg.pmi_precoding_en ? "W_{PMI}" : "I");
+            draw_latex_eq_box("(1b)", "s(k) = ", "1", "√(E_{QAM})", "· (I_{Gray} + j·Q_{Gray})", lv2);
+            ImGui::TextWrapped("通俗理解：发射端先给传输块加上 CRC 检错码并做 5G NR LDPC 纠错编码，再通过 31 阶 Gold 伪随机序列加扰打散连 0/连 1，最后用 3GPP 嵌套 Gray 映射把每 Qm 个比特映射到单位平均功率的 QAM 星座点。");
         } else if (nid == 2) {
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "① 核心数学公式 (两级同步):");
-            ImGui::TextWrapped("   CP 粗同步 (van de Beek ML):  Λ(d) = |Σ r[d+m]·r*[d+m+N_fft]| / (0.5·Σ(|r[d+m]|²+|r[d+m+N_fft]|²))");
-            ImGui::TextWrapped("   粗 CFO (Moose): f̂_coarse = -(Δf / 2π)·arg(γ(d̂))   |   双 DM-RS 细 CFO: f̂_fine = arg(Σ H_raw(l1)·H_raw*(l0)) / (2π·ΔT_dmrs)");
-            ImGui::TextWrapped("   DM-RS 细 STO:   τ̂_fine = -arg(Σ H_raw(p+1)·H_raw*(p)) / (2π·Δk_p·Δf)");
-            ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "② 物理意义与学习理解:");
-            ImGui::TextWrapped("   晶振误差与高速移动多普勒会产生频偏 CFO，导致 14 个 OFDM 符号相位不断旋转（星座图画圆发散）；采样时钟偏移 STO 会在频域引入线性相位斜坡。真实接收机先用时域 CP 捕获粗边界与粗频偏，再用双符号 DM-RS 精修频偏与小数样点时偏，把残差压到几十 Hz 和 0.1 采样点以内。");
-            ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "③ 当前 Slot 真实数据流:");
-            ImGui::TextWrapped("   多普勒 f_d=%.1f Hz | 注入 CFO=%.0f Hz → CP粗估计=%+.1f Hz → 双DMRS细估计=%+.1f Hz → 补偿残余=%+.1f Hz",
-                               g_nr.doppler_hz, g_nrcfg.cfo_hz, g_nr.cfo_coarse_hz, g_nr.cfo_fine_hz, g_nr.cfo_res_hz);
-            ImGui::TextWrapped("   注入 STO=%+.2f samp → CP粗峰idx=%d (%+.1f) → DMRS细估计=%+.2f samp (%.1f ns) → 残余=%+.2f samp | ADC=%dbit (SQNR=%.1fdB)",
-                               g_nrcfg.sto_samples, g_nr.sto_cp_peak_idx, g_nr.sto_coarse_samp, g_nr.sto_fine_samp, g_nr.sto_est_ns, g_nr.sto_res_samp, g_nrcfg.adc_bits, g_nr.adc_sqnr_db);
+            snprintf(lv1, sizeof(lv1), "%d 径 (%s), P_rx=%.1f dBm", g_has_probe ? g_probe.n : 0, (g_has_probe && g_cst.has_los) ? "LOS" : "NLOS", (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0);
+            draw_latex_eq_box("(2a)", "H_{r,t}(f_k) = ", "Σ_l a_l · g_{XPol} · e^{jφ_l - j2πf_k(τ_l - τ_0)}", "", "", lv1);
+            snprintf(lv2, sizeof(lv2), "τ_rms=%.1f ns → B_c=%.2f MHz", g_has_probe ? g_cst.rms_delay_ns : 0.0f, g_has_probe ? g_cst.coh_bw_mhz : 0.0f);
+            draw_latex_eq_box("(2b)", "B_c ≈ ", "1", "5 · τ_{rms}", "", lv2);
+            ImGui::TextWrapped("通俗理解：电磁波经直射、反射、透射、绕射和散射多条路径到达 UE。系统采用 3GPP TR 38.901 ±45° 双极化阵列模型，保证纯 LOS 下 2×2 MIMO 仍保持满秩，且实测接收功率直接决定链路 SNR。");
         } else if (nid == 3) {
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "① 核心数学公式 (ALL RAWCE):");
-            ImGui::TextWrapped("   导频解扰: H_raw(p) = y(p) · r*(p) = (y_I·s_I + y_Q·s_Q + j(y_Q·s_I - y_I·s_Q)) / √2   (定点硬件: ×181 >> 8)");
-            ImGui::TextWrapped("   双层 FD-CDM2 DeOCC: H_L0 = (D_0 + D_1)/2,  H_L1 = (D_0 - D_1)/2   |   DC 子载波: 相邻 6-Tap MMSE 修复");
-            ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "② 物理意义与学习理解:");
-            ImGui::TextWrapped("   发送端在已知位置插入由 31 阶 Gold 伪随机序列调制的 DM-RS 导频。接收端乘以共轭导频即可剥离已知信号，直接暴露出原始含噪信道 H_raw。硬件中用 ×181>>8 (181/256=0.70703) 替代 1/√2 乘法器，误差小于 1 LSB。");
-            ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "③ 当前 Slot 真实数据流:");
-            ImGui::TextWrapped("   Gold c_init = 0x%08X | 定点开关=%s | 首导频 H_raw(0)=(%+.4f%+.4fj) | 带内 RSSI=%.1f dBm",
-                               g_nr.rawce_cinit, g_nrcfg.rawce_fixed ? "S(12,0) 定点" : "浮点",
-                               g_nr.pil0_raw_re, g_nr.pil0_raw_im, g_nr.rawce_rssi_dbm);
+            snprintf(lv1, sizeof(lv1), "CP峰[%d]=%.3f, 粗STO=%+.1f", g_nr.sto_cp_peak_idx, g_nr.cp_corr[g_nr.sto_cp_peak_idx >= 0 && g_nr.sto_cp_peak_idx < 64 ? g_nr.sto_cp_peak_idx : 28], g_nr.sto_coarse_samp);
+            draw_latex_eq_box("(3a)", "Λ(d) = ", "|Σ r[d+m] · r^*[d+m+N_{fft}]|", "0.5 · Σ (|r[d+m]|^2 + |r[d+m+N_{fft}]|^2)", "", lv1);
+            snprintf(lv2, sizeof(lv2), "细CFO=%+.1fHz(残%+.1f) | 细STO=%+.2f", g_nr.cfo_fine_hz, g_nr.cfo_res_hz, g_nr.sto_fine_samp);
+            draw_latex_eq_box("(3b)", "f̂_{fine} = ", "arg(Σ H_{raw}^{(l_1)} · H_{raw}^{(l_0)*})", "2π · ΔT_{DMRS}", "", lv2);
+            ImGui::TextWrapped("通俗理解：晶振偏差+高速移动多普勒带来频偏 CFO（使 14 个符号相位持续旋转），采样偏差带来时偏 STO（使频域相位呈线性斜坡）。接收机先用时域循环前缀 CP 粗捕获并预补偿，再用双 DM-RS 导频精修，实现闭环零旋转。");
         } else if (nid == 4) {
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "① 核心数学公式 (2D 频域 + 时域插值):");
-            ImGui::TextWrapped("   频域 Wiener/LMMSE: w_f(k) = (R_pp + σ_n²·I)⁻¹ · r_kp,  其中 R(Δf) = 1 / (1 + (2π·Δf·τ_rms)²)");
-            ImGui::TextWrapped("   时域 Jakes-Wiener: w_t(l) = (R_tt + σ_n²·I)⁻¹ · [J_0(2πf_d|l-2|T_s), J_0(2πf_d|l-11|T_s)]^T");
-            ImGui::TextWrapped("   2D 合成信道: H_est(l, k) = w_t0(l)·H_est(l0=2, k) + w_t1(l)·H_est(l1=11, k)  (真实馈入 MIMO 均衡!)");
-            ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "② 物理意义与学习理解:");
-            ImGui::TextWrapped("   DM-RS 导频只在稀疏的偶数子载波和符号 l=2,11 出现。如果只用简单线性插值，噪声无法滤除且频域弯曲处误差大；Wiener/LMMSE 根据实时估计的 τ_rms 和 SNR 算出最优滤波权重，同时完成「降噪+插值」，并在时间维结合多普勒相关性追踪快衰落。");
-            ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "③ 当前 Slot 真实数据流:");
-            ImGui::TextWrapped("   估计 τ_rms=%.1f ns (B_c=%.2f MHz) | 全带 CE NMSE=%.2f dB | 目标 SC k=%d 主导频 Wiener 权重=%.4f | 符号 l=6 时域权重=(%.3f, %.3f)",
-                               g_nr.ce_tau_rms_est_ns, g_nr.ce_coh_bw_mhz, g_nr.ce_mse_db, g_nr.ce_w_target_sc,
-                               g_nr.ce_w_n > 0 ? g_nr.ce_w_lmmse[g_nr.ce_w_n / 2] : 0.0f, g_nr.ce_wt_d0[6], g_nr.ce_wt_d1[6]);
+            snprintf(lv1, sizeof(lv1), "NMSE=%.2f dB, τ_rms=%.1fns", g_nr.ce_mse_db, g_nr.ce_tau_rms_est_ns);
+            draw_latex_eq_box("(4a)", "w_f(k) = ", "(R_{pp} + σ_n^2 I)^{-1} · r_{kp}", "", "", lv1);
+            snprintf(lv2, sizeof(lv2), "w_t(l=6)=(%.3f, %.3f)", g_nr.ce_wt_d0[6], g_nr.ce_wt_d1[6]);
+            draw_latex_eq_box("(4b)", "H_{2D}(l,k) = ", "w_{t0}(l)·H_{est}^{(l_0)}(k) + w_{t1}(l)·H_{est}^{(l_1)}(k)", "", "", lv2);
+            ImGui::TextWrapped("通俗理解：导频只在稀疏的偶数子载波和符号 l=2,11 上存在。先经 RAWCE 定点解扰 (×181>>8) 剥离已知导频，再在频域用 Wiener/LMMSE 权重同时完成降噪与插值，在时域用 Jakes 贝塞尔 J_0 权重内插出全部 14 个符号的精确信道。");
         } else if (nid == 5) {
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "① 核心数学公式 (Fused NE):");
-            ImGui::TextWrapped("   导频残差 e(p) = H_raw(p) - H_est(p)  →  R_nn(RB) = c_comp · Smooth_f( (1/6)·Σ e(p)·e(p)^H )");
-            ImGui::TextWrapped("   空间色噪相关度 ρ_off = |R_01| / √(R_00·R_11)  |  连续 >3 个受扰 RB 自动向左右各扩边 1 RB");
-            ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "② 物理意义与学习理解:");
-            ImGui::TextWrapped("   邻区同频干扰具有强空间方向性，会使多天线噪声协方差矩阵 R_nn 出现很大的非对角元素 R_01（色噪声）。Fused NE 把含噪 H_raw 减去平滑后的 H_est 提取纯噪声残差，精确识别出哪些 RB 受到干扰，供下一级 Cholesky 白化定向零陷消除。");
-            ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "③ 当前 Slot 真实数据流:");
-            ImGui::TextWrapped("   RB0 协方差: R00=%.5f, R11=%.5f, R01=(%+.4f%+.4fj) | ρ_off=%.3f | 宽带色噪=%s | 检出受扰 RB 数=%d",
-                               g_nr.ne_rn00, g_nr.ne_rn11, g_nr.ne_rn01_re, g_nr.ne_rn01_im, g_nr.ne_rho_off,
-                               g_nr.ne_diag.is_wb_colored ? "是" : "否", g_nr.ne_diag.n_interf_rb);
+            snprintf(lv1, sizeof(lv1), "ρ_off=%.3f, 受扰RB=%d", g_nr.ne_rho_off, g_nr.ne_diag.n_interf_rb);
+            draw_latex_eq_box("(5a)", "R_{nn}(RB) = ", "c_{comp}", "N_{pil}", "· Σ (H_{raw} - H_{est})(H_{raw} - H_{est})^H", lv1);
+            char c00[24], c01[32], c10[32], c11[24];
+            snprintf(c00, sizeof(c00), "%.4f", g_nr.ne_rn00);
+            snprintf(c01, sizeof(c01), "%+.3f%+.3fj", g_nr.ne_rn01_re, g_nr.ne_rn01_im);
+            snprintf(c10, sizeof(c10), "%+.3f%+.3fj", g_nr.ne_rn01_re, -g_nr.ne_rn01_im);
+            snprintf(c11, sizeof(c11), "%.4f", g_nr.ne_rn11);
+            draw_math_mat2("RB0 R_nn =", c00, c01, c10, c11);
+            ImGui::TextWrapped("通俗理解：将含噪原始导频 H_raw 减去平滑后的 H_est 即可剥离信号、提取纯噪声+干扰残差。同频定向干扰会使非对角项 R_01 显著增大（色噪声），Fused NE 识别受扰 RB 并自动扩边，为下一级 IRC 白化提供精确协方差。");
         } else if (nid == 6) {
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "① 核心数学公式 (Cholesky 白化 + PDS-MIMO):");
-            ImGui::TextWrapped("   Cholesky 分解: R_nn = L·L^H  →  前向回代白化: H_w = L⁻¹·H_est,  y_w = L⁻¹·y  (白化后噪声协方差变为单位阵 I!)");
-            ImGui::TextWrapped("   增广 Givens QR: [H_w; I] → R  →  MMSE: ŝ = R⁻¹·z   或   RML 球形树搜索: min ||z - R·s||² - ||s||²");
-            ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "② 物理意义与学习理解:");
-            ImGui::TextWrapped("   乘以 L⁻¹ 在几何上把倾斜的色噪声误差椭圆拉伸还原为各向同性的单位圆，使干扰方向的等效噪声被压制（IRC 增益）。随后通过 QR 分解解耦多流空间干扰；当 κ(H)=σ1/σ2 很大时，两流高度相关，信道病态，应通过闭环 RI 指示降秩为单流。");
-            ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "③ 当前 Slot 真实数据流:");
-            ImGui::TextWrapped("   L00=%.4f, L11=%.4f | SVD σ1=%.3f, σ2=%.3f, κ(H)=%.2f | 均衡后 SINR=%.2f dB, EVM=%.2f%% | 闭环 CQI=%d, RI=%d",
-                               g_nr.chol_l00, g_nr.chol_l11, g_nr.singular_s1, g_nr.singular_s2, g_nr.mimo_cond_num,
-                               g_nr.post_sinr_db, g_nr.evm_pct, g_nr.csi_cqi, g_nr.csi_ri);
+            snprintf(lv1, sizeof(lv1), "κ(H)=%.2f, SINR=%.2fdB", g_nr.mimo_cond_num, g_nr.post_sinr_db);
+            draw_latex_eq_box("(6a)", "R_{nn} = L·L^H  ⇒  ", "H_w = L^{-1} H_{2D},   y_w = L^{-1} y", "", "", lv1);
+            char l00[24], l10[32], l11[24];
+            snprintf(l00, sizeof(l00), "%.4f", g_nr.chol_l00);
+            snprintf(l10, sizeof(l10), "%+.3f%+.3fj", g_nr.chol_l10_re, g_nr.chol_l10_im);
+            snprintf(l11, sizeof(l11), "%.4f", g_nr.chol_l11);
+            draw_math_mat2("Cholesky L =", l00, "0", l10, l11);
+            ImGui::TextWrapped("通俗理解：左乘 L^{-1} 在几何上把倾斜的色噪声误差椭圆拉伸还原为各向同性的单位圆（消除强定向干扰，即 IRC 增益）。随后通过增广 Givens QR 与 MMSE/RML 树搜索解耦多流空间干扰。");
         } else if (nid == 7) {
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "① 核心数学公式 (3GPP Gray-QAM 分段线性折叠 LLR):");
-            ImGui::TextWrapped("   λ_0 = Re(e_eq)/(α·c),  λ_j = -|λ_{j-1}| + (e_bound >> (j-1))   →   LLR_j = (4·α²·c² / σ_eff²) · λ_j");
-            ImGui::TextWrapped("   定点 S(8,3) 量化: 步长 0.125, 范围 [-16.0, +15.875]   →   Gold 解扰: LLR_descr = (1 - 2·c_gold) · LLR");
-            ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "② 物理意义与学习理解:");
-            ImGui::TextWrapped("   软解调不直接输出 0/1 硬判决，而是输出对数似然比 LLR（正值偏向 0，负值偏向 1，绝对值越大越确信）。利用 3GPP 嵌套 Gray 映射的对称性，硬件只需反复取绝对值和减门限（折叠），即可免去 256QAM 256 次欧氏距离搜索。");
-            ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "③ 当前 Slot 真实数据流:");
-            ImGui::TextWrapped("   调制阶数 Qm=%d | LLR 范围 [%.2f, %.2f] | 均绝对值=%.2f | 定点截断率=%.2f%%",
-                               g_nr.qm, g_nr.llr_min, g_nr.llr_max, g_nr.llr_mean_abs, g_nr.llr_clip_pct);
+            snprintf(lv1, sizeof(lv1), "均|LLR|=%.2f, 截断=%.1f%%", g_nr.llr_mean_abs, g_nr.llr_clip_pct);
+            draw_latex_eq_box("(7a)", "LLR_j = ", "4 · α_{eff}^2 · c^2", "σ_{eff}^2", "· λ_j,   λ_j = -|λ_{j-1}| + thr_j", lv1);
+            draw_latex_eq_box("(7b)", "LLR_{descr} = ", "(1 - 2·c_{Gold}) · Sat_{S(8,3)}(LLR)", "", "", "");
+            ImGui::TextWrapped("通俗理解：LLR > 0 表示更可能是比特 0，LLR < 0 表示更可能是比特 1，绝对值代表确信度。利用 3GPP Gray 映射对称性，硬件只需反复取绝对值加门限（折叠），无需暴力枚举 256 个星座点。");
         } else if (nid == 8) {
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "① 核心数学公式 (HARQ-IR + 5G NR LDPC 分层 OMS):");
-            ImGui::TextWrapped("   HARQ-IR 软合并: LLR_buf[idx] += LLR_new  (RV 序列 {0, 2, 3, 1})");
-            ImGui::TextWrapped("   Layered OMS: c2v = sgn · max(0, min_excl - offset),  APP[v] ← APP[v] + (c2v_new - c2v_old)");
-            ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "② 物理意义与学习理解:");
-            ImGui::TextWrapped("   当单次传输译码失败（CRC 报错）时，HARQ-IR 重传发送新的冗余校验位并与缓存软比特叠加，等效码率不断降低、能量不断累积。LDPC 译码器通过分层最小和迭代消除校验伴随式，最终由 CB 级 CRC24B 和 TB 级 CRC16/24A 给出权威判决。");
-            ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "③ 当前 Slot 真实数据流:");
-            ImGui::TextWrapped("   TBS=%d bits | BG%d Zc=%d C=%d | 实际传输=%d 次 | LDPC 均迭代=%.1f | 误比特=%d | 吞吐=%.2f Mbps | TB CRC=%s",
-                               g_nr.tbs, g_nr.bg, g_nr.zc, g_nr.n_cb, g_nr.tx_used, g_nr.avg_iters,
-                               g_nr.bit_errors, g_nr.throughput_mbps, g_nr.crc_ok ? "PASS" : "FAIL");
+            snprintf(lv1, sizeof(lv1), "%d次HARQ | 均迭代=%.1f | %s", g_nr.tx_used, g_nr.avg_iters, g_nr.crc_ok ? "PASS" : "FAIL");
+            draw_latex_eq_box("(8a)", "c_{2v}^{(new)} = ", "sgn · max(0, min_{excl}|q| - β_{off})", "", "", lv1);
+            draw_latex_eq_box("(8b)", "APP[v] ← ", "APP[v] + (c_{2v}^{(new)} - c_{2v}^{(old)})", "", "  (HARQ-IR RV={0,2,3,1})", "");
+            ImGui::TextWrapped("通俗理解：HARQ-IR 重传把不同冗余版本的软 LLR 叠加到环形缓冲中，持续提升信噪比；分层 OMS LDPC 译码器逐行迭代消除校验伴随式，最终由 CB 级 CRC24B 和 TB 级 CRC16/24A 给出权威通过判决。");
         } else {
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "① 核心数学公式 (NR PDCCH 独立控制信道):");
-            ImGui::TextWrapped("   搜索空间哈希 Y_p = (A · Y_{p-1}) mod 65537  →  CTP-MIMO 1-Port IRC  →  Candi-SNR 早停 (强场 SNR>18dB)");
-            ImGui::TextWrapped("   Polar 编码 x = u·G_N (N=256) + 32 子块交织 POLAR_PC  →  SC 递归译码  →  CRC24C(RNTI) + 重编码 FA Checker (IBC)");
-            ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "② 物理意义与学习理解:");
-            ImGui::TextWrapped("   PDCCH 承载下行调度控制信息 DCI（决定 UE 去哪里解 PDSCH）。盲检时 UE 要尝试几十个候选位置，通过非重叠 CCE 缓存和 Candi-SNR 早停可大幅省电；译码后用重编码 FA Checker 统计符号不一致比特数 IBC，防止噪声触发假 CRC 通过（虚警）。");
-            ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "③ 当前 Slot 真实数据流:");
-            ImGui::TextWrapped("   Polar N=%d (模式=%d) | 早停触发=%s (分支=%d) | FA 不一致比特 IBC=%d | DCI 误比特=%d | CRC24C=%s",
-                               g_nr.pdcch_polar_N, g_nr.pdcch_polar_mode,
-                               g_nr.pdcch_et_triggered ? "是" : "否", g_nr.pdcch_et_branch,
-                               g_nr.pdcch_fa_ibc, g_nr.pdcch_bit_errors, g_nr.pdcch_crc_ok ? "PASS" : "FAIL");
+            snprintf(lv1, sizeof(lv1), "PMI=%d (+%.2fdB) | CQI=%d RI=%d", g_nr.csi_pmi, g_nr.csi_pmi_gain_db, g_nr.csi_cqi, g_nr.csi_ri);
+            draw_latex_eq_box("(9a)", "W^* = ", "arg max_{W ∈ C_{TypeI}} log_2 det(I + SNR · W^H H^H H W)", "", "", lv1);
+            snprintf(lv2, sizeof(lv2), "Polar N=%d, IBC=%d, DCI %s", g_nr.pdcch_polar_N, g_nr.pdcch_fa_ibc, g_nr.pdcch_crc_ok ? "PASS" : "FAIL");
+            draw_latex_eq_box("(9b)", "Y_p = ", "(A · Y_{p-1}) mod 65537", "", ",  x = u · G_N (Polar SC + FA)", lv2);
+            ImGui::TextWrapped("通俗理解：UE 根据实测后均衡 SINR 与宽带 MIMO 信道计算 CQI/RI/PMI 反馈给基站，指导下一时隙自适应调制与波束预编码；同时独立解调 PDCCH 控制信道，通过 Candi-SNR 早停省电并用 FA Checker 防止虚警。");
         }
+
+        ImGui::NextColumn();
+        struct StageQuiz {
+            const char *glossary;
+            const char *q;
+            const char *opt[3];
+            int correct;
+            const char *explain;
+        };
+        static const StageQuiz QUIZZES[9] = {
+            { "TBS: 传输块比特数 | Qm: 调制阶数(2/4/6/8) | c_Gold: 31阶伪随机加扰序列",
+              "为什么 3GPP 规定相邻 QAM 星座点必须采用 Gray 映射？",
+              { "A. 让相邻星座点只相差 1 个比特，最小化误码时的误比特数", "B. 降低 OFDM 信号的峰均比 PAPR", "C. 消除多普勒频移" },
+              0, "正确！高 SNR 下误判几乎只发生在最近邻星座点之间，Gray 映射保证 1 次符号错误只导致 1 个比特错误。" },
+            { "τ_rms: 均方根时延扩展(ns) | B_c: 相干带宽(MHz) | g_XPol: ±45° 双极化耦合增益",
+              "为什么真实 5G 基站和手机普遍采用 ±45° 双极化天线？",
+              { "A. 即使在纯 LOS 直达单径下，两个正交极化通道也能维持 2×2 MIMO 满秩 (Rank-2)", "B. 为了减少天线数量", "C. 为了降低载波频率" },
+              0, "正确！单极化 ULA 在纯 LOS 单径下会退化为 Rank-1 导致双流互相干扰崩溃；±45° 双极化在纯 LOS 下仍可稳定承载双流！" },
+            { "Λ(d): van de Beek CP 相关度 | f̂_fine: 双 DM-RS 细频偏 | τ̂_fine: 细时偏",
+              "为什么真实接收机要做「CP 粗同步 + DM-RS 细同步」两级架构？",
+              { "A. CP 捕获范围大但精度受噪声限制，DM-RS 精度极高但无模糊范围窄，两级互补", "B. CP 只能估计时偏，完全不能估计频偏", "C. 为了增加芯片面积" },
+              0, "正确！CP 自相关捕获范围可达 ±0.5 SCS，先把残余压入双 DM-RS 的无模糊区间，再由双 DM-RS 精修到几 Hz 精度。" },
+            { "w_f: 频域 12-tap Wiener 权重 | w_t: 时域 Jakes-Wiener 权重 | J_0: 0阶贝塞尔函数",
+              "在多径衰落与噪声并存时，Wiener/LMMSE 插值为什么优于 LS-Linear？",
+              { "A. 计算量更小", "B. 利用信道频域/时域相关性与噪声方差联合最优滤波，同时实现降噪与非线性插值", "C. 不需要 DM-RS 导频" },
+              1, "正确！LMMSE 权重 (R_pp + σ²I)^-1 r_kp 在低 SNR 自动加大平滑抑噪，在高 SNR 自动收窄主瓣保细节。" },
+            { "R_nn: 2×2 空间噪声协方差矩阵 | ρ_off: 非对角空间相关度 | InterfRBSet: 受扰 RB 集合",
+              "当存在定向同频邻区干扰时，噪声协方差矩阵 R_nn 的显著特征是什么？",
+              { "A. 严格为对角阵 (R_01 = 0)", "B. 非对角元素 |R_01| 显著增大，空间相关系数 ρ_off > 0.25", "C. 对角元素全部变为负数" },
+              1, "正确！定向干扰在多天线间具有确定的空间到达相位差，导致跨天线噪声高度相关（即色噪声）。" },
+            { "L: Cholesky 下三角因子 | H_w: 白化等效信道 | κ(H): 信道矩阵条件数 σ1/σ2",
+              "Cholesky 白化 (H_w = L^-1 H, y_w = L^-1 y) 在几何上完成了什么变换？",
+              { "A. 把倾斜拉长的色噪声误差椭圆拉伸还原为各向同性的单位圆 I", "B. 把 2×2 MIMO 矩阵强制变成零矩阵", "C. 增大干扰功率" },
+              0, "正确！白化后噪声协方差变为 L^-1 R_nn L^-H = I，使后续 MMSE/RML 均衡天然具备 IRC 干扰抑制零陷能力。" },
+            { "LLR: 对数似然比 ln(P(b=0)/P(b=1)) | S(8,3): 8bit 含 3bit 小数定点量化",
+              "为什么硬件解调器常用「分段线性折叠 LLR」替代标准 Max-Log-MAP 枚举？",
+              { "A. 折叠法无需暴力枚举 256 个星座点，硬件面积极小且与精确 Max-Log-MAP 等价", "B. 折叠法输出的是硬比特 0/1", "C. 折叠法只在 QPSK 下有效" },
+              0, "正确！3GPP 嵌套 Gray 映射具有递归对称性，折叠法硬件面积极小且与精确 Max-Log-MAP 数学等价。" },
+            { "BG1/BG2: 5G NR LDPC 基图 | Zc: 提升因子 | RV: HARQ 冗余版本 {0,2,3,1}",
+              "HARQ-IR (增量冗余) 相比 HARQ-CC (追赶合并) 的核心优势是什么？",
+              { "A. 每次重传发送相同的比特", "B. 每次重传发送新的校验冗余位 (RV 0→2→3→1)，额外获得编码增益", "C. 不需要缓存 LLR" },
+              1, "正确！HARQ-IR 在能量合并基础上进一步降低了等效码率，在中低 SNR 边缘场景下 BLER 显著优于 CC。" },
+            { "W_PMI: 3GPP Type I 预编码矩阵 | CQI: 4-bit 信道质量指示 | IBC: FA 虚警不一致比特数",
+              "PDCCH 译码通过 CRC24C 后，为什么基带芯片还要运行重编码 FA Checker？",
+              { "A. 防止纯噪声盲检时因 24-bit CRC 偶然碰撞产生假阳性（虚警），统计 IBC 过滤伪通过", "B. 用于计算发射功率", "C. 用于生成 Gold 加扰序列" },
+              0, "正确！盲检候选数量大，仅靠 CRC 在极低 SNR 下仍有虚警概率；重编码比对原始 LLR 符号不一致数 IBC 可有效剔除虚警。" }
+        };
+        const StageQuiz &qz = QUIZZES[nid - 1];
+        ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.35f, 1.0f), "【本环节符号词典】");
+        ImGui::TextWrapped("%s", qz.glossary);
+        ImGui::Separator();
+        ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "【随堂互动小测验 · 3GPP / 芯片面试真题】");
+        ImGui::TextWrapped("%s", qz.q);
+        for (int o = 0; o < 3; o++) {
+            bool chosen = (g_quiz_ans[nid] == o);
+            if (chosen) {
+                ImGui::PushStyleColor(ImGuiCol_Button, (o == qz.correct) ? ImVec4(0.08f, 0.58f, 0.36f, 1.0f) : ImVec4(0.75f, 0.22f, 0.25f, 1.0f));
+            }
+            if (ImGui::Button(qz.opt[o], ImVec2(-1, S(26.0f)))) g_quiz_ans[nid] = o;
+            if (chosen) ImGui::PopStyleColor();
+        }
+        if (g_quiz_ans[nid] >= 0) {
+            bool ok = (g_quiz_ans[nid] == qz.correct);
+            ImGui::TextColored(ok ? ImVec4(0.25f, 0.95f, 0.58f, 1.0f) : ImVec4(1.0f, 0.45f, 0.38f, 1.0f),
+                               "%s %s", ok ? "[回答正确]" : "[再想想看]", qz.explain);
+        }
+        ImGui::Columns(1);
         ImGui::EndChild();
     }
     ImGui::End();
 }
 
 #endif /* EM3D_TEACHING_PANELS_HPP */
-

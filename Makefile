@@ -8,6 +8,7 @@ ifneq ($(UNAME_S),Windows)
 endif
 
 BUILD_DIR := build
+HDRS      := $(wildcard include/em3d/*.h)
 CORE_SRCS := \
     src/core/platform.c src/core/scene.c src/core/curved.c src/core/rt3.c \
     src/core/channel.c src/core/models.c src/core/interf.c src/core/phy_legacy.c \
@@ -32,9 +33,7 @@ WINCXX    ?= x86_64-w64-mingw32-g++
 WIN_INC   := -Iinclude -Isrc/core -Isrc/gui_win32 -Ithird_party/imgui -Ithird_party/implot
 WIN_CFLAGS:= -O3 -msse4.2 -funroll-loops -fno-math-errno -fno-trapping-math -std=c11 -DUNICODE -D_UNICODE $(WIN_INC)
 WIN_CXXF  := -O3 -msse4.2 -std=c++17 -DUNICODE -D_UNICODE $(WIN_INC)
-# -static 必须带上：只给 -static-libgcc/-static-libstdc++ 时，MinGW 仍会动态链接
-# libwinpthread-1.dll，双击 exe 会报「找不到 libwinpthread-1.dll」。
-WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopengl32 -lgdi32 -luser32 -lcomdlg32 -ldwmapi -lm
+WIN_LIBS  := -mwindows -municode -static-libgcc -static-libstdc++ -lopengl32 -lgdi32 -luser32 -lcomdlg32 -ldwmapi -lm
 
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
@@ -46,7 +45,7 @@ all: $(CORE_LIB) $(CLI_BIN)
 $(BUILD_DIR)/obj:
 	mkdir -p $(BUILD_DIR)/obj
 
-$(BUILD_DIR)/obj/%.o: src/core/%.c | $(BUILD_DIR)/obj
+$(BUILD_DIR)/obj/%.o: src/core/%.c $(HDRS) | $(BUILD_DIR)/obj
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(CORE_LIB): $(CORE_OBJS)
@@ -66,11 +65,11 @@ test: $(TEST_BINS)
 	done; \
 	echo "ALL UNIT TESTS PASSED!"
 
-$(BUILD_DIR)/winobj/%.o: %.c
+$(BUILD_DIR)/winobj/%.o: %.c $(HDRS)
 	@mkdir -p $(dir $@)
 	$(WINCC) $(WIN_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/winobj/%.o: %.cpp
+$(BUILD_DIR)/winobj/%.o: %.cpp $(HDRS)
 	@mkdir -p $(dir $@)
 	$(WINCXX) $(WIN_CXXF) -c $< -o $@
 

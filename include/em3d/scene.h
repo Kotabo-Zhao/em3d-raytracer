@@ -18,7 +18,7 @@ typedef struct {
 
 extern const Mat3 MAT3[];
 extern const int MAT3_COUNT;
-enum { M_CONCRETE = 0, M_BRICK, M_GLASS, M_METAL, M_WOOD, M_ASPHALT, M_GRASS, M_DRYWALL };
+enum { M_CONCRETE = 0, M_BRICK, M_GLASS, M_METAL, M_WOOD, M_ASPHALT, M_GRASS, M_DRYWALL, M_FOLIAGE, M_HUMAN, M_LAMP };
 
 typedef struct {
     float x0, y0, x1, y1, h;
@@ -72,6 +72,7 @@ void scene_free(Scene *s);
 void scene_generate(Scene *s, SceneMode mode, unsigned seed, float density);
 int  scene_hit(const Scene *s, V3 o, V3 d, float tmax, int skip,
                float *t_out, int *tri_out, V3 *n_out);
+int  scene_occluded(const Scene *s, V3 o, V3 d, float tmax, int skip);
 int  scene_inside(const Scene *s, V3 p);
 
 /* 任意三维几何体与通用网格导入 (自动重建 BVH 加速结构) */
@@ -80,6 +81,10 @@ void scene_add_cylinder(Scene *s, float cx, float cy, float r, float h, int segs
 void scene_add_sphere(Scene *s, float cx, float cy, float cz, float r, int stacks, int slices, int mat);
 void scene_add_cone(Scene *s, float cx, float cy, float r, float h, int segs, int mat);
 int  scene_load_obj(Scene *s, const char *path, int mat, float scale, V3 offset);
+void scene_add_poly_building(Scene *s, float cx, float cy, float r, float h, int sides, int mat);
+void scene_add_tree(Scene *s, float cx, float cy, float scale);
+void scene_add_streetlight(Scene *s, float cx, float cy, float h, float dir_x, float dir_y);
+void scene_add_human(Scene *s, float cx, float cy, float yaw);
 
 #ifdef __cplusplus
 }

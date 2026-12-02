@@ -1143,59 +1143,58 @@ static void draw_studio_ui() {
 
     /* ---------- 1. 顶部极简全局导航: 4 大清晰分区 (零重复、无堆叠浮窗) + 全局仿真控制 ---------- */
     {
-        ImGui::BeginChild("##TopBar", ImVec2(-1, S(42.0f)), true, ImGuiWindowFlags_NoScrollbar);
+        ImGui::BeginChild("##TopBar", ImVec2(-1, S(46.0f)), true, ImGuiWindowFlags_HorizontalScrollbar);
         const char *ws_lbl[4] = {
-            "① 3D 电磁与工作台",
-            "② 10关原理与推导",
+            "① 3D电磁工作台",
+            "② 10关原理推导",
             "③ 实验室与扫频",
             "④ 单子载波审计"
         };
         for (int w = 0; w < 4; w++) {
             bool act = (g_active_workspace == w);
             ImGui::PushStyleColor(ImGuiCol_Button, act ? ImVec4(0.06f, 0.56f, 0.78f, 1.0f) : ImVec4(0.16f, 0.22f, 0.34f, 1.0f));
-            if (ImGui::Button(ws_lbl[w], ImVec2(S(w < 2 ? 142.0f : 122.0f), S(26.0f)))) g_active_workspace = w;
+            if (ImGui::Button(ws_lbl[w], ImVec2(0, S(28.0f)))) g_active_workspace = w;
             ImGui::PopStyleColor();
             ImGui::SameLine();
         }
 
         ImGui::TextDisabled("|"); ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, g_live_sim ? ImVec4(0.86f, 0.30f, 0.22f, 1.0f) : ImVec4(0.06f, 0.62f, 0.42f, 1.0f));
-        if (ImGui::Button(g_live_sim ? "■ 暂停仿真" : "▶ 持续仿真", ImVec2(S(92.0f), S(26.0f)))) {
+        if (ImGui::Button(g_live_sim ? "■ 暂停仿真" : "▶ 持续仿真", ImVec2(0, S(28.0f)))) {
             g_live_sim = !g_live_sim;
             if (g_live_sim && g_live_slots == 0) g_live_accum = 1.0f;
         }
         ImGui::PopStyleColor();
         ImGui::SameLine();
         const char *rates[] = { "1Hz", "2Hz", "5Hz", "10Hz" };
-        ImGui::SetNextItemWidth(S(58.0f));
+        ImGui::SetNextItemWidth(S(62.0f));
         ImGui::Combo("##lrate", &g_live_rate_idx, rates, 4);
         ImGui::SameLine();
         ImGui::Checkbox("联动UE", &g_live_move_ue);
         ImGui::SameLine();
         const char *presets[] = { "场景预设...", "1.强场LOS 256QAM", "2.城市NLOS深衰落", "3.局部4RB强色噪", "4.高铁300km/h多普勒", "5.边缘HARQ-IR救活", "6.Q4定点极限压力" };
-        ImGui::SetNextItemWidth(S(136.0f));
+        ImGui::SetNextItemWidth(S(142.0f));
         if (ImGui::Combo("##tpreset", &g_preset_idx, presets, 7) && g_preset_idx > 0) apply_teaching_preset(g_preset_idx);
         ImGui::SameLine();
         if (g_live_sim) {
             ImGui::TextColored(ImVec4(0.20f, 0.95f, 0.65f, 1.0f), "● LIVE #%d", g_live_slots);
+            ImGui::SameLine();
         }
-
-        float right_x = ImGui::GetContentRegionAvail().x;
-        ImGui::SameLine(ImGui::GetCursorPosX() + std::max(S(6.0f), right_x - S(226.0f)));
-        if (ImGui::Button(g_baseA.valid ? "更新基准A" : "基准A", ImVec2(S(68.0f), S(26.0f)))) {
+        ImGui::TextDisabled("|"); ImGui::SameLine();
+        if (ImGui::Button(g_baseA.valid ? "更新基准A" : "基准A", ImVec2(0, S(28.0f)))) {
             g_baseA.valid = true;
             g_baseA.sinr  = g_nr_ok ? g_nr.post_sinr_db : 0.0;
             g_baseA.nmse  = g_nr_ok ? g_nr.ce_mse_db : 0.0;
             g_baseA.tput  = g_nr_ok ? g_nr.throughput_mbps : 0.0;
         }
         ImGui::SameLine();
-        if (ImGui::Button(g_dark_theme ? "浅色" : "深色", ImVec2(S(46.0f), S(26.0f)))) {
+        if (ImGui::Button(g_dark_theme ? "浅色" : "深色", ImVec2(0, S(28.0f)))) {
             g_dark_theme = !g_dark_theme;
             apply_studio_theme(g_dark_theme);
         }
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.58f, 0.76f, 1.0f));
-        if (ImGui::Button((g_busy || g_nr_busy) ? "计算中..." : "刷新全链路", ImVec2(S(88.0f), S(26.0f)))) {
+        if (ImGui::Button((g_busy || g_nr_busy) ? "计算中..." : "刷新全链路", ImVec2(0, S(28.0f)))) {
             start_sim();
             run_probe_at(g_has_probe ? g_probe.rx : g_rb);
         }
@@ -1265,9 +1264,9 @@ static void draw_studio_ui() {
         ImGui::Columns(1);
         ImGui::EndChild();
 
-        ImGui::BeginChild("##DiagBar", ImVec2(-1, S(30.0f)), true, ImGuiWindowFlags_NoScrollbar);
+        ImGui::BeginChild("##DiagBar", ImVec2(-1, S(36.0f)), true, ImGuiWindowFlags_HorizontalScrollbar);
         draw_auto_diagnosis_inline();
-        ImGui::SameLine(std::max(S(380.0f), ImGui::GetWindowWidth() - S(580.0f)));
+        ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
         if (ImGui::SmallButton(g_ue_anim_play ? "暂停轨迹##ue" : "播放UE轨迹##ue")) g_ue_anim_play = !g_ue_anim_play;
         ImGui::SameLine();
         if (ImGui::SmallButton("故障:无定时同步")) { capture_ghost_h(); g_nrcfg.remove_tau0 = 0; start_nr(); }
@@ -1305,30 +1304,32 @@ static void draw_studio_ui() {
             if (ImGui::Combo("模板", &m, modes, 5) && !busy) { g_sc.mode = (SceneMode)m; regen_scene(false); }
             ImGui::SliderFloat("密度", &g_sc.density, 0.10f, 0.95f, "%.2f");
             ImGui::SliderFloat("边长", &g_sc.size, 80.0f, 500.0f, "%.0f m");
-            if (ImGui::Button("生成地图", ImVec2(S(124), S(24))) && !busy) regen_scene(false);
-            ImGui::SameLine();
-            if (ImGui::Button("随机换图", ImVec2(-1, S(24))) && !busy) regen_scene(true);
-            if (ImGui::Button("保存配置JSON", ImVec2(S(124), S(24)))) save_config_json();
-            ImGui::SameLine();
-            if (ImGui::Button("加载配置JSON", ImVec2(-1, S(24))) && !busy) load_config_json();
-
-            if (ImGui::Button("+圆柱", ImVec2(60, 24)) && !busy) {
-                scene_add_cylinder(&g_sc, g_sc.size * 0.45f, g_sc.size * 0.44f, 9.0f, 28.0f, 24, M_GLASS);
+            ImGui::Columns(2, "##gbtn2", false);
+            if (ImGui::Button("生成地图", ImVec2(-1, S(26))) && !busy) regen_scene(false);
+            ImGui::NextColumn();
+            if (ImGui::Button("随机换图", ImVec2(-1, S(26))) && !busy) regen_scene(true);
+            ImGui::NextColumn();
+            if (ImGui::Button("保存JSON", ImVec2(-1, S(26)))) save_config_json();
+            ImGui::NextColumn();
+            if (ImGui::Button("加载JSON", ImVec2(-1, S(26))) && !busy) load_config_json();
+            ImGui::NextColumn();
+            if (ImGui::Button("+异形多边楼", ImVec2(-1, S(26))) && !busy) {
+                scene_add_poly_building(&g_sc, g_sc.size * 0.48f, g_sc.size * 0.48f, 10.5f, 32.0f, 6, M_GLASS);
                 render_upload(&g_sc); start_sim();
             }
-            ImGui::SameLine();
-            if (ImGui::Button("+球体", ImVec2(60, 24)) && !busy) {
-                scene_add_sphere(&g_sc, g_sc.size * 0.58f, g_sc.size * 0.55f, 10.0f, 10.0f, 12, 18, M_METAL);
+            ImGui::NextColumn();
+            if (ImGui::Button("+圆柱/球体", ImVec2(-1, S(26))) && !busy) {
+                scene_add_cylinder(&g_sc, g_sc.size * 0.42f, g_sc.size * 0.44f, 8.0f, 26.0f, 20, M_GLASS);
                 render_upload(&g_sc); start_sim();
             }
-            ImGui::SameLine();
-            if (ImGui::Button("+棱锥", ImVec2(60, 24)) && !busy) {
-                scene_add_cone(&g_sc, g_sc.size * 0.35f, g_sc.size * 0.62f, 10.0f, 24.0f, 14, M_CONCRETE);
+            ImGui::NextColumn();
+            if (ImGui::Button("+棱锥建筑", ImVec2(-1, S(26))) && !busy) {
+                scene_add_cone(&g_sc, g_sc.size * 0.35f, g_sc.size * 0.62f, 9.0f, 24.0f, 12, M_CONCRETE);
                 render_upload(&g_sc); start_sim();
             }
-            ImGui::SameLine();
+            ImGui::NextColumn();
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.48f, 0.65f, 1.0f));
-            if (ImGui::Button("OBJ", ImVec2(-1, 24)) && !busy) {
+            if (ImGui::Button("导入OBJ网格", ImVec2(-1, S(26))) && !busy) {
                 char fn[MAX_PATH] = {0};
                 OPENFILENAMEA ofn = {};
                 ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = g_hw;
@@ -1341,6 +1342,25 @@ static void draw_studio_ui() {
                 }
             }
             ImGui::PopStyleColor();
+            ImGui::Columns(1);
+
+            /* 街道障碍物一键投放: 植物/路灯/行人 (均带真实介电材质参数) */
+            ImGui::Columns(3, "##prop3", false);
+            if (ImGui::Button("+树木", ImVec2(-1, S(26))) && !busy) {
+                scene_add_tree(&g_sc, g_rb.x + 3.0f, g_rb.y + 2.0f, 1.15f);
+                render_upload(&g_sc); run_probe_at(g_rb); start_sim();
+            }
+            ImGui::NextColumn();
+            if (ImGui::Button("+路灯", ImVec2(-1, S(26))) && !busy) {
+                scene_add_streetlight(&g_sc, g_rb.x - 3.0f, g_rb.y + 2.5f, 6.2f, 1.0f, 0.0f);
+                render_upload(&g_sc); run_probe_at(g_rb); start_sim();
+            }
+            ImGui::NextColumn();
+            if (ImGui::Button("+行人", ImVec2(-1, S(26))) && !busy) {
+                scene_add_human(&g_sc, g_rb.x + 1.5f, g_rb.y - 1.5f, 0.0f);
+                render_upload(&g_sc); run_probe_at(g_rb); start_sim();
+            }
+            ImGui::Columns(1);
         }
 
         if (ImGui::CollapsingHeader("2. 6 种传播机制任意组合", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1375,6 +1395,17 @@ static void draw_studio_ui() {
             if (rx_chg) run_probe_at(v3(rxx, rxy, g_cfg.rx_h));
             ImGui::Separator();
             ImGui::SliderFloat("载频", &g_cfg.freq_ghz, 0.4f, 60.0f, "%.2f GHz");
+            bool rt_ord = false;
+            rt_ord |= ImGui::SliderInt("反射次数", &g_cfg.max_ref, 0, 6);
+            rt_ord |= ImGui::SliderInt("透射次数", &g_cfg.max_trans, 0, 3);
+            rt_ord |= ImGui::SliderInt("绕射次数", &g_cfg.max_diff, 0, 2);
+            if (rt_ord) {
+                g_cfg.diffraction = (g_cfg.max_diff > 0) ? 1 : 0;
+                g_p_diff = (g_cfg.max_diff > 0);
+                sync_prop_mask();
+                run_probe_at(g_has_probe ? g_probe.rx : g_rb);
+                start_sim();
+            }
             ImGui::SliderInt("射线数", &g_cfg.nrays, 1000, 40000);
             const char *pols[] = { "TE 垂直极化", "TM 水平极化" };
             ImGui::Combo("极化", &g_cfg.pol, pols, 2);
@@ -1437,38 +1468,37 @@ static void draw_studio_ui() {
             float vp_panel_h = avail_h * 0.58f;
             ImGui::BeginChild("##3DPanel", ImVec2(-1, vp_panel_h), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             {
-                /* 3D 视口快捷栏 */
-                const char *mnames[5] = { "CBD", "随机", "室内", "校园", "曲面" };
+                /* 3D 视口快捷栏 (分两行自适应宽度，彻底杜绝按键压扁/截断) */
+                const char *mnames[5] = { "CBD都市", "随机", "室内", "校园", "曲面" };
                 for (int i = 0; i < 5; i++) {
                     if (i > 0) ImGui::SameLine();
                     bool cur = ((int)g_sc.mode == i);
                     if (cur) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.56f, 0.74f, 1.0f));
-                    if (ImGui::Button(mnames[i], ImVec2(48, 22)) && !busy) { g_sc.mode = (SceneMode)i; regen_scene(false); }
+                    if (ImGui::Button(mnames[i], ImVec2(0, S(26.0f))) && !busy) { g_sc.mode = (SceneMode)i; regen_scene(false); }
                     if (cur) ImGui::PopStyleColor();
                 }
                 ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
-                const char *cmodes[3] = { "视角", "放TX", "放RX" };
+                const char *cmodes[3] = { "旋转视角", "点击放TX", "点击放RX" };
                 for (int i = 0; i < 3; i++) {
                     if (i > 0) ImGui::SameLine();
                     bool on = (g_vp_click_mode == i);
                     if (on) ImGui::PushStyleColor(ImGuiCol_Button, i == 1 ? ImVec4(0.85f, 0.48f, 0.04f, 1.0f) : ImVec4(0.06f, 0.62f, 0.56f, 1.0f));
-                    if (ImGui::Button(cmodes[i], ImVec2(44, 22))) g_vp_click_mode = i;
+                    if (ImGui::Button(cmodes[i], ImVec2(0, S(26.0f)))) g_vp_click_mode = i;
                     if (on) ImGui::PopStyleColor();
                 }
-                ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
-                if (ImGui::Button("3D", ImVec2(32, 22))) reset_cam();
+                /* 第二行: 相机视角 + 射线筛选 + 多站 SINR */
+                if (ImGui::Button("3D复位", ImVec2(0, S(26.0f)))) reset_cam();
                 ImGui::SameLine();
-                if (ImGui::Button("顶视", ImVec2(42, 22))) { g_cam.pitch = 1.48f; g_cam.yaw = 0.0f; g_cam.dist = g_sc.size * 1.18f; }
+                if (ImGui::Button("顶视", ImVec2(0, S(26.0f)))) { g_cam.pitch = 1.48f; g_cam.yaw = 0.0f; g_cam.dist = g_sc.size * 1.18f; }
                 ImGui::SameLine();
-                if (ImGui::Button(g_ib ? "SINR中" : "多站SINR", ImVec2(S(68), S(22))) && !g_ib) { start_sinr(); g_sinr_heat = true; }
+                if (ImGui::Button(g_ib ? "SINR计算中" : "多站SINR", ImVec2(0, S(26.0f))) && !g_ib) { start_sinr(); g_sinr_heat = true; }
                 ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
                 ImGui::PushStyleColor(ImGuiCol_Button, g_only_rx_rays ? ImVec4(0.06f, 0.62f, 0.45f, 1.0f) : ImVec4(0.14f, 0.18f, 0.26f, 1.0f));
-                if (ImGui::Button(g_only_rx_rays ? "仅TX→RX" : "全场景射线", ImVec2(S(78), S(22)))) g_only_rx_rays = !g_only_rx_rays;
+                if (ImGui::Button(g_only_rx_rays ? "仅看TX→RX到达径" : "全场景射线", ImVec2(0, S(26.0f)))) g_only_rx_rays = !g_only_rx_rays;
                 ImGui::PopStyleColor();
-                help_tip("切换「仅筛选发射机 TX 到接收机 RX 之间的真实到达多径」与「全场景所有发射射线」");
                 ImGui::SameLine();
                 ImGui::PushStyleColor(ImGuiCol_Button, g_show_path_lbl ? ImVec4(0.10f, 0.46f, 0.64f, 1.0f) : ImVec4(0.14f, 0.18f, 0.26f, 1.0f));
-                if (ImGui::Button("路径标注", ImVec2(S(64), S(22)))) g_show_path_lbl = !g_show_path_lbl;
+                if (ImGui::Button("路径标注", ImVec2(0, S(26.0f)))) g_show_path_lbl = !g_show_path_lbl;
                 ImGui::PopStyleColor();
 
                 ImVec2 vpos = ImGui::GetCursorScreenPos();
@@ -2348,7 +2378,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     g_cfg.freq_ghz = 3.5f; g_cfg.tx_dbm = 23.0f; g_cfg.nrays = 6000;
     g_cfg.max_ref = 2; g_cfg.max_trans = 1; g_cfg.coherent = 1;
     g_cfg.capture = 1.0f; g_cfg.thresh_db = -140.0f; g_cfg.rx_h = 1.5f;
-    g_cfg.diffraction = 1; g_cfg.prop_mask = RT3_PROP_ALL;
+    g_cfg.diffraction = 1; g_cfg.max_diff = 1; g_cfg.prop_mask = RT3_PROP_ALL;
 
     g_view.show_rays = 1; g_view.show_heat = 1; g_view.show_grid = 1;
     g_view.show_edges = 1; g_view.shadows = 1; g_view.sun_az = 0.85f;

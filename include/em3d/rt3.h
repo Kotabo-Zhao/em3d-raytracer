@@ -33,7 +33,8 @@ typedef struct {
     float capture;        /* 接收管半径系数, 1.0 为能量守恒 */
     float thresh_db;      /* 幅度剪枝门限 */
     float rx_h;           /* 接收点离地高度 m */
-    int   diffraction;    /* 1 = 启用 ITU-R P.526 单刃绕射 (非 UTD) */
+    int   diffraction;    /* 1 = 启用绕射 (兼容旧调用; 若 max_diff>0 以 max_diff 为准) */
+    int   max_diff;       /* 绕射次数 (0=关, 1=单刃UTD/费马绕射, 2=双刃级联绕射) */
     unsigned prop_mask;   /* 传播机制自由组合掩码 (0 = RT3_PROP_ALL) */
 } Rt3Cfg;
 

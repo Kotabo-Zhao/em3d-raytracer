@@ -266,6 +266,7 @@ static const char *FS_MESH =
     "  col += env * Fe * (1.0 - rough * 0.65) * ao;\n"
     /* --- Fresnel 边缘光 + 窗户自发光 --- */
     "  col += uSkyCol * pow(1.0 - NdV, 4.0) * 0.30 * (0.25 + 0.75 * metal);\n"
+    "  if (alb.r > 0.92 && alb.g > 0.80 && alb.b < 0.65 && rough < 0.20) emiss += vec3(2.4, 1.85, 0.85);\n"
     "  col += emiss;\n"
     /* --- 地面程序化网格 --- */
     "  float gnd = step(vW.z, 0.06) * step(0.75, N.z);\n"

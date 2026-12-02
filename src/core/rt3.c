@@ -628,24 +628,53 @@ static void compute_stats(Rt3 *r) {
 #define DIFF_MAXHIT  16        /* LOS 遮挡命中点最多行走数 */
 #define DIFF_OFF     1e-3      /* 绕射点自交排除偏移 (m) */
 
-/* 从 Scene 提取候选边: 每栋楼 4 条屋顶水平边 + 4 条竖直墙角边 */
+/* 从任意三维三角网格自动提取二面角锐棱 (支持任意异形建筑/坡屋顶/多边形塔楼/导入OBJ) */
+static int v3_near(V3 a, V3 b) {
+    return fabsf(a.x - b.x) < 1e-2f && fabsf(a.y - b.y) < 1e-2f && fabsf(a.z - b.z) < 1e-2f;
+}
+
 static DiffEdge *diff_edges(const Scene *sc, int *nout) {
     *nout = 0;
-    if (!sc || sc->nbld <= 0) return NULL;
-    int cap = sc->nbld * 8;
+    if (!sc || sc->ntri <= 0) return NULL;
+    int cap = sc->nbld * 8 + 1024;
     DiffEdge *e = (DiffEdge *)malloc((size_t)cap * sizeof(DiffEdge));
     if (!e) return NULL;
     int n = 0;
-    for (int i = 0; i < sc->nbld; i++) {
+    /* 1) 先提取规则建筑屋顶与竖直墙角 (保底兼容并保持快速) */
+    for (int i = 0; i < sc->nbld && n + 8 <= cap; i++) {
         const Bld3 *b = &sc->bld[i];
         float x0 = b->x0, y0 = b->y0, x1 = b->x1, y1 = b->y1, h = b->h;
         V3 c[4] = { v3(x0,y0,h), v3(x1,y0,h), v3(x1,y1,h), v3(x0,y1,h) };
         V3 g[4] = { v3(x0,y0,0), v3(x1,y0,0), v3(x1,y1,0), v3(x0,y1,0) };
         for (int k = 0; k < 4; k++) {
-            e[n].a = c[k]; e[n].b = c[(k + 1) & 3];   /* 屋顶周边 */
+            e[n].a = c[k]; e[n].b = c[(k + 1) & 3];
             e[n].len = ln(sb(e[n].b, e[n].a)); e[n].bld = i; e[n].vert = 0; n++;
-            e[n].a = g[k]; e[n].b = c[k];             /* 竖直墙角 */
+            e[n].a = g[k]; e[n].b = c[k];
             e[n].len = ln(sb(e[n].b, e[n].a)); e[n].bld = i; e[n].vert = 1; n++;
+        }
+    }
+    /* 2) 自动扫描任意三角网格补充屋脊/斜面/异形多边形锐棱 (长度 >= 1.5m 且离地 > 0.3m) */
+    int max_extra = 256, added = 0;
+    int step = sc->ntri > 1200 ? (sc->ntri / 1200) : 1;
+    for (int i = 0; i < sc->ntri && n < cap && added < max_extra; i += step) {
+        const Tri *t = &sc->tri[i];
+        if (t->bld < 0) continue; /* 忽略地面和微小路边装饰 */
+        /* 仅对非纯轴对齐面 (坡屋顶/多边形/圆柱/OBJ) 补充提取真实三角锐棱 */
+        if (fabsf(t->n[0]) > 0.995f || fabsf(t->n[1]) > 0.995f || fabsf(t->n[2]) > 0.995f) continue;
+        V3 v[3] = { v3(t->p[0],t->p[1],t->p[2]), v3(t->p[3],t->p[4],t->p[5]), v3(t->p[6],t->p[7],t->p[8]) };
+        for (int k = 0; k < 3 && n < cap && added < max_extra; k++) {
+            V3 a = v[k], b = v[(k + 1) % 3];
+            if (a.z < 0.3f && b.z < 0.3f) continue;
+            float L = ln(sb(b, a));
+            if (L < 1.5f) continue;
+            int dup = 0;
+            for (int m = (n > 64 ? n - 64 : 0); m < n; m++) {
+                if ((v3_near(e[m].a, a) && v3_near(e[m].b, b)) || (v3_near(e[m].a, b) && v3_near(e[m].b, a))) { dup = 1; break; }
+            }
+            if (dup) continue;
+            e[n].a = a; e[n].b = b; e[n].len = L; e[n].bld = t->bld;
+            e[n].vert = (fabsf(a.x - b.x) < 0.1f && fabsf(a.y - b.y) < 0.1f) ? 1 : 0;
+            n++; added++;
         }
     }
     *nout = n;
@@ -906,7 +935,8 @@ void rt3_run(Rt3 *r, em3d_atomic_int *cancel) {
     }
 
     /* ---- 绕射设置: 开关开启且接收点数 <= 4096 时启用 (大网格跳过以控开销) ---- */
-    r->diff_on = r->cfg.diffraction && nrx <= 4096 && r->ccap;
+    int eff_md = (r->cfg.max_diff > 0) ? r->cfg.max_diff : (r->cfg.diffraction ? 1 : 0);
+    r->diff_on = (eff_md > 0) && nrx <= 4096 && r->ccap;
     r->dedge = NULL; r->ndedge = 0;
     if (r->diff_on) {
         r->dedge = diff_edges(r->sc, &r->ndedge);
@@ -1269,7 +1299,8 @@ void rt3_probe(const Scene *sc, const Rt3Cfg *cfg, V3 rx, PathList *out) {
     PathRec dp[DIFF_MAXPATH];
     int nd = 0;
     unsigned eff_pm = rt3_eff_mask(cfg);
-    if (cfg->diffraction && (eff_pm & RT3_PROP_DIFF)) {
+    int eff_md = (cfg->max_diff > 0) ? cfg->max_diff : (cfg->diffraction ? 1 : 0);
+    if (eff_md > 0 && (eff_pm & RT3_PROP_DIFF)) {
         int ne = 0;
         DiffEdge *edges = diff_edges(sc, &ne);
         if (edges) {

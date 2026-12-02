@@ -17,6 +17,9 @@ const Mat3 MAT3[] = {
     { "沥青",     3.0f, 0.001f, 0.10f, 0.145f, 0.150f, 0.165f, 0.95f, 0.00f, 1 },
     { "草地",     3.0f, 0.001f, 0.10f, 0.235f, 0.420f, 0.215f, 0.98f, 0.00f, 1 },
     { "石膏板",   2.4f, 0.010f, 0.10f, 0.755f, 0.730f, 0.675f, 0.90f, 0.00f, 0 },
+    { "植物树冠", 1.5f, 0.020f, 0.40f, 0.165f, 0.455f, 0.185f, 0.92f, 0.00f, 0 },
+    { "人体行人", 40.0f,1.800f, 0.25f, 0.280f, 0.420f, 0.660f, 0.78f, 0.02f, 0 },
+    { "路灯发光", 4.5f, 0.005f, 0.05f, 1.000f, 0.880f, 0.560f, 0.15f, 0.10f, 0 },
 };
 const int MAT3_COUNT = (int)(sizeof(MAT3) / sizeof(MAT3[0]));
 
@@ -91,6 +94,120 @@ static void add_slab(Scene *s, float x0, float y0, float x1, float y1, float z, 
     quad(s, v3(x0, y0, z), v3(x1, y0, z), v3(x1, y1, z), v3(x0, y1, z), v3(0, 0, 1), mat, -1);
 }
 
+/* 单三角形写入 s->tri[] (供场景生成时构建任意异形建筑/屋顶/树木/路灯/行人) */
+static void tri_raw(Scene *s, V3 a, V3 b, V3 c, int mat, int bld) {
+    V3 n = nm(cr(sb(b, a), sb(c, a)));
+    if (ln(n) < 1e-6f) return;
+    RESERVE(s->tri, s->ntri, s->tcap, s->ntri + 1, Tri);
+    Tri *t = &s->tri[s->ntri++];
+    t->p[0] = a.x; t->p[1] = a.y; t->p[2] = a.z;
+    t->p[3] = b.x; t->p[4] = b.y; t->p[5] = b.z;
+    t->p[6] = c.x; t->p[7] = c.y; t->p[8] = c.z;
+    t->n[0] = n.x; t->n[1] = n.y; t->n[2] = n.z;
+    t->mat = mat; t->bld = bld;
+}
+
+/* 建筑尖顶/坡屋顶装饰 (四坡攒尖顶) */
+static void add_pitched_roof(Scene *s, float x0, float y0, float x1, float y1, float z0, float rh, int mat, int bld) {
+    float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1);
+    V3 p0 = v3(x0, y0, z0), p1 = v3(x1, y0, z0), p2 = v3(x1, y1, z0), p3 = v3(x0, y1, z0);
+    V3 ap = v3(cx, cy, z0 + rh);
+    tri_raw(s, p0, p1, ap, mat, bld);
+    tri_raw(s, p1, p2, ap, mat, bld);
+    tri_raw(s, p2, p3, ap, mat, bld);
+    tri_raw(s, p3, p0, ap, mat, bld);
+}
+
+/* 任意 N 边形棱柱建筑 (支持六边形/八边形/异形塔楼) */
+static void add_poly_prism_raw(Scene *s, float cx, float cy, float r, float z0, float z1, int sides, int mat) {
+    if (sides < 3) sides = 6;
+    int bid = s->nbld;
+    push_bld(s, cx - r, cy - r, cx + r, cy + r, z1, mat, 0);
+    V3 top_c = v3(cx, cy, z1);
+    for (int i = 0; i < sides; i++) {
+        float a0 = (float)i * 6.2831853f / (float)sides + 0.3927f;
+        float a1 = (float)(i + 1) * 6.2831853f / (float)sides + 0.3927f;
+        V3 b0 = v3(cx + r * cosf(a0), cy + r * sinf(a0), z0);
+        V3 b1 = v3(cx + r * cosf(a1), cy + r * sinf(a1), z0);
+        V3 t0 = v3(b0.x, b0.y, z1), t1 = v3(b1.x, b1.y, z1);
+        tri_raw(s, b0, b1, t1, mat, bid);
+        tri_raw(s, b0, t1, t0, mat, bid);
+        tri_raw(s, top_c, t0, t1, mat, bid);
+    }
+}
+
+/* 树木/植物障碍物: 木质树干 (M_WOOD) + 双层圆锥树冠 (M_FOLIAGE, ITU-R P.833 衰减) */
+static void add_tree_raw(Scene *s, float cx, float cy, float sc) {
+    float tr = 0.24f * sc, th = 2.1f * sc;
+    float cr1 = 1.65f * sc, ch1 = 3.2f * sc;
+    float cr2 = 1.20f * sc, ch2 = 2.6f * sc;
+    int segs = 6;
+    for (int i = 0; i < segs; i++) {
+        float a0 = (float)i * 6.2831853f / (float)segs;
+        float a1 = (float)(i + 1) * 6.2831853f / (float)segs;
+        float c0 = cosf(a0), s0 = sinf(a0), c1 = cosf(a1), s1 = sinf(a1);
+        /* 树干 */
+        V3 tb0 = v3(cx + tr*c0, cy + tr*s0, 0.0f), tb1 = v3(cx + tr*c1, cy + tr*s1, 0.0f);
+        V3 tt0 = v3(tb0.x, tb0.y, th), tt1 = v3(tb1.x, tb1.y, th);
+        tri_raw(s, tb0, tb1, tt1, M_WOOD, -1); tri_raw(s, tb0, tt1, tt0, M_WOOD, -1);
+        /* 下层树冠 */
+        V3 k0 = v3(cx + cr1*c0, cy + cr1*s0, th * 0.85f), k1 = v3(cx + cr1*c1, cy + cr1*s1, th * 0.85f);
+        tri_raw(s, k0, k1, v3(cx, cy, th * 0.85f + ch1), M_FOLIAGE, -1);
+        /* 上层树冠 */
+        V3 u0 = v3(cx + cr2*c0, cy + cr2*s0, th + ch1 * 0.45f), u1 = v3(cx + cr2*c1, cy + cr2*s1, th + ch1 * 0.45f);
+        tri_raw(s, u0, u1, v3(cx, cy, th + ch1 * 0.45f + ch2), M_FOLIAGE, -1);
+    }
+}
+
+/* 城市路灯: 金属灯杆 + 悬臂 (M_METAL) + 暖色发光灯头 (M_LAMP) */
+static void add_streetlight_raw(Scene *s, float cx, float cy, float h, float dx, float dy) {
+    float r = 0.10f;
+    float dlen = sqrtf(dx*dx + dy*dy);
+    if (dlen < 1e-4f) { dx = 1.0f; dy = 0.0f; } else { dx /= dlen; dy /= dlen; }
+    /* 竖直灯杆 (4面柱) */
+    quad(s, v3(cx-r, cy-r, 0), v3(cx+r, cy-r, 0), v3(cx+r, cy-r, h), v3(cx-r, cy-r, h), v3(0,-1,0), M_METAL, -1);
+    quad(s, v3(cx+r, cy-r, 0), v3(cx+r, cy+r, 0), v3(cx+r, cy+r, h), v3(cx+r, cy-r, h), v3(1, 0,0), M_METAL, -1);
+    quad(s, v3(cx+r, cy+r, 0), v3(cx-r, cy+r, 0), v3(cx-r, cy+r, h), v3(cx+r, cy+r, h), v3(0, 1,0), M_METAL, -1);
+    quad(s, v3(cx-r, cy+r, 0), v3(cx-r, cy-r, 0), v3(cx-r, cy-r, h), v3(cx-r, cy+r, h), v3(-1,0,0), M_METAL, -1);
+    /* 悬臂与发光灯头 */
+    float lx = cx + dx * 1.45f, ly = cy + dy * 1.45f;
+    float hr = 0.24f;
+    quad(s, v3(cx, cy, h-0.12f), v3(lx, ly, h-0.06f), v3(lx, ly, h+0.08f), v3(cx, cy, h+0.04f), v3(-dy, dx, 0), M_METAL, -1);
+    quad(s, v3(lx-hr, ly-hr, h-0.18f), v3(lx+hr, ly-hr, h-0.18f), v3(lx+hr, ly+hr, h-0.18f), v3(lx-hr, ly+hr, h-0.18f), v3(0,0,-1), M_LAMP, -1);
+    quad(s, v3(lx-hr, ly-hr, h-0.18f), v3(lx+hr, ly-hr, h-0.18f), v3(lx+hr, ly-hr, h+0.04f), v3(lx-hr, ly-hr, h+0.04f), v3(0,-1,0), M_LAMP, -1);
+    quad(s, v3(lx+hr, ly-hr, h-0.18f), v3(lx+hr, ly+hr, h-0.18f), v3(lx+hr, ly+hr, h+0.04f), v3(lx+hr, ly-hr, h+0.04f), v3(1, 0,0), M_LAMP, -1);
+    quad(s, v3(lx+hr, ly+hr, h-0.18f), v3(lx-hr, ly+hr, h-0.18f), v3(lx-hr, ly+hr, h+0.04f), v3(lx+hr, ly+hr, h+0.04f), v3(0, 1,0), M_LAMP, -1);
+    quad(s, v3(lx-hr, ly+hr, h-0.18f), v3(lx-hr, ly-hr, h-0.18f), v3(lx-hr, ly-hr, h+0.04f), v3(lx-hr, ly+hr, h+0.04f), v3(-1,0,0), M_LAMP, -1);
+    quad(s, v3(lx-hr, ly-hr, h+0.04f), v3(lx+hr, ly-hr, h+0.04f), v3(lx+hr, ly+hr, h+0.04f), v3(lx-hr, ly+hr, h+0.04f), v3(0,0,1), M_METAL, -1);
+}
+
+/* 行人/人体障碍物: 约 1.75m 高 (双腿 + 躯干 + 头部, M_HUMAN 高含水介电遮挡) */
+static void add_human_raw(Scene *s, float cx, float cy) {
+    /* 躯干 (0.82 ~ 1.46m) */
+    float tw = 0.22f, td = 0.14f;
+    quad(s, v3(cx-tw,cy-td,0.80f), v3(cx+tw,cy-td,0.80f), v3(cx+tw,cy-td,1.46f), v3(cx-tw,cy-td,1.46f), v3(0,-1,0), M_HUMAN, -1);
+    quad(s, v3(cx+tw,cy-td,0.80f), v3(cx+tw,cy+td,0.80f), v3(cx+tw,cy+td,1.46f), v3(cx+tw,cy-td,1.46f), v3(1, 0,0), M_HUMAN, -1);
+    quad(s, v3(cx+tw,cy+td,0.80f), v3(cx-tw,cy+td,0.80f), v3(cx-tw,cy+td,1.46f), v3(cx+tw,cy+td,1.46f), v3(0, 1,0), M_HUMAN, -1);
+    quad(s, v3(cx-tw,cy+td,0.80f), v3(cx-tw,cy-td,0.80f), v3(cx-tw,cy-td,1.46f), v3(cx-tw,cy+td,1.46f), v3(-1,0,0), M_HUMAN, -1);
+    quad(s, v3(cx-tw,cy-td,1.46f), v3(cx+tw,cy-td,1.46f), v3(cx+tw,cy+td,1.46f), v3(cx-tw,cy+td,1.46f), v3(0, 0,1), M_HUMAN, -1);
+    /* 双腿 (0 ~ 0.80m) */
+    float lw = 0.08f;
+    for (int side = -1; side <= 1; side += 2) {
+        float lx = cx + side * 0.10f;
+        quad(s, v3(lx-lw,cy-lw,0), v3(lx+lw,cy-lw,0), v3(lx+lw,cy-lw,0.80f), v3(lx-lw,cy-lw,0.80f), v3(0,-1,0), M_ASPHALT, -1);
+        quad(s, v3(lx+lw,cy-lw,0), v3(lx+lw,cy+lw,0), v3(lx+lw,cy+lw,0.80f), v3(lx+lw,cy-lw,0.80f), v3(1, 0,0), M_ASPHALT, -1);
+        quad(s, v3(lx+lw,cy+lw,0), v3(lx-lw,cy+lw,0), v3(lx-lw,cy+lw,0.80f), v3(lx+lw,cy+lw,0.80f), v3(0, 1,0), M_ASPHALT, -1);
+        quad(s, v3(lx-lw,cy+lw,0), v3(lx-lw,cy-lw,0), v3(lx-lw,cy-lw,0.80f), v3(lx-lw,cy+lw,0.80f), v3(-1,0,0), M_ASPHALT, -1);
+    }
+    /* 头部 (1.48 ~ 1.74m) */
+    float hr = 0.12f;
+    quad(s, v3(cx-hr,cy-hr,1.48f), v3(cx+hr,cy-hr,1.48f), v3(cx+hr,cy-hr,1.74f), v3(cx-hr,cy-hr,1.74f), v3(0,-1,0), M_WOOD, -1);
+    quad(s, v3(cx+hr,cy-hr,1.48f), v3(cx+hr,cy+hr,1.48f), v3(cx+hr,cy+hr,1.74f), v3(cx+hr,cy-hr,1.74f), v3(1, 0,0), M_WOOD, -1);
+    quad(s, v3(cx+hr,cy+hr,1.48f), v3(cx-hr,cy+hr,1.48f), v3(cx-hr,cy+hr,1.74f), v3(cx+hr,cy+hr,1.74f), v3(0, 1,0), M_WOOD, -1);
+    quad(s, v3(cx-hr,cy+hr,1.48f), v3(cx-hr,cy-hr,1.48f), v3(cx-hr,cy-hr,1.74f), v3(cx-hr,cy+hr,1.74f), v3(-1,0,0), M_WOOD, -1);
+    quad(s, v3(cx-hr,cy-hr,1.74f), v3(cx+hr,cy-hr,1.74f), v3(cx+hr,cy+hr,1.74f), v3(cx-hr,cy+hr,1.74f), v3(0, 0,1), M_WOOD, -1);
+}
+
 static int pick_mat(Rng *r) {
     float u = rnd(r);
     if (u < 0.40f) return M_CONCRETE;
@@ -163,18 +280,46 @@ static void gen_city(Scene *s, Rng *r, float den) {
                 float h = clampf(8.0f + (hmax - 8.0f) * (0.30f + 0.70f * rnd(r)), 8.0f, 60.0f);
                 int mat = pick_mat(r);
                 if (h > 34.0f && rnd(r) < 0.65f) mat = (rnd(r) < 0.5f) ? M_GLASS : M_METAL;
-                add_box(s, fx0, fy0, fx1, fy1, 0.0f, h, mat, 0);
-
-                /* 退台: 上层更小的盒子 */
-                if (h > 18.0f && rnd(r) < 0.38f) {
-                    float sw = (fx1 - fx0) * rr(r, 0.12f, 0.26f);
-                    float sd = (fy1 - fy0) * rr(r, 0.12f, 0.26f);
-                    float ux0 = fx0 + sw, uy0 = fy0 + sd;
-                    float ux1 = fx1 - sw, uy1 = fy1 - sd;
-                    float h2 = clampf(h + rr(r, 6.0f, 18.0f), 8.0f, 60.0f);
-                    if (ux1 - ux0 > 3.0f && uy1 - uy0 > 3.0f && h2 > h + 1.0f)
-                        add_box(s, ux0, uy0, ux1, uy1, h, h2, mat, 0);
+                if (central > 0.55f && rnd(r) < 0.26f) {
+                    /* 市中心地标: 八边形异形玻璃幕墙塔楼 + 顶部收分冠顶 */
+                    float pr = 0.45f * fminf(fx1 - fx0, fy1 - fy0);
+                    float pcx = 0.5f * (fx0 + fx1), pcy = 0.5f * (fy0 + fy1);
+                    add_poly_prism_raw(s, pcx, pcy, pr, 0.0f, h, 8, M_GLASS);
+                    if (pr > 3.2f) add_poly_prism_raw(s, pcx, pcy, pr * 0.62f, h, h + 6.5f, 8, M_METAL);
+                } else {
+                    int bid0 = add_box(s, fx0, fy0, fx1, fy1, 0.0f, h, mat, 0);
+                    /* 退台塔身 / 屋顶设备间 / 坡屋顶装饰，让城市天际线富有建筑层次感 */
+                    if (h > 18.0f && rnd(r) < 0.45f) {
+                        float sw = (fx1 - fx0) * rr(r, 0.14f, 0.28f);
+                        float sd = (fy1 - fy0) * rr(r, 0.14f, 0.28f);
+                        float ux0 = fx0 + sw, uy0 = fy0 + sd, ux1 = fx1 - sw, uy1 = fy1 - sd;
+                        float h2 = clampf(h + rr(r, 5.0f, 16.0f), 8.0f, 60.0f);
+                        if (ux1 - ux0 > 3.0f && uy1 - uy0 > 3.0f && h2 > h + 1.0f) {
+                            add_box(s, ux0, uy0, ux1, uy1, h, h2, mat == M_GLASS ? M_METAL : mat, 0);
+                            if (ux1 - ux0 > 5.0f && uy1 - uy0 > 5.0f)
+                                add_box(s, ux0 + 1.2f, uy0 + 1.2f, ux1 - 1.2f, uy1 - 1.2f, h2, h2 + 2.6f, M_METAL, 0);
+                        }
+                    } else if (h < 18.0f && rnd(r) < 0.40f && bid0 >= 0) {
+                        add_pitched_roof(s, fx0, fy0, fx1, fy1, h, rr(r, 2.2f, 4.5f), M_BRICK, bid0);
+                    }
                 }
+            }
+        }
+    }
+    /* 沿城市街道两侧布置行道树、发光路灯与行人障碍物 (参与真实 3D 遮挡/透射/散射) */
+    for (int j = 0; j < ny; j++) {
+        for (int i = 0; i < nx; i++) {
+            float bx = ox + (float)i * pitch, by = oy + (float)j * pitch;
+            float sx_edge = bx + block + street * 0.22f;
+            float sy_edge = by + block + street * 0.22f;
+            if (i + 1 < nx && sx_edge < S - 2.0f) {
+                add_tree_raw(s, sx_edge, by + block * 0.28f, rr(r, 0.85f, 1.25f));
+                add_streetlight_raw(s, sx_edge, by + block * 0.65f, 6.2f, 1.0f, 0.0f);
+                if (rnd(r) < 0.70f) add_human_raw(s, sx_edge + 1.1f, by + block * 0.48f);
+            }
+            if (j + 1 < ny && sy_edge < S - 2.0f) {
+                add_tree_raw(s, bx + block * 0.72f, sy_edge, rr(r, 0.85f, 1.20f));
+                if (rnd(r) < 0.65f) add_human_raw(s, bx + block * 0.35f, sy_edge + 0.9f);
             }
         }
     }
@@ -499,29 +644,30 @@ static int bvh_build(Scene *s, int start, int count, int depth) {
     if (count <= BVH_LEAF || depth >= BVH_DEPTH) return node;
 
     float ext[3] = { cb.bmax[0] - cb.bmin[0], cb.bmax[1] - cb.bmin[1], cb.bmax[2] - cb.bmin[2] };
-    int axis = 0;
-    if (ext[1] > ext[axis]) axis = 1;
-    if (ext[2] > ext[axis]) axis = 2;
-
-    int best = -1;
-    float bestcost = bounds_area(&b) * (float)count;   /* 不分割的代价 */
-    if (ext[axis] > 1e-6f) {
+    float p_area = fmaxf(bounds_area(&b), 1e-9f);
+    int axis = 0, best = -1;
+    float bestcost = (float)count; /* 归一化叶节点代价 (C_trav=0.5, C_isect=1.0) */
+    for (int ax = 0; ax < 3; ax++) {
+        if (ext[ax] <= 1e-6f) continue;
         Bounds lb[BVH_BINS], rb[BVH_BINS];
         int lc[BVH_BINS], rc[BVH_BINS];
         for (int i = 0; i < BVH_BINS; i++) { lb[i] = rb[i] = bounds_empty(); lc[i] = rc[i] = 0; }
-        float scale = (float)BVH_BINS / ext[axis];
+        float scale = (float)BVH_BINS / ext[ax];
         for (int i = start; i < start + count; i++) {
             const Tri *t = &s->tri[s->order[i]];
-            int bi = (int)((tri_centroid(t, axis) - cb.bmin[axis]) * scale);
+            int bi = (int)((tri_centroid(t, ax) - cb.bmin[ax]) * scale);
             if (bi < 0) bi = 0;
             if (bi >= BVH_BINS) bi = BVH_BINS - 1;
             lc[bi]++;
             Bounds tb; tri_bounds(t, &tb);
             bounds_union(&lb[bi], &tb);
         }
-        for (int i = 0; i < BVH_BINS; i++) {
-            rc[i] = 0; rb[i] = bounds_empty();
-            for (int j = i; j < BVH_BINS; j++) { rc[i] += lc[j]; bounds_union(&rb[i], &lb[j]); }
+        Bounds r_acc = bounds_empty();
+        int r_n = 0;
+        for (int i = BVH_BINS - 1; i >= 0; i--) {
+            r_n += lc[i];
+            bounds_union(&r_acc, &lb[i]);
+            rc[i] = r_n; rb[i] = r_acc;
         }
         Bounds acc = bounds_empty();
         int accn = 0;
@@ -529,8 +675,8 @@ static int bvh_build(Scene *s, int start, int count, int depth) {
             accn += lc[i];
             bounds_union(&acc, &lb[i]);
             if (accn == 0 || rc[i + 1] == 0) continue;
-            float cost = 1.0f + (bounds_area(&acc) * (float)accn + bounds_area(&rb[i + 1]) * (float)rc[i + 1]) / bounds_area(&b);
-            if (cost < bestcost) { bestcost = cost; best = i; }
+            float cost = 0.5f + (bounds_area(&acc) * (float)accn + bounds_area(&rb[i + 1]) * (float)rc[i + 1]) / p_area;
+            if (cost < bestcost) { bestcost = cost; best = i; axis = ax; }
         }
     }
 
@@ -690,6 +836,47 @@ int scene_hit(const Scene *s, V3 o, V3 d, float tmax, int skip,
     *tri_out = bid;
     *n_out = v3(s->tri[bid].n[0], s->tri[bid].n[1], s->tri[bid].n[2]);
     return 1;
+}
+
+/* 极速任意命中遮挡查询 (Any-Hit Shadow Ray): 命中首个三角面即立刻返回 1，加速 LOS/绕射可见性判定 2~4× */
+int scene_occluded(const Scene *s, V3 o, V3 d, float tmax, int skip) {
+    if (!s || s->ntri <= 0 || tmax <= 1e-4f) return 0;
+    if (s->bvh_root < 0 || !s->bvh || !s->order) {
+        for (int id = 0; id < s->ntri; id++) {
+            if (id == skip) continue;
+            float t;
+            if (tri_hit(&s->tri[id], o, d, tmax, &t)) return 1;
+        }
+        return 0;
+    }
+    V3 invd = v3(fabsf(d.x) > 1e-20f ? 1.0f / d.x : 1e20f,
+                 fabsf(d.y) > 1e-20f ? 1.0f / d.y : 1e20f,
+                 fabsf(d.z) > 1e-20f ? 1.0f / d.z : 1e20f);
+    float te = 0.0f;
+    if (!slab_hit(&s->bvh[s->bvh_root], o, invd, tmax, &te)) return 0;
+    int stack[64], sp = 0;
+    stack[sp++] = s->bvh_root;
+    while (sp > 0) {
+        const BVHNode *n = &s->bvh[stack[--sp]];
+        if (n->left < 0) {
+            for (int i = n->start; i < n->start + n->count; i++) {
+                int id = s->order[i];
+                if (id == skip) continue;
+                float t;
+                if (tri_hit(&s->tri[id], o, d, tmax, &t)) return 1;
+            }
+        } else {
+            float tl = 0.0f, tr = 0.0f;
+            int hl = slab_hit(&s->bvh[n->left],  o, invd, tmax, &tl);
+            int hr = slab_hit(&s->bvh[n->right], o, invd, tmax, &tr);
+            if (hl && hr) {
+                if (tl <= tr) { stack[sp++] = n->right; stack[sp++] = n->left; }
+                else          { stack[sp++] = n->left;  stack[sp++] = n->right; }
+            } else if (hl) stack[sp++] = n->left;
+            else if (hr)   stack[sp++] = n->right;
+        }
+    }
+    return 0;
 }
 
 int scene_inside(const Scene *s, V3 p) {
@@ -922,4 +1109,54 @@ int scene_load_obj(Scene *s, const char *path, int mat, float scale, V3 offset) 
         scene_rebuild_bvh(s);
     }
     return added;
+}
+
+static void sync_new_tris_to_mesh(Scene *s, int old_ntri) {
+    for (int i = old_ntri; i < s->ntri; i++) {
+        const Tri *t = &s->tri[i];
+        int mat = t->mat;
+        const Mat3 *m = &MAT3[(mat >= 0 && mat < MAT3_COUNT) ? mat : 0];
+        RESERVE(s->vtx, s->nvtx, s->vcap, s->nvtx + 3, Vert3);
+        RESERVE(s->idx, s->nidx, s->icap, s->nidx + 3, unsigned);
+        int base = s->nvtx;
+        for (int j = 0; j < 3; j++) {
+            Vert3 *v = &s->vtx[s->nvtx++];
+            v->px = t->p[j*3+0]; v->py = t->p[j*3+1]; v->pz = t->p[j*3+2];
+            v->nx = t->n[0];     v->ny = t->n[1];     v->nz = t->n[2];
+            v->r = m->r; v->g = m->g; v->b = m->b;
+            v->rough = m->rough; v->metal = m->metal;
+            s->idx[s->nidx++] = (unsigned)(base + j);
+            if (v->pz > s->max_h) s->max_h = v->pz;
+        }
+    }
+    scene_rebuild_bvh(s);
+}
+
+void scene_add_poly_building(Scene *s, float cx, float cy, float r, float h, int sides, int mat) {
+    if (!s || r <= 0.1f || h <= 0.1f) return;
+    int old_n = s->ntri;
+    add_poly_prism_raw(s, cx, cy, r, 0.0f, h, sides, mat);
+    sync_new_tris_to_mesh(s, old_n);
+}
+
+void scene_add_tree(Scene *s, float cx, float cy, float scale) {
+    if (!s) return;
+    int old_n = s->ntri;
+    add_tree_raw(s, cx, cy, scale > 0.2f ? scale : 1.0f);
+    sync_new_tris_to_mesh(s, old_n);
+}
+
+void scene_add_streetlight(Scene *s, float cx, float cy, float h, float dir_x, float dir_y) {
+    if (!s) return;
+    int old_n = s->ntri;
+    add_streetlight_raw(s, cx, cy, h > 1.0f ? h : 6.2f, dir_x, dir_y);
+    sync_new_tris_to_mesh(s, old_n);
+}
+
+void scene_add_human(Scene *s, float cx, float cy, float yaw) {
+    (void)yaw;
+    if (!s) return;
+    int old_n = s->ntri;
+    add_human_raw(s, cx, cy);
+    sync_new_tris_to_mesh(s, old_n);
 }

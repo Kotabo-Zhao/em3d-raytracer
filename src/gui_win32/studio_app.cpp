@@ -530,6 +530,10 @@ static void kpi_badge(const char *label, const char *val, ImVec4 col, const char
     dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), bd, S(6.0f), 0, 1.0f);
     dl->AddRectFilled(ImVec2(p0.x + 1.0f, p0.y + S(5.0f)), ImVec2(p0.x + S(3.5f), p0.y + h - S(5.0f)), ac, S(2.0f));
 
+    /* 先提交占位 item 把整块 40px 高度（含父窗口边界）保留下来，再把文字画回去。
+       反过来（先 SetCursorScreenPos 再补 Dummy）会触发 ImGui 断言
+       "Code uses SetCursorPos()/SetCursorScreenPos() to extend window/parent boundaries" (imgui.cpp)。 */
+    ImGui::Dummy(ImVec2(w, h));
     ImGui::SetCursorScreenPos(ImVec2(p0.x + S(9.0f), p0.y + S(3.0f)));
     ImGui::BeginGroup();
     ImGui::TextDisabled("%s", label);
@@ -543,7 +547,10 @@ static void kpi_badge(const char *label, const char *val, ImVec4 col, const char
         ImGui::PopStyleColor();
     }
     ImGui::EndGroup();
+    /* 文字组结束后把光标放回卡片底部；此时 CursorMaxPos 已被开头的 Dummy(w,h) 撑到同一高度，
+       所以这一步只是回位，不会越界，也不会触发 ImGui 边界断言。 */
     ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + h));
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
 }
 
 static bool prop_toggle_pill(const char *label, bool *v, ImVec4 col) {

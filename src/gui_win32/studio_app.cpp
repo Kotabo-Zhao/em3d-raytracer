@@ -531,6 +531,7 @@ static void kpi_badge(const char *label, const char *val, ImVec4 col, const char
     dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), bd, S(6.0f), 0, 1.0f);
     dl->AddRectFilled(ImVec2(p0.x + 1.0f, p0.y + S(5.0f)), ImVec2(p0.x + S(3.5f), p0.y + h - S(5.0f)), ac, S(2.0f));
 
+    ImGui::Dummy(ImVec2(w, h));
     ImGui::SetCursorScreenPos(ImVec2(p0.x + S(9.0f), p0.y + S(3.0f)));
     ImGui::BeginGroup();
     ImGui::TextDisabled("%s", label);
@@ -545,6 +546,7 @@ static void kpi_badge(const char *label, const char *val, ImVec4 col, const char
     }
     ImGui::EndGroup();
     ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + h));
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
 }
 
 static bool prop_toggle_pill(const char *label, bool *v, ImVec4 col) {

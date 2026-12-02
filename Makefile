@@ -33,7 +33,7 @@ WINCXX    ?= x86_64-w64-mingw32-g++
 WIN_INC   := -Iinclude -Isrc/core -Isrc/gui_win32 -Ithird_party/imgui -Ithird_party/implot
 WIN_CFLAGS:= -O3 -msse4.2 -funroll-loops -fno-math-errno -fno-trapping-math -std=c11 -DUNICODE -D_UNICODE $(WIN_INC)
 WIN_CXXF  := -O3 -msse4.2 -std=c++17 -DUNICODE -D_UNICODE $(WIN_INC)
-WIN_LIBS  := -mwindows -municode -static-libgcc -static-libstdc++ -lopengl32 -lgdi32 -luser32 -lcomdlg32 -ldwmapi -lm
+WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopengl32 -lgdi32 -luser32 -lcomdlg32 -ldwmapi -lm
 
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))

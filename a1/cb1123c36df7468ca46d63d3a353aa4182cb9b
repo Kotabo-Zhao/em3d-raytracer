@@ -1,0 +1,23 @@
+src/gui_win32/studio_app.cpp
+  s_160c6ef139ce24::t_72a586faea0e7b 550-551
+  s_160c6ef139ce24::t_4d89eb9b0f9f68 553
+  s_160c6ef139ce24::t_d04e34b5356c6b 533-536
+Makefile
+  s_160c6ef139ce24::t_a4baf7043821c3 35-37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.7-release1027",
+  "base_commit_sha": "a1cb1123c36df7468ca46d63d3a353aa4182cb9b",
+  "prompts": {},
+  "sessions": {
+    "s_160c6ef139ce24": {
+      "agent_id": {
+        "tool": "zcode",
+        "id": "sess_ee0cfe8f-e749-419f-9ca5-69cec8c3ac1d",
+        "model": "unknown"
+      },
+      "human_author": "Kotabo-Zhao <223526503+Kotabo-Zhao@users.noreply.github.com>"
+    }
+  }
+}

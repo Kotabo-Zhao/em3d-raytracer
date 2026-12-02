@@ -1,0 +1,438 @@
+/* beginner_quests_extra.hpp — 教学模式第 6~10 关 (极度详细矩阵展开: Fused NE/Cholesky, MIMO检测全过程 ZF/MMSE/QR/RML, LLR/LDPC, HARQ/PDCCH Polar, 闭环CSI/SVD/PMI) */
+#ifndef EM3D_BEGINNER_QUESTS_EXTRA_HPP
+#define EM3D_BEGINNER_QUESTS_EXTRA_HPP
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <algorithm>
+
+/* Q7 MIMO 检测交互可调参数 */
+static float g_sb_mimo_rho  = 0.55f;  /* 2x2 空间相关性 ρ (决定条件数 κ(H)) */
+static float g_sb_mimo_snr  = 12.0f;  /* MIMO 检测输入 SNR (dB) */
+static int   g_sb_mimo_s0   = 0;      /* 发端层0 QPSK 符号索引 0..3 */
+static int   g_sb_mimo_s1   = 2;      /* 发端层1 QPSK 符号索引 0..3 */
+static float g_sb_mimo_n0   = 0.14f;  /* 可调加性噪声实部 n0 */
+static float g_sb_mimo_n1   = -0.11f; /* 可调加性噪声实部 n1 */
+
+/* Q9 HARQ-IR & Polar 交互参数 */
+static float g_sb_pol_l0    = +2.6f;  /* Polar 2-bit 蝶形输入 LLR0 */
+static float g_sb_pol_l1    = -1.4f;  /* Polar 2-bit 蝶形输入 LLR1 */
+static int   g_sb_pol_u0    = 0;      /* 已知冻结/译出比特 u0 (0/1) */
+
+/* Q10 CSI/SVD/PMI 交互参数 */
+static float g_sb_pmi_phi   = 45.0f;  /* 信道天线间相位差 (度) */
+static float g_sb_pmi_snr   = 14.0f;  /* 闭环反馈 SNR (dB) */
+
+/* 简易 2x2 实/复数辅助结构 (用于教学模式实时手算展开) */
+struct Mc2 { float re, im; };
+static inline Mc2 mc_add(Mc2 a, Mc2 b) { return { a.re + b.re, a.im + b.im }; }
+static inline Mc2 mc_sub(Mc2 a, Mc2 b) { return { a.re - b.re, a.im - b.im }; }
+static inline Mc2 mc_mul(Mc2 a, Mc2 b) { return { a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re }; }
+static inline Mc2 mc_conj(Mc2 a) { return { a.re, -a.im }; }
+static inline float mc_abs2(Mc2 a) { return a.re * a.re + a.im * a.im; }
+static inline float mc_abs(Mc2 a) { return sqrtf(mc_abs2(a)); }
+static inline Mc2 mc_div(Mc2 a, Mc2 b) {
+    float d = std::max(1e-9f, mc_abs2(b));
+    return { (a.re * b.re + a.im * b.im) / d, (a.im * b.re - a.re * b.im) / d };
+}
+static inline void fmt_mc(char *buf, size_t n, Mc2 v) {
+    if (fabsf(v.im) < 1e-4f) snprintf(buf, n, "%+.3f", v.re);
+    else snprintf(buf, n, "%+.2f%+.2fj", v.re, v.im);
+}
+
+/* 并排渲染两个 2x2 方括号矩阵 (用于完整展开所有中间矩阵元素) */
+static void draw_mat2_pair(const char *nameA, const char *a00, const char *a01, const char *a10, const char *a11,
+                           const char *nameB, const char *b00, const char *b01, const char *b10, const char *b11) {
+    ImGui::Columns(2, nullptr, false);
+    draw_math_mat2(nameA, a00, a01, a10, a11);
+    ImGui::NextColumn();
+    if (nameB && nameB[0]) draw_math_mat2(nameB, b00, b01, b10, b11);
+    ImGui::Columns(1);
+}
+
+/* 第 7 关核心结构体: 实时精确求解 2x2 MIMO 全过程 (H_w -> G -> ZF -> MMSE -> Givens QR -> RML 4分支) */
+struct MimoTeachCalc {
+    Mc2 H[2][2];       /* 2x2 白化等效信道 H_w */
+    Mc2 s[2];          /* 真实发送 QPSK 符号 s */
+    Mc2 n[2];          /* 噪声向量 n_w */
+    Mc2 y[2];          /* 接收向量 y_w = H_w s + n_w */
+    Mc2 G[2][2];       /* Gram 矩阵 G = H^H H */
+    float det_G;
+    Mc2 G_inv[2][2];   /* G^{-1} */
+    Mc2 W_zf[2][2];    /* ZF 均衡矩阵 */
+    Mc2 s_zf[2];       /* ZF 估计符号 */
+    float zf_amp[2];   /* ZF 噪声放大因子 ||w_i||^2 */
+    Mc2 Gm[2][2];      /* MMSE 矩阵 G + σ^2 I */
+    float det_Gm;
+    Mc2 Gm_inv[2][2];  /* (G + σ^2 I)^{-1} */
+    Mc2 W_mmse[2][2];  /* MMSE 均衡矩阵 */
+    Mc2 s_mmse[2];     /* MMSE 估计符号 */
+    float sinr_zf_db, sinr_mmse_db, cond_k;
+    /* QR 分解 H = Q R (2x2 Householder/Givens 精确解) */
+    Mc2 Q[2][2];
+    Mc2 R[2][2];       /* 上三角 R: R[1][0] = 0 */
+    Mc2 y_til[2];      /* y_tilde = Q^H y */
+    /* RML 2层树搜索 4 个候选分支 */
+    Mc2 cand_s1[4];
+    Mc2 cand_s0[4];
+    float cand_d1[4];
+    float cand_d0[4];
+    float cand_dtot[4];
+    int best_idx;
+};
+
+static void compute_mimo_teach(MimoTeachCalc &m) {
+    static const Mc2 QPSK[4] = {
+        { +0.7071f, +0.7071f }, { -0.7071f, +0.7071f },
+        { -0.7071f, -0.7071f }, { +0.7071f, -0.7071f }
+    };
+    float rho = clampf(g_sb_mimo_rho, 0.0f, 0.96f);
+    float orth = sqrtf(std::max(0.002f, 1.0f - rho * rho));
+    /* 构造结构清晰的 2x2 复信道矩阵 H_w，第二列随 ρ 向第一列靠拢，条件数 κ 平滑可控 */
+    m.H[0][0] = { 0.92f, 0.15f };
+    m.H[1][0] = { 0.25f, -0.26f };
+    m.H[0][1] = { rho * 0.92f + orth * (-0.25f), rho * 0.15f + orth * 0.26f };
+    m.H[1][1] = { rho * 0.25f + orth * 0.92f,    rho * (-0.26f) + orth * (-0.15f) };
+
+    m.s[0] = QPSK[g_sb_mimo_s0 & 3];
+    m.s[1] = QPSK[g_sb_mimo_s1 & 3];
+    float sig2 = powf(10.0f, -g_sb_mimo_snr / 10.0f);
+    float nscale = sqrtf(sig2 * 0.5f);
+    m.n[0] = { g_sb_mimo_n0 * nscale * 2.5f, -g_sb_mimo_n1 * nscale * 1.8f };
+    m.n[1] = { g_sb_mimo_n1 * nscale * 2.5f,  g_sb_mimo_n0 * nscale * 1.8f };
+
+    for (int r = 0; r < 2; r++) {
+        m.y[r] = mc_add(mc_add(mc_mul(m.H[r][0], m.s[0]), mc_mul(m.H[r][1], m.s[1])), m.n[r]);
+    }
+
+    /* Gram G = H^H H */
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < 2; j++) {
+            m.G[i][j] = mc_add(mc_mul(mc_conj(m.H[0][i]), m.H[0][j]), mc_mul(mc_conj(m.H[1][i]), m.H[1][j]));
+        }
+    }
+    m.det_G = std::max(1e-6f, m.G[0][0].re * m.G[1][1].re - mc_abs2(m.G[0][1]));
+    float tr = m.G[0][0].re + m.G[1][1].re;
+    float disc = sqrtf(std::max(0.0f, tr * tr - 4.0f * m.det_G));
+    float l1 = sqrtf(std::max(1e-6f, 0.5f * (tr + disc)));
+    float l2 = sqrtf(std::max(1e-6f, 0.5f * (tr - disc)));
+    m.cond_k = l1 / l2;
+
+    /* G^{-1} */
+    m.G_inv[0][0] = { m.G[1][1].re / m.det_G, 0.0f };
+    m.G_inv[1][1] = { m.G[0][0].re / m.det_G, 0.0f };
+    m.G_inv[0][1] = { -m.G[0][1].re / m.det_G, -m.G[0][1].im / m.det_G };
+    m.G_inv[1][0] = mc_conj(m.G_inv[0][1]);
+
+    /* W_zf = G^{-1} H^H */
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < 2; j++) {
+            m.W_zf[i][j] = mc_add(mc_mul(m.G_inv[i][0], mc_conj(m.H[j][0])), mc_mul(m.G_inv[i][1], mc_conj(m.H[j][1])));
+        }
+        m.s_zf[i] = mc_add(mc_mul(m.W_zf[i][0], m.y[0]), mc_mul(m.W_zf[i][1], m.y[1]));
+        m.zf_amp[i] = mc_abs2(m.W_zf[i][0]) + mc_abs2(m.W_zf[i][1]);
+    }
+    m.sinr_zf_db = 10.0f * log10f(1.0f / std::max(1e-6f, sig2 * 0.5f * (m.zf_amp[0] + m.zf_amp[1])));
+
+    /* MMSE: Gm = G + sig2 * I */
+    m.Gm[0][0] = { m.G[0][0].re + sig2, 0.0f };
+    m.Gm[1][1] = { m.G[1][1].re + sig2, 0.0f };
+    m.Gm[0][1] = m.G[0][1];
+    m.Gm[1][0] = m.G[1][0];
+    m.det_Gm = std::max(1e-6f, m.Gm[0][0].re * m.Gm[1][1].re - mc_abs2(m.Gm[0][1]));
+    m.Gm_inv[0][0] = { m.Gm[1][1].re / m.det_Gm, 0.0f };
+    m.Gm_inv[1][1] = { m.Gm[0][0].re / m.det_Gm, 0.0f };
+    m.Gm_inv[0][1] = { -m.Gm[0][1].re / m.det_Gm, -m.Gm[0][1].im / m.det_Gm };
+    m.Gm_inv[1][0] = mc_conj(m.Gm_inv[0][1]);
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < 2; j++) {
+            m.W_mmse[i][j] = mc_add(mc_mul(m.Gm_inv[i][0], mc_conj(m.H[j][0])), mc_mul(m.Gm_inv[i][1], mc_conj(m.H[j][1])));
+        }
+        m.s_mmse[i] = mc_add(mc_mul(m.W_mmse[i][0], m.y[0]), mc_mul(m.W_mmse[i][1], m.y[1]));
+    }
+    float mmse_e0 = std::max(1e-5f, sig2 * m.Gm_inv[0][0].re);
+    float mmse_e1 = std::max(1e-5f, sig2 * m.Gm_inv[1][1].re);
+    float sinr_m = 0.5f * ((1.0f / mmse_e0 - 1.0f) + (1.0f / mmse_e1 - 1.0f));
+    m.sinr_mmse_db = 10.0f * log10f(std::max(1e-3f, sinr_m));
+
+    /* 精确 2x2 QR 分解: q0 = h0 / ||h0||, R00 = ||h0||, R01 = q0^H h1, v = h1 - R01 q0, R11 = ||v||, q1 = v / R11 */
+    float n0 = sqrtf(std::max(1e-8f, mc_abs2(m.H[0][0]) + mc_abs2(m.H[1][0])));
+    m.Q[0][0] = { m.H[0][0].re / n0, m.H[0][0].im / n0 };
+    m.Q[1][0] = { m.H[1][0].re / n0, m.H[1][0].im / n0 };
+    m.R[0][0] = { n0, 0.0f };
+    m.R[1][0] = { 0.0f, 0.0f };
+    m.R[0][1] = mc_add(mc_mul(mc_conj(m.Q[0][0]), m.H[0][1]), mc_mul(mc_conj(m.Q[1][0]), m.H[1][1]));
+    Mc2 v0 = mc_sub(m.H[0][1], mc_mul(m.R[0][1], m.Q[0][0]));
+    Mc2 v1 = mc_sub(m.H[1][1], mc_mul(m.R[0][1], m.Q[1][0]));
+    float n1 = sqrtf(std::max(1e-8f, mc_abs2(v0) + mc_abs2(v1)));
+    m.Q[0][1] = { v0.re / n1, v0.im / n1 };
+    m.Q[1][1] = { v1.re / n1, v1.im / n1 };
+    m.R[1][1] = { n1, 0.0f };
+
+    /* y_tilde = Q^H y */
+    m.y_til[0] = mc_add(mc_mul(mc_conj(m.Q[0][0]), m.y[0]), mc_mul(mc_conj(m.Q[1][0]), m.y[1]));
+    m.y_til[1] = mc_add(mc_mul(mc_conj(m.Q[0][1]), m.y[0]), mc_mul(mc_conj(m.Q[1][1]), m.y[1]));
+
+    /* RML 2层树搜索: 枚举全部 4 个 QPSK s1 -> SIC 减去 R01*s1 -> 切片求最优 s0 */
+    m.best_idx = 0;
+    float best_d = 1e9f;
+    for (int k = 0; k < 4; k++) {
+        m.cand_s1[k] = QPSK[k];
+        Mc2 e1 = mc_sub(m.y_til[1], mc_mul(m.R[1][1], QPSK[k]));
+        m.cand_d1[k] = mc_abs2(e1);
+        Mc2 y0_sic = mc_sub(m.y_til[0], mc_mul(m.R[0][1], QPSK[k]));
+        Mc2 s0_soft = mc_div(y0_sic, m.R[0][0]);
+        Mc2 s0_hard = { s0_soft.re >= 0.0f ? +0.7071f : -0.7071f, s0_soft.im >= 0.0f ? +0.7071f : -0.7071f };
+        m.cand_s0[k] = s0_hard;
+        Mc2 e0 = mc_sub(y0_sic, mc_mul(m.R[0][0], s0_hard));
+        m.cand_d0[k] = mc_abs2(e0);
+        m.cand_dtot[k] = m.cand_d1[k] + m.cand_d0[k];
+        if (m.cand_dtot[k] < best_d) { best_d = m.cand_dtot[k]; m.best_idx = k; }
+    }
+}
+
+/* 第 7 关左画布: (上) 2x2 空间网格剪切直觉 + (下) RML 2层 QR 树搜索可视化 */
+static void draw_sandbox_q7_mimo(float w, float h, const MimoTeachCalc &m) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImU32 bg = g_dark_theme ? IM_COL32(9, 15, 27, 245) : IM_COL32(248, 251, 255, 255);
+    ImU32 bd = g_dark_theme ? IM_COL32(42, 70, 110, 210) : IM_COL32(190, 206, 226, 255);
+    dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), bg, S(8.0f));
+    dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), bd, S(8.0f));
+
+    float split_y = p0.y + h * 0.48f;
+    dl->AddLine(ImVec2(p0.x + S(10), split_y), ImVec2(p0.x + w - S(10), split_y), IM_COL32(50, 75, 110, 150));
+
+    /* 上半区: 空间列向量 h0, h1 夹角剪切可视化 (直观看到为什么 κ 大时 ZF 炸飞) */
+    dl->AddText(ImVec2(p0.x + S(12), p0.y + S(6)), IM_COL32(192, 132, 252, 255),
+                "① 2×2 MIMO 空间网格剪切: 绿=列h0, 黄=列h1 (夹角越小→条件数κ越大→ZF噪声越爆炸)");
+    float cx = p0.x + w * 0.28f;
+    float cy = p0.y + (split_y - p0.y) * 0.56f;
+    float sc = std::min(w * 0.16f, (split_y - p0.y) * 0.34f);
+    ImVec2 h0v(m.H[0][0].re * sc, -m.H[1][0].re * sc);
+    ImVec2 h1v(m.H[0][1].re * sc, -m.H[1][1].re * sc);
+    /* 画剪切平行四边形网格 */
+    for (int i = -1; i <= 1; i++) {
+        ImVec2 a(cx + i * h0v.x - h1v.x, cy + i * h0v.y - h1v.y);
+        ImVec2 b(cx + i * h0v.x + h1v.x, cy + i * h0v.y + h1v.y);
+        dl->AddLine(a, b, IM_COL32(60, 95, 135, 130), 1.2f);
+        ImVec2 c(cx - h0v.x + i * h1v.x, cy - h0v.y + i * h1v.y);
+        ImVec2 d(cx + h0v.x + i * h1v.x, cy + h0v.y + i * h1v.y);
+        dl->AddLine(c, d, IM_COL32(60, 95, 135, 130), 1.2f);
+    }
+    dl->AddLine(ImVec2(cx, cy), ImVec2(cx + h0v.x, cy + h0v.y), IM_COL32(52, 211, 153, 255), 2.8f);
+    dl->AddLine(ImVec2(cx, cy), ImVec2(cx + h1v.x, cy + h1v.y), IM_COL32(251, 191, 36, 255), 2.8f);
+    dl->AddCircleFilled(ImVec2(cx + h0v.x, cy + h0v.y), S(4.0f), IM_COL32(52, 211, 153, 255));
+    dl->AddCircleFilled(ImVec2(cx + h1v.x, cy + h1v.y), S(4.0f), IM_COL32(251, 191, 36, 255));
+
+    float rx = p0.x + w * 0.52f;
+    char z1[96], z2[96], z3[96];
+    snprintf(z1, sizeof(z1), "条件数 κ(H) = %.2f (%s)", m.cond_k, m.cond_k > 4.0f ? "病态! 网格被压扁" : "良态正交");
+    snprintf(z2, sizeof(z2), "ZF 噪声放大: %.2f× | SINR = %.2f dB", 0.5f * (m.zf_amp[0] + m.zf_amp[1]), m.sinr_zf_db);
+    snprintf(z3, sizeof(z3), "MMSE SINR = %.2f dB (增益 %+.2f dB)", m.sinr_mmse_db, m.sinr_mmse_db - m.sinr_zf_db);
+    dl->AddText(ImVec2(rx, p0.y + S(32)), m.cond_k > 4.0f ? IM_COL32(248, 113, 113, 255) : IM_COL32(74, 222, 128, 255), z1);
+    dl->AddText(ImVec2(rx, p0.y + S(56)), IM_COL32(251, 191, 36, 245), z2);
+    dl->AddText(ImVec2(rx, p0.y + S(80)), IM_COL32(56, 220, 248, 255), z3);
+
+    /* 下半区: PDS-MIMO RML 2 层 QR 树搜索实时图 */
+    dl->AddText(ImVec2(p0.x + S(12), split_y + S(6)), IM_COL32(56, 220, 248, 255),
+                "② PDS-MIMO RML 2层 QR 树搜索 (底→顶逐层剥离干扰, 绿框=全局最小欧氏距离路径)");
+    ImVec2 root(p0.x + w * 0.50f, split_y + S(32.0f));
+    dl->AddCircleFilled(root, S(6.0f), IM_COL32(236, 244, 255, 240));
+    float l1_y = split_y + (p0.y + h - split_y) * 0.48f;
+    float l0_y = p0.y + h - S(34.0f);
+    static const char *qnames[4] = { "++", "-+", "--", "+-" };
+    for (int k = 0; k < 4; k++) {
+        float bx = p0.x + w * (0.14f + 0.24f * (float)k);
+        bool best = (k == m.best_idx);
+        ImU32 col = best ? IM_COL32(52, 211, 153, 255) : IM_COL32(110, 145, 185, 195);
+        dl->AddLine(root, ImVec2(bx, l1_y - S(14)), col, best ? 2.6f : 1.4f);
+        dl->AddRectFilled(ImVec2(bx - S(42), l1_y - S(14)), ImVec2(bx + S(42), l1_y + S(14)),
+                          best ? IM_COL32(14, 78, 56, 235) : IM_COL32(20, 32, 52, 230), S(4.0f));
+        dl->AddRect(ImVec2(bx - S(42), l1_y - S(14)), ImVec2(bx + S(42), l1_y + S(14)), col, S(4.0f), 0, best ? 2.0f : 1.0f);
+        char b1[32]; snprintf(b1, sizeof(b1), "s1:%s d1=%.2f", qnames[k], m.cand_d1[k]);
+        dl->AddText(ImVec2(bx - S(37), l1_y - S(7)), IM_COL32(240, 246, 255, 255), b1);
+
+        dl->AddLine(ImVec2(bx, l1_y + S(14)), ImVec2(bx, l0_y - S(14)), col, best ? 2.6f : 1.4f);
+        dl->AddRectFilled(ImVec2(bx - S(46), l0_y - S(14)), ImVec2(bx + S(46), l0_y + S(14)),
+                          best ? IM_COL32(18, 102, 72, 245) : IM_COL32(18, 28, 46, 225), S(4.0f));
+        dl->AddRect(ImVec2(bx - S(46), l0_y - S(14)), ImVec2(bx + S(46), l0_y + S(14)), col, S(4.0f), 0, best ? 2.2f : 1.0f);
+        char b0[36]; snprintf(b0, sizeof(b0), "总d=%.2f%s", m.cand_dtot[k], best ? " ★" : "");
+        dl->AddText(ImVec2(bx - S(38), l0_y - S(7)), best ? IM_COL32(110, 255, 195, 255) : IM_COL32(180, 200, 225, 220), b0);
+    }
+    ImGui::Dummy(ImVec2(w, h + S(4.0f)));
+}
+
+/* 第 9 关左画布: Polar 2-bit 蝶形单元 f/g 节点实时计算图 */
+static void draw_sandbox_q9_polar(float w, float h) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImU32 bg = g_dark_theme ? IM_COL32(9, 15, 27, 245) : IM_COL32(248, 251, 255, 255);
+    ImU32 bd = g_dark_theme ? IM_COL32(42, 70, 110, 210) : IM_COL32(190, 206, 226, 255);
+    dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), bg, S(8.0f));
+    dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), bd, S(8.0f));
+
+    float f_val = ((g_sb_pol_l0 >= 0 ? 1.0f : -1.0f) * (g_sb_pol_l1 >= 0 ? 1.0f : -1.0f)) * std::min(fabsf(g_sb_pol_l0), fabsf(g_sb_pol_l1));
+    float g_val = ((g_sb_pol_u0 == 0) ? g_sb_pol_l0 : -g_sb_pol_l0) + g_sb_pol_l1;
+
+    dl->AddText(ImVec2(p0.x + S(12), p0.y + S(8)), IM_COL32(244, 114, 182, 255), "Polar 蝶形译码核 (f 节点极化变弱, g 节点叠加变强!)");
+    float lx = p0.x + w * 0.16f, rx = p0.x + w * 0.74f;
+    float y0 = p0.y + h * 0.34f, y1 = p0.y + h * 0.70f;
+    dl->AddLine(ImVec2(lx, y0), ImVec2(rx, y0), IM_COL32(56, 189, 248, 230), 2.2f);
+    dl->AddLine(ImVec2(lx, y1), ImVec2(rx, y1), IM_COL32(52, 211, 153, 230), 2.2f);
+    dl->AddLine(ImVec2(lx + S(40), y1), ImVec2(rx - S(60), y0), IM_COL32(251, 191, 36, 220), 2.0f);
+    dl->AddCircleFilled(ImVec2(rx - S(60), y0), S(7.0f), IM_COL32(251, 191, 36, 240));
+    dl->AddText(ImVec2(rx - S(64), y0 - S(8)), IM_COL32(10, 16, 28, 255), "+");
+
+    char t0[48], t1[48], o0[64], o1[64];
+    snprintf(t0, sizeof(t0), "L0 = %+.2f", g_sb_pol_l0);
+    snprintf(t1, sizeof(t1), "L1 = %+.2f", g_sb_pol_l1);
+    snprintf(o0, sizeof(o0), "f = %+.2f (判u0=%d)", f_val, f_val < 0 ? 1 : 0);
+    snprintf(o1, sizeof(o1), "g = %+.2f (判u1=%d)", g_val, g_val < 0 ? 1 : 0);
+    dl->AddText(ImVec2(p0.x + S(12), y0 - S(10)), IM_COL32(236, 244, 255, 255), t0);
+    dl->AddText(ImVec2(p0.x + S(12), y1 - S(10)), IM_COL32(236, 244, 255, 255), t1);
+    dl->AddText(ImVec2(rx + S(6), y0 - S(10)), IM_COL32(251, 191, 36, 255), o0);
+    dl->AddText(ImVec2(rx + S(6), y1 - S(10)), IM_COL32(74, 222, 128, 255), o1);
+
+    char pdc[128];
+    snprintf(pdc, sizeof(pdc), "全链路实测: HARQ=%d次(BLER=%.2f) | PDCCH Polar N=%d, FA IBC=%d, CRC24C=%s",
+             g_nr.tx_used, g_nr.bler, g_nr.pdcch_polar_N, g_nr.pdcch_fa_ibc, g_nr.pdcch_crc_ok ? "PASS" : "FAIL");
+    dl->AddText(ImVec2(p0.x + S(12), p0.y + h - S(24)), IM_COL32(205, 228, 250, 235), pdc);
+    ImGui::Dummy(ImVec2(w, h + S(4.0f)));
+}
+
+/* 第 10 关左画布: Type I 4 码字波束方向图与等效容量对比 */
+static void draw_sandbox_q10_pmi(float w, float h, float cap_out[4], int *best_pmi_out) {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImU32 bg = g_dark_theme ? IM_COL32(9, 15, 27, 245) : IM_COL32(248, 251, 255, 255);
+    ImU32 bd = g_dark_theme ? IM_COL32(42, 70, 110, 210) : IM_COL32(190, 206, 226, 255);
+    dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), bg, S(8.0f));
+    dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), bd, S(8.0f));
+
+    static const float w_ang[4] = { 0.0f, 1.5707963f, 3.1415926f, -1.5707963f };
+    float phi_rad = g_sb_pmi_phi * 3.14159265f / 180.0f;
+    float snr_lin = powf(10.0f, g_sb_pmi_snr / 10.0f);
+    int best = 0; float best_c = -1.0f;
+    for (int k = 0; k < 4; k++) {
+        /* 2x1 信道 [1, e^{j*phi}] 与码字 1/sqrt(2)*[1, e^{j*w_ang[k]}]^T 的波束匹配增益 */
+        float g2 = 0.5f * (2.0f + 2.0f * cosf(phi_rad + w_ang[k]));
+        cap_out[k] = log2f(1.0f + snr_lin * g2);
+        if (cap_out[k] > best_c) { best_c = cap_out[k]; best = k; }
+    }
+    if (best_pmi_out) *best_pmi_out = best;
+
+    dl->AddText(ImVec2(p0.x + S(12), p0.y + S(8)), IM_COL32(244, 114, 182, 255), "3GPP TS 38.214 Type I 4 码字波束遍历搜索 (绿柱=最优 PMI)");
+    float gx0 = p0.x + S(28), gx1 = p0.x + w - S(24);
+    float gy0 = p0.y + S(38), gy1 = p0.y + h - S(38);
+    float bw = (gx1 - gx0) / 4.0f;
+    float max_c = std::max(1.0f, best_c * 1.15f);
+    static const char *pmi_lbl[4] = { "PMI=0 (+1)", "PMI=1 (+j)", "PMI=2 (-1)", "PMI=3 (-j)" };
+    for (int k = 0; k < 4; k++) {
+        float x0 = gx0 + k * bw + S(10);
+        float x1 = gx0 + (k + 1) * bw - S(10);
+        float bh = (cap_out[k] / max_c) * (gy1 - gy0);
+        ImU32 col = (k == best) ? IM_COL32(52, 211, 153, 240) : IM_COL32(56, 150, 220, 195);
+        dl->AddRectFilled(ImVec2(x0, gy1 - bh), ImVec2(x1, gy1), col, S(4.0f));
+        char v[24]; snprintf(v, sizeof(v), "%.2f b/s", cap_out[k]);
+        dl->AddText(ImVec2(x0 + S(4), gy1 - bh - S(18)), IM_COL32(240, 246, 255, 255), v);
+        dl->AddText(ImVec2(x0 + S(2), gy1 + S(6)), IM_COL32(180, 205, 235, 235), pmi_lbl[k]);
+    }
+    ImGui::Dummy(ImVec2(w, h + S(4.0f)));
+}
+
+/* 渲染第 7 关 (MIMO 检测全过程) 的极度详细 5 步矩阵展开推导 */
+static void draw_deriv_q7_mimo(int st, const MimoTeachCalc &m) {
+    char nb[280], tk[220];
+    char a00[28], a01[28], a10[28], a11[28], b00[28], b01[28], b10[28], b11[28];
+
+    if (st >= 1) {
+        fmt_mc(a00, 28, m.H[0][0]); fmt_mc(a01, 28, m.H[0][1]);
+        fmt_mc(a10, 28, m.H[1][0]); fmt_mc(a11, 28, m.H[1][1]);
+        snprintf(nb, sizeof(nb), R"(\mathbf{s} = [%+.2f%+.2fj,\; %+.2f%+.2fj]^T \;\Rightarrow\; \mathbf{y}_w = [%+.2f%+.2fj,\; %+.2f%+.2fj]^T)",
+                 m.s[0].re, m.s[0].im, m.s[1].re, m.s[1].im, m.y[0].re, m.y[0].im, m.y[1].re, m.y[1].im);
+        draw_deriv_step_card(1, "2×2 白化线性混合模型（两路信号如何混在一起）",
+            "两根发射天线同时发送 s0、s1，到达两根接收天线时按矩阵 H_w 线性叠加，外加白化噪声 n_w。",
+            R"(\mathbf{y}_w = \mathbf{H}_w \mathbf{s} + \mathbf{n}_w = \mathbf{h}_0 s_0 + \mathbf{h}_1 s_1 + \mathbf{n}_w)",
+            nb, "下方完整展示当前 2×2 矩阵 H_w，拖动左侧「空间相关性 ρ」看两列趋近共线！");
+        draw_math_mat2(R"(\mathbf{H}_w =)", a00, a01, a10, a11);
+    }
+    if (st >= 2) {
+        fmt_mc(a00, 28, m.G[0][0]); fmt_mc(a01, 28, m.G[0][1]);
+        fmt_mc(a10, 28, m.G[1][0]); fmt_mc(a11, 28, m.G[1][1]);
+        fmt_mc(b00, 28, m.G_inv[0][0]); fmt_mc(b01, 28, m.G_inv[0][1]);
+        fmt_mc(b10, 28, m.G_inv[1][0]); fmt_mc(b11, 28, m.G_inv[1][1]);
+        snprintf(nb, sizeof(nb), R"(\det(\mathbf{G}) = %.4f, \; \|\mathbf{w}_{\mathrm{ZF},0}\|^2 = %.2f, \; \mathrm{SINR}_{\mathrm{ZF}} = %.2f\,\mathrm{dB})",
+                 m.det_G, m.zf_amp[0], m.sinr_zf_db);
+        draw_deriv_step_card(2, "ZF 迫零检测：彻底消干扰，但为什么病态信道会把噪声炸飞？",
+            "构造 Gram 矩阵 G = H^H H 并直接求逆，强行令 W_ZF·H = I。当 ρ→1 时 det(G)→0，逆矩阵元素暴涨把噪声放大几十倍！",
+            R"(\mathbf{G} = \mathbf{H}_w^H\mathbf{H}_w, \quad \mathbf{W}_{\mathrm{ZF}} = \mathbf{G}^{-1}\mathbf{H}_w^H, \quad \hat{\mathbf{s}}_{\mathrm{ZF}} = \mathbf{W}_{\mathrm{ZF}}\mathbf{y}_w)",
+            nb, "把左侧「空间相关性 ρ」拖到 0.90，看 det(G) 骤降、G⁻¹ 暴涨、ZF SINR 暴跌！");
+        draw_mat2_pair(R"(\mathbf{G}=\mathbf{H}^H\mathbf{H}=)", a00, a01, a10, a11,
+                       R"(\mathbf{G}^{-1}=)", b00, b01, b10, b11);
+        fmt_mc(a00, 28, m.W_zf[0][0]); fmt_mc(a01, 28, m.W_zf[0][1]);
+        fmt_mc(a10, 28, m.W_zf[1][0]); fmt_mc(a11, 28, m.W_zf[1][1]);
+        draw_math_mat2(R"(\mathbf{W}_{\mathrm{ZF}} =)", a00, a01, a10, a11);
+    }
+    if (st >= 3) {
+        float sig2 = powf(10.0f, -g_sb_mimo_snr / 10.0f);
+        fmt_mc(a00, 28, m.Gm[0][0]); fmt_mc(a01, 28, m.Gm[0][1]);
+        fmt_mc(a10, 28, m.Gm[1][0]); fmt_mc(a11, 28, m.Gm[1][1]);
+        fmt_mc(b00, 28, m.W_mmse[0][0]); fmt_mc(b01, 28, m.W_mmse[0][1]);
+        fmt_mc(b10, 28, m.W_mmse[1][0]); fmt_mc(b11, 28, m.W_mmse[1][1]);
+        snprintf(nb, sizeof(nb), R"(\sigma_n^2 = %.4f, \; \det(\mathbf{G}+\sigma_n^2\mathbf{I}) = %.4f \Rightarrow \mathrm{SINR}_{\mathrm{MMSE}} = %.2f\,\mathrm{dB})",
+                 sig2, m.det_Gm, m.sinr_mmse_db);
+        snprintf(tk, sizeof(tk), "MMSE 输出 s_hat=[%+.2f%+.2fj, %+.2f%+.2fj]，比 ZF 提升 %+.2f dB！",
+                 m.s_mmse[0].re, m.s_mmse[0].im, m.s_mmse[1].re, m.s_mmse[1].im, m.sinr_mmse_db - m.sinr_zf_db);
+        draw_deriv_step_card(3, "MMSE 均衡：对角加正则项 σ²I，在消干扰与抑噪声间取最优",
+            "在 Gram 矩阵对角线加上噪声方差 σ_n² I，防止矩阵接近奇异，使总误差（残余干扰 + 放大噪声）严格最小。",
+            R"(\mathbf{W}_{\mathrm{MMSE}} = \left(\mathbf{H}_w^H\mathbf{H}_w + \sigma_n^2 \mathbf{I}\right)^{-1}\mathbf{H}_w^H, \quad \hat{\mathbf{s}}_{\mathrm{MMSE}} = \mathbf{W}_{\mathrm{MMSE}}\mathbf{y}_w)",
+            nb, tk);
+        draw_mat2_pair(R"(\mathbf{G}+\sigma_n^2\mathbf{I}=)", a00, a01, a10, a11,
+                       R"(\mathbf{W}_{\mathrm{MMSE}}=)", b00, b01, b10, b11);
+    }
+    if (st >= 4) {
+        fmt_mc(a00, 28, m.Q[0][0]); fmt_mc(a01, 28, m.Q[0][1]);
+        fmt_mc(a10, 28, m.Q[1][0]); fmt_mc(a11, 28, m.Q[1][1]);
+        fmt_mc(b00, 28, m.R[0][0]); fmt_mc(b01, 28, m.R[0][1]);
+        fmt_mc(b10, 28, m.R[1][0]); fmt_mc(b11, 28, m.R[1][1]);
+        snprintf(nb, sizeof(nb), R"(\tilde{\mathbf{y}} = \mathbf{Q}^H\mathbf{y}_w = [%+.2f%+.2fj,\; %+.2f%+.2fj]^T, \quad R_{10} = 0)",
+                 m.y_til[0].re, m.y_til[0].im, m.y_til[1].re, m.y_til[1].im);
+        draw_deriv_step_card(4, "Givens QR 分解：旋转成上三角 R，彻底把底层 s1 独立出来",
+            "将 H_w 拆成酉矩阵 Q (不放大噪声！) 与上三角 R。左乘 Q^H 后，第 2 行 R_10 = 0，因此 ỹ1 只含 s1 不含 s0！",
+            R"(\mathbf{H}_w = \mathbf{Q}\mathbf{R} \;\Rightarrow\; \tilde{\mathbf{y}} = \mathbf{Q}^H\mathbf{y}_w = \mathbf{R}\mathbf{s} + \tilde{\mathbf{n}})",
+            nb, "酉变换 Q^H 保持噪声统计特性完全不变，同时把耦合方程变成了逐层可解的三角方程！");
+        draw_mat2_pair(R"(\mathbf{Q}=)", a00, a01, a10, a11,
+                       R"(\mathbf{R}_{\mathrm{QR}}=)", b00, b01, b10, b11);
+    }
+    if (st >= 5) {
+        int b = m.best_idx;
+        snprintf(nb, sizeof(nb), R"(\text{最优分支 } \#%d: \; d_1 = %.3f, \; d_0 = %.3f \;\Rightarrow\; d_{\mathrm{tot}}^* = %.3f)",
+                 b, m.cand_d1[b], m.cand_d0[b], m.cand_dtot[b]);
+        snprintf(tk, sizeof(tk), "RML 检出 s0=(%+.2f%+.2fj), s1=(%+.2f%+.2fj)，与真实发射符号完全比对！",
+                 m.cand_s0[b].re, m.cand_s0[b].im, m.cand_s1[b].re, m.cand_s1[b].im);
+        draw_deriv_step_card(5, "PDS-MIMO RML 2 层 QR 树搜索：逐分支 SIC 剥离求最大似然解",
+            "利用离散星座约束：先枚举底层全部 4 个候选 s1 算 d1，再从 ỹ0 中精确减去 R01·s1 后直接切片求最优 s0，取总欧氏距离最小者！",
+            R"(\hat{\mathbf{s}}_{\mathrm{RML}} = \arg\min_{s_1 \in \mathcal{A}} \left( |\tilde{y}_1 - R_{11}s_1|^2 + \min_{s_0 \in \mathcal{A}} |\tilde{y}_0 - R_{01}s_1 - R_{00}s_0|^2 \right))",
+            nb, tk);
+        /* 列出全部 4 条分支的实时计算表 */
+        if (ImGui::BeginTable("##RmlTreeTbl", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+            ImGui::TableSetupColumn("候选 s1"); ImGui::TableSetupColumn("d1=|ỹ1-R11s1|²");
+            ImGui::TableSetupColumn("SIC切片 s0*"); ImGui::TableSetupColumn("d0"); ImGui::TableSetupColumn("总距离 d_tot");
+            ImGui::TableHeadersRow();
+            for (int k = 0; k < 4; k++) {
+                ImGui::TableNextRow();
+                if (k == b) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(16, 90, 62, 160));
+                ImGui::TableSetColumnIndex(0); ImGui::Text("%+.2f%+.2fj", m.cand_s1[k].re, m.cand_s1[k].im);
+                ImGui::TableSetColumnIndex(1); ImGui::Text("%.3f", m.cand_d1[k]);
+                ImGui::TableSetColumnIndex(2); ImGui::Text("%+.2f%+.2fj", m.cand_s0[k].re, m.cand_s0[k].im);
+                ImGui::TableSetColumnIndex(3); ImGui::Text("%.3f", m.cand_d0[k]);
+                ImGui::TableSetColumnIndex(4); ImGui::Text("%.3f%s", m.cand_dtot[k], k == b ? " ★" : "");
+            }
+            ImGui::EndTable();
+        }
+    }
+}
+
+#endif /* EM3D_BEGINNER_QUESTS_EXTRA_HPP */

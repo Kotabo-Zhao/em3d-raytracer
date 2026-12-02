@@ -37,7 +37,8 @@ enum class NodeKind {
     Accent,     /* hat / tilde / bar / vec */
     BigOp,      /* \sum / \prod + optional lower/upper */
     Delim,      /* \left( ... \right) */
-    Space       /* \, \; \quad */
+    Space,      /* \, \; \quad */
+    Matrix      /* \begin{bmatrix}...\end{bmatrix} / \begin{cases}...\end{cases} */
 };
 
 enum class FontStyle {
@@ -57,6 +58,8 @@ struct Node {
     float space_em = 0.0f;
 
     std::vector<std::unique_ptr<Node>> children;
+    std::vector<std::vector<std::unique_ptr<Node>>> grid; /* Matrix cells */
+    std::vector<float> col_w, row_asc, row_desc;
     std::unique_ptr<Node> a; /* base / num / body */
     std::unique_ptr<Node> b; /* sub / den / lower */
     std::unique_ptr<Node> c; /* sup / upper */
@@ -143,6 +146,7 @@ static const CmdEntry kSymTable[] = {
     { "infty",      "∞", FontStyle::Roman },
     { "in",         "∈", FontStyle::Roman },
     { "oplus",      "⊕", FontStyle::Roman },
+    { "circledast", "⊛", FontStyle::Roman },
     { "to",         "→", FontStyle::Roman },
     { "rightarrow", "→", FontStyle::Roman },
     { "leftarrow",  "←", FontStyle::Roman },
@@ -212,7 +216,7 @@ private:
         return false;
     }
 
-    std::unique_ptr<Node> parse_seq(char stop_char, bool stop_on_right) {
+    std::unique_ptr<Node> parse_seq(char stop_char, bool stop_on_right, bool stop_on_cell = false) {
         auto row = std::make_unique<Node>();
         row->kind = NodeKind::Row;
         while (!eof()) {
@@ -221,6 +225,9 @@ private:
                 break;
             }
             if (stop_on_right && strncmp(s + pos, "\\right", 6) == 0) {
+                break;
+            }
+            if (stop_on_cell && (peek() == '&' || strncmp(s + pos, "\\\\", 2) == 0 || strncmp(s + pos, "\\end", 4) == 0)) {
                 break;
             }
             if (peek() == ' ' || peek() == '\t') {
@@ -408,6 +415,38 @@ private:
                 sp->kind = NodeKind::Space;
                 sp->space_em = (cmd == "qquad") ? 1.4f : 0.75f;
                 return sp;
+            }
+            if (cmd == "begin") {
+                skip_spaces();
+                std::string env;
+                if (!eof() && peek() == '{') {
+                    pos++;
+                    while (!eof() && peek() != '}') env.push_back(s[pos++]);
+                    if (!eof() && peek() == '}') pos++;
+                }
+                auto mn = std::make_unique<Node>();
+                mn->kind = NodeKind::Matrix;
+                if (env == "cases") { mn->delim_l = '{'; mn->delim_r = '.'; }
+                else if (env == "pmatrix") { mn->delim_l = '('; mn->delim_r = ')'; }
+                else { mn->delim_l = '['; mn->delim_r = ']'; }
+                while (!eof()) {
+                    std::vector<std::unique_ptr<Node>> row_cells;
+                    while (!eof()) {
+                        row_cells.push_back(parse_seq('\0', false, true));
+                        if (!eof() && peek() == '&') { pos++; continue; }
+                        break;
+                    }
+                    mn->grid.push_back(std::move(row_cells));
+                    if (strncmp(s + pos, "\\\\", 2) == 0) { pos += 2; continue; }
+                    if (strncmp(s + pos, "\\end", 4) == 0) {
+                        pos += 4;
+                        skip_spaces();
+                        if (!eof() && peek() == '{') { while (!eof() && peek() != '}') pos++; if (!eof()) pos++; }
+                        break;
+                    }
+                    break;
+                }
+                return mn;
             }
             if (cmd == "left") {
                 skip_spaces();
@@ -609,6 +648,35 @@ static void measure(Node *n, float sz, bool compact_ops) {
             }
             break;
         }
+        case NodeKind::Matrix: {
+            float csz = std::max(11.0f, sz * 0.86f);
+            size_t nrows = n->grid.size(), ncols = 0;
+            for (auto &r : n->grid) ncols = std::max(ncols, r.size());
+            n->col_w.assign(ncols, 0.0f);
+            n->row_asc.assign(nrows, csz * 0.52f);
+            n->row_desc.assign(nrows, csz * 0.34f);
+            for (size_t r = 0; r < nrows; r++) {
+                for (size_t c = 0; c < n->grid[r].size(); c++) {
+                    measure(n->grid[r][c].get(), csz, true);
+                    n->col_w[c] = std::max(n->col_w[c], n->grid[r][c]->w);
+                    n->row_asc[r] = std::max(n->row_asc[r], n->grid[r][c]->asc);
+                    n->row_desc[r] = std::max(n->row_desc[r], n->grid[r][c]->desc);
+                }
+            }
+            float tot_w = 0.0f;
+            float col_gap = sz * 0.55f;
+            for (size_t c = 0; c < ncols; c++) tot_w += n->col_w[c] + (c + 1 < ncols ? col_gap : 0.0f);
+            float tot_h = 0.0f;
+            float row_gap = sz * 0.24f;
+            for (size_t r = 0; r < nrows; r++) tot_h += (n->row_asc[r] + n->row_desc[r]) + (r + 1 < nrows ? row_gap : 0.0f);
+            float dw = sz * 0.34f;
+            float lw = (n->delim_l == '.') ? 0.0f : dw;
+            float rw = (n->delim_r == '.') ? 0.0f : dw;
+            n->w = lw + tot_w + rw + sz * 0.28f;
+            n->asc = tot_h * 0.5f + sz * 0.10f;
+            n->desc = tot_h * 0.5f + sz * 0.10f;
+            break;
+        }
         case NodeKind::Delim: {
             measure(n->a.get(), sz, compact_ops);
             float dw = sz * 0.32f;
@@ -791,6 +859,32 @@ static void render(ImDrawList *dl, const Node *n, float x, float axis_y, float s
                 dl->AddText(f, osz, ImVec2(floorf(cx - os.x * 0.5f + 0.5f), floorf(axis_y - osz * 0.52f + 0.5f)), col, n->text.c_str());
                 if (n->c) render(dl, n->c.get(), cx - n->c->w * 0.5f, axis_y - osz * 0.50f - n->c->desc - sz * 0.02f, lsz, col, true);
                 if (n->b) render(dl, n->b.get(), cx - n->b->w * 0.5f, axis_y + osz * 0.46f + n->b->asc + sz * 0.02f, lsz, col, true);
+            }
+            break;
+        }
+        case NodeKind::Matrix: {
+            float csz = std::max(11.0f, sz * 0.86f);
+            float dw = sz * 0.34f;
+            float lw = (n->delim_l == '.') ? 0.0f : dw;
+            float y_top = axis_y - n->asc + sz * 0.04f;
+            float y_bot = axis_y + n->desc - sz * 0.04f;
+            draw_delim_glyph(dl, n->delim_l, x + sz * 0.04f, y_top, y_bot, dw, col);
+            float col_gap = sz * 0.55f, row_gap = sz * 0.24f;
+            float tot_h = 0.0f;
+            for (size_t r = 0; r < n->grid.size(); r++) tot_h += (n->row_asc[r] + n->row_desc[r]) + (r + 1 < n->grid.size() ? row_gap : 0.0f);
+            float cur_y = axis_y - tot_h * 0.5f;
+            for (size_t r = 0; r < n->grid.size(); r++) {
+                float r_axis = cur_y + n->row_asc[r];
+                float cx = x + sz * 0.12f + lw;
+                for (size_t c = 0; c < n->grid[r].size(); c++) {
+                    float cell_x = (n->delim_l == '{') ? cx : (cx + (n->col_w[c] - n->grid[r][c]->w) * 0.5f);
+                    render(dl, n->grid[r][c].get(), cell_x, r_axis, csz, col, true);
+                    cx += n->col_w[c] + col_gap;
+                }
+                cur_y += n->row_asc[r] + n->row_desc[r] + row_gap;
+            }
+            if (n->delim_r != '.') {
+                draw_delim_glyph(dl, n->delim_r, x + n->w - dw - sz * 0.04f, y_top, y_bot, dw, col);
             }
             break;
         }

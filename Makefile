@@ -9,6 +9,7 @@ endif
 
 BUILD_DIR := build
 HDRS      := $(wildcard include/em3d/*.h)
+GUI_HDRS  := $(wildcard src/gui_win32/*.hpp)
 CORE_SRCS := \
     src/core/platform.c src/core/scene.c src/core/curved.c src/core/rt3.c \
     src/core/channel.c src/core/models.c src/core/interf.c src/core/phy_legacy.c \
@@ -69,7 +70,7 @@ $(BUILD_DIR)/winobj/%.o: %.c $(HDRS)
 	@mkdir -p $(dir $@)
 	$(WINCC) $(WIN_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/winobj/%.o: %.cpp $(HDRS)
+$(BUILD_DIR)/winobj/%.o: %.cpp $(HDRS) $(GUI_HDRS)
 	@mkdir -p $(dir $@)
 	$(WINCXX) $(WIN_CXXF) -c $< -o $@
 

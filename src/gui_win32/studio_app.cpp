@@ -125,7 +125,8 @@ static BaselineSnap g_baseA;
 /* ==================== 窗口自适应缩放、持续通信仿真与全链路公式数据流状态 ==================== */
 static float g_ui_scale = 1.0f;
 static float g_applied_scale = -1.0f;
-static ImFont *g_math_font = nullptr; /* LaTeX 风格衬线数学公式字体 (Cambria / Times Italic) */
+ImFont *g_math_font = nullptr;        /* LaTeX 风格正体衬线数学字体 (Cambria / Times) */
+ImFont *g_math_italic_font = nullptr; /* LaTeX 风格斜体衬线数学字体 (Cambria Italic / Times Italic / Georgia Italic) */
 static inline float S(float px) { return px * g_ui_scale; }
 
 static bool   g_show_flow_map   = false; /* 全链路公式与数据流向串联图独立视窗 */
@@ -561,193 +562,106 @@ static bool prop_toggle_pill(const char *label, bool *v, ImVec4 col) {
 
 
 static int g_formula_stage = 0; /* 0=关闭, 1..8=实时公式与中间变量透视浮窗 */
+#include "latex_math.hpp"
 
-static void draw_formula_line(const char *txt) {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.42f, 0.86f, 0.96f, 0.95f));
-    ImGui::TextUnformatted(txt);
-    ImGui::PopStyleColor();
-}
-
-/* 2D 结构化数学分式渲染器: 真正画出居中分子、水平分数线、居中分母与实时数值盒 */
-static void draw_math_frac(const char *lhs, const char *num, const char *den, const char *live_val) {
+/* 紧凑行内 LaTeX 2D 公式条 (用于主界面 8 大模块卡片标题下方，取代旧纯文本公式) */
+static void draw_formula_line(const char *tex) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
-    ImVec2 sz_l = ImGui::CalcTextSize(lhs);
-    ImVec2 sz_n = ImGui::CalcTextSize(num);
-    ImVec2 sz_d = ImGui::CalcTextSize(den);
-    float bar_w = std::max(sz_n.x, sz_d.x) + 12.0f;
-    float h = sz_n.y + sz_d.y + 8.0f;
-    float mid_y = p.y + sz_n.y + 4.0f;
-
-    ImU32 c_lhs = IM_COL32(226, 236, 248, 255);
-    ImU32 c_eq  = IM_COL32(56, 218, 245, 255);
-    ImU32 c_bar = IM_COL32(94, 234, 212, 230);
-
-    dl->AddText(ImVec2(p.x, mid_y - sz_l.y * 0.5f), c_lhs, lhs);
-    float fx = p.x + sz_l.x + 6.0f;
-    dl->AddText(ImVec2(fx + (bar_w - sz_n.x) * 0.5f, p.y + 1.0f), c_eq, num);
-    dl->AddLine(ImVec2(fx, mid_y), ImVec2(fx + bar_w, mid_y), c_bar, 1.5f);
-    dl->AddText(ImVec2(fx + (bar_w - sz_d.x) * 0.5f, mid_y + 3.0f), c_eq, den);
-
-    if (live_val && live_val[0]) {
-        float vx = fx + bar_w + 14.0f;
-        ImVec2 sz_v = ImGui::CalcTextSize(live_val);
-        dl->AddRectFilled(ImVec2(vx - 6, mid_y - sz_v.y * 0.5f - 3), ImVec2(vx + sz_v.x + 6, mid_y + sz_v.y * 0.5f + 3), IM_COL32(16, 185, 129, 36), 4.0f);
-        dl->AddRect(ImVec2(vx - 6, mid_y - sz_v.y * 0.5f - 3), ImVec2(vx + sz_v.x + 6, mid_y + sz_v.y * 0.5f + 3), IM_COL32(16, 185, 129, 130), 4.0f);
-        dl->AddText(ImVec2(vx, mid_y - sz_v.y * 0.5f), IM_COL32(52, 211, 153, 255), live_val);
-    }
-    ImGui::Dummy(ImVec2(std::max(10.0f, sz_l.x + bar_w + 20.0f), h + 4.0f));
+    float sz = S(15.0f);
+    ImU32 col = g_dark_theme ? IM_COL32(115, 226, 252, 255) : IM_COL32(12, 95, 165, 255);
+    latex_math::Metrics m = latex_math::measure_tex(tex, sz, true);
+    float h = std::max(S(20.0f), m.asc + m.desc + S(4.0f));
+    float axis_y = p.y + m.asc + S(2.0f);
+    latex_math::draw_tex_at(dl, p.x + S(2.0f), axis_y, sz, col, tex, true);
+    ImGui::Dummy(ImVec2(std::max(S(16.0f), m.w + S(6.0f)), h));
 }
 
-/* 2D 方括号 2×2 复数矩阵渲染器 (真实 R_nn / Cholesky L 可视化) */
-static void draw_math_mat2(const char *name, const char *c00, const char *c01, const char *c10, const char *c11) {
+/* 2D 方括号 2×2 复数矩阵渲染器 (左侧名称支持完整 LaTeX 排版) */
+static void draw_math_mat2(const char *latex_name, const char *c00, const char *c01, const char *c10, const char *c11) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
-    ImVec2 sn = ImGui::CalcTextSize(name);
-    float w0 = std::max(ImGui::CalcTextSize(c00).x, ImGui::CalcTextSize(c10).x) + 14.0f;
-    float w1 = std::max(ImGui::CalcTextSize(c01).x, ImGui::CalcTextSize(c11).x) + 10.0f;
-    float row_h = ImGui::GetTextLineHeight() + 5.0f;
-    float mh = row_h * 2.0f + 6.0f;
-    float mx = p.x + sn.x + 8.0f;
-    float mw = w0 + w1 + 14.0f;
-    ImU32 brk = IM_COL32(56, 218, 245, 220);
+    float nsz = S(16.5f);
+    float csz = S(15.0f);
+    ImFont *mf = g_math_font ? g_math_font : ImGui::GetFont();
+    latex_math::Metrics nm = latex_math::measure_tex(latex_name, nsz, true);
+    float w0 = std::max(mf->CalcTextSizeA(csz, FLT_MAX, 0.0f, c00).x, mf->CalcTextSizeA(csz, FLT_MAX, 0.0f, c10).x) + S(16.0f);
+    float w1 = std::max(mf->CalcTextSizeA(csz, FLT_MAX, 0.0f, c01).x, mf->CalcTextSizeA(csz, FLT_MAX, 0.0f, c11).x) + S(10.0f);
+    float row_h = csz + S(6.0f);
+    float mh = row_h * 2.0f + S(8.0f);
+    float mx = p.x + nm.w + S(8.0f);
+    float mw = w0 + w1 + S(16.0f);
+    ImU32 brk = g_dark_theme ? IM_COL32(72, 220, 248, 230) : IM_COL32(18, 96, 168, 230);
+    ImU32 c_lbl = g_dark_theme ? IM_COL32(232, 240, 250, 255) : IM_COL32(22, 34, 54, 255);
+    ImU32 c_diag = g_dark_theme ? IM_COL32(125, 225, 250, 255) : IM_COL32(12, 92, 160, 255);
+    ImU32 c_off  = g_dark_theme ? IM_COL32(250, 185, 80, 255)  : IM_COL32(185, 95, 16, 255);
 
-    dl->AddText(ImVec2(p.x, p.y + mh * 0.5f - sn.y * 0.5f), IM_COL32(230, 238, 248, 255), name);
+    latex_math::draw_tex_at(dl, p.x, p.y + mh * 0.5f, nsz, c_lbl, latex_name, true);
     /* 左方括号 */
     dl->AddLine(ImVec2(mx, p.y), ImVec2(mx, p.y + mh), brk, 1.6f);
-    dl->AddLine(ImVec2(mx, p.y), ImVec2(mx + 6, p.y), brk, 1.6f);
-    dl->AddLine(ImVec2(mx, p.y + mh), ImVec2(mx + 6, p.y + mh), brk, 1.6f);
+    dl->AddLine(ImVec2(mx, p.y), ImVec2(mx + S(6.0f), p.y), brk, 1.6f);
+    dl->AddLine(ImVec2(mx, p.y + mh), ImVec2(mx + S(6.0f), p.y + mh), brk, 1.6f);
     /* 右方括号 */
     dl->AddLine(ImVec2(mx + mw, p.y), ImVec2(mx + mw, p.y + mh), brk, 1.6f);
-    dl->AddLine(ImVec2(mx + mw - 6, p.y), ImVec2(mx + mw, p.y), brk, 1.6f);
-    dl->AddLine(ImVec2(mx + mw - 6, p.y + mh), ImVec2(mx + mw, p.y + mh), brk, 1.6f);
+    dl->AddLine(ImVec2(mx + mw - S(6.0f), p.y), ImVec2(mx + mw, p.y), brk, 1.6f);
+    dl->AddLine(ImVec2(mx + mw - S(6.0f), p.y + mh), ImVec2(mx + mw, p.y + mh), brk, 1.6f);
 
-    dl->AddText(ImVec2(mx + 8, p.y + 4),          IM_COL32(125, 225, 250, 255), c00);
-    dl->AddText(ImVec2(mx + 8 + w0, p.y + 4),     IM_COL32(250, 185, 80, 255),  c01);
-    dl->AddText(ImVec2(mx + 8, p.y + 4 + row_h),  IM_COL32(250, 185, 80, 255),  c10);
-    dl->AddText(ImVec2(mx + 8 + w0, p.y + 4 + row_h), IM_COL32(125, 225, 250, 255), c11);
-    ImGui::Dummy(ImVec2(sn.x + mw + 16.0f, mh + 6.0f));
+    dl->AddText(mf, csz, ImVec2(mx + S(8.0f), p.y + S(4.0f)),             c_diag, c00);
+    dl->AddText(mf, csz, ImVec2(mx + S(8.0f) + w0, p.y + S(4.0f)),        c_off,  c01);
+    dl->AddText(mf, csz, ImVec2(mx + S(8.0f), p.y + S(4.0f) + row_h),     c_off,  c10);
+    dl->AddText(mf, csz, ImVec2(mx + S(8.0f) + w0, p.y + S(4.0f) + row_h),c_diag, c11);
+    ImGui::Dummy(ImVec2(nm.w + mw + S(16.0f), mh + S(6.0f)));
 }
 
-/* ==================== LaTeX 风格 2D 数学公式排版引擎 (支持上下标/分式/求和/矩阵/公式框) ==================== */
-static void draw_latex_text_at(ImDrawList *dl, ImVec2 pos, float base_sz, ImU32 col, const char *expr, float *out_w = nullptr) {
-    ImFont *mf = g_math_font ? g_math_font : ImGui::GetFont();
-    float x = pos.x;
-    const char *p = expr;
-    while (*p) {
-        if ((*p == '_' || *p == '^') && p[1] != '\0') {
-            bool is_sup = (*p == '^');
-            p++;
-            char sub[64]; int k = 0;
-            if (*p == '{') {
-                p++;
-                while (*p && *p != '}' && k < 62) sub[k++] = *p++;
-                if (*p == '}') p++;
-            } else {
-                /* 单个 UTF-8 字符 */
-                unsigned char c0 = (unsigned char)*p;
-                int clen = (c0 < 0x80) ? 1 : ((c0 & 0xE0) == 0xC0 ? 2 : ((c0 & 0xF0) == 0xE0 ? 3 : 4));
-                for (int i = 0; i < clen && *p && k < 62; i++) sub[k++] = *p++;
-            }
-            sub[k] = '\0';
-            float ssz = base_sz * 0.70f;
-            float dy = is_sup ? (-base_sz * 0.24f) : (base_sz * 0.34f);
-            dl->AddText(mf, ssz, ImVec2(x, pos.y + dy), col, sub);
-            ImVec2 sz = mf->CalcTextSizeA(ssz, FLT_MAX, 0.0f, sub);
-            x += sz.x + S(1.0f);
-        } else {
-            const char *st = p;
-            while (*p && *p != '_' && *p != '^') p++;
-            dl->AddText(mf, base_sz, ImVec2(x, pos.y), col, st, p);
-            ImVec2 sz = mf->CalcTextSizeA(base_sz, FLT_MAX, 0.0f, st, p);
-            x += sz.x;
-        }
-    }
-    if (out_w) *out_w = x - pos.x;
-}
-
-static float measure_latex_w(float base_sz, const char *expr) {
-    ImFont *mf = g_math_font ? g_math_font : ImGui::GetFont();
-    float w = 0.0f;
-    const char *p = expr;
-    while (*p) {
-        if ((*p == '_' || *p == '^') && p[1] != '\0') {
-            p++;
-            char sub[64]; int k = 0;
-            if (*p == '{') { p++; while (*p && *p != '}' && k < 62) sub[k++] = *p++; if (*p == '}') p++; }
-            else {
-                unsigned char c0 = (unsigned char)*p;
-                int clen = (c0 < 0x80) ? 1 : ((c0 & 0xE0) == 0xC0 ? 2 : ((c0 & 0xF0) == 0xE0 ? 3 : 4));
-                for (int i = 0; i < clen && *p && k < 62; i++) sub[k++] = *p++;
-            }
-            sub[k] = '\0';
-            w += mf->CalcTextSizeA(base_sz * 0.70f, FLT_MAX, 0.0f, sub).x + S(1.0f);
-        } else {
-            const char *st = p;
-            while (*p && *p != '_' && *p != '^') p++;
-            w += mf->CalcTextSizeA(base_sz, FLT_MAX, 0.0f, st, p).x;
-        }
-    }
-    return w;
-}
-
-/* LaTeX 独立学术公式盒: 支持居中行内上下标、上下分式、大求和号 Σ、右对齐公式编号 (eq_no) */
-static void draw_latex_eq_box(const char *eq_no, const char *lhs, const char *num, const char *den,
-                              const char *rhs_suffix, const char *live_val) {
+/* LaTeX 独立学术公式盒: 接收标准 LaTeX 表达式，自动依据 AST 计算盒高，支持右对齐编号与实时数值代入胶囊 */
+static void draw_latex_eq_box(const char *eq_no, const char *tex, const char *live_val = "") {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p0 = ImGui::GetCursorScreenPos();
-    float box_w = ImGui::GetContentRegionAvail().x;
-    float fsz = S(18.5f);
-    bool is_frac = (den && den[0]);
-    float box_h = is_frac ? S(58.0f) : S(38.0f);
+    float box_w = std::max(S(240.0f), ImGui::GetContentRegionAvail().x);
+    float fsz = S(18.0f);
+    latex_math::Metrics m = latex_math::measure_tex(tex, fsz, false);
 
-    ImU32 bg = g_dark_theme ? IM_COL32(10, 17, 31, 245) : IM_COL32(246, 249, 254, 255);
-    ImU32 bd = g_dark_theme ? IM_COL32(42, 72, 114, 210) : IM_COL32(190, 206, 226, 255);
+    float eq_no_w = (eq_no && eq_no[0]) ? (ImGui::CalcTextSize(eq_no).x + S(18.0f)) : S(12.0f);
+    bool has_live = (live_val && live_val[0]);
+    ImVec2 vsz = has_live ? ImGui::CalcTextSize(live_val) : ImVec2(0, 0);
+    float live_need = has_live ? (vsz.x + S(26.0f)) : 0.0f;
+
+    /* 若公式过宽，先自动微缩字号以防溢出，再决定 live_val 放同行右侧还是自动折到第二行 */
+    float avail_eq_w = box_w - S(26.0f) - eq_no_w;
+    if (m.w > avail_eq_w && m.w > 1.0f) {
+        float ratio = std::max(0.72f, avail_eq_w / m.w);
+        fsz *= ratio;
+        m = latex_math::measure_tex(tex, fsz, false);
+    }
+    bool live_inline = has_live && (S(16.0f) + m.w + S(14.0f) + live_need <= box_w - eq_no_w);
+    float pad_y = S(9.0f);
+    float eq_h = std::max(S(36.0f), m.asc + m.desc + pad_y * 2.0f);
+    float extra_h = (has_live && !live_inline) ? (vsz.y + S(12.0f)) : 0.0f;
+    float box_h = eq_h + extra_h;
+
+    ImU32 bg     = g_dark_theme ? IM_COL32(10, 17, 31, 245)  : IM_COL32(246, 249, 254, 255);
+    ImU32 bd     = g_dark_theme ? IM_COL32(42, 72, 114, 210) : IM_COL32(190, 206, 226, 255);
     ImU32 accent = IM_COL32(56, 218, 245, 235);
-    ImU32 c_lhs  = g_dark_theme ? IM_COL32(236, 244, 255, 255) : IM_COL32(20, 32, 52, 255);
-    ImU32 c_math = g_dark_theme ? IM_COL32(125, 230, 255, 255) : IM_COL32(12, 95, 165, 255);
+    ImU32 c_math = g_dark_theme ? IM_COL32(230, 242, 255, 255) : IM_COL32(16, 36, 68, 255);
 
     dl->AddRectFilled(p0, ImVec2(p0.x + box_w, p0.y + box_h), bg, S(6.0f));
     dl->AddRect(p0, ImVec2(p0.x + box_w, p0.y + box_h), bd, S(6.0f));
-    dl->AddRectFilled(ImVec2(p0.x + 1.0f, p0.y + S(5)), ImVec2(p0.x + S(4.0f), p0.y + box_h - S(5)), accent, S(2.0f));
+    dl->AddRectFilled(ImVec2(p0.x + 1.0f, p0.y + S(5.0f)), ImVec2(p0.x + S(4.0f), p0.y + box_h - S(5.0f)), accent, S(2.0f));
 
     float cx = p0.x + S(16.0f);
-    float mid_y = p0.y + box_h * 0.5f;
-    if (lhs && lhs[0]) {
-        float w_l = 0.0f;
-        draw_latex_text_at(dl, ImVec2(cx, mid_y - fsz * 0.52f), fsz, c_lhs, lhs, &w_l);
-        cx += w_l + S(6.0f);
-    }
-    if (is_frac) {
-        float wn = measure_latex_w(fsz * 0.92f, num);
-        float wd = measure_latex_w(fsz * 0.92f, den);
-        float bar_w = std::max(wn, wd) + S(16.0f);
-        draw_latex_text_at(dl, ImVec2(cx + (bar_w - wn) * 0.5f, p0.y + S(5.0f)), fsz * 0.92f, c_math, num);
-        dl->AddLine(ImVec2(cx, mid_y), ImVec2(cx + bar_w, mid_y), IM_COL32(110, 235, 220, 235), 1.5f);
-        draw_latex_text_at(dl, ImVec2(cx + (bar_w - wd) * 0.5f, mid_y + S(4.0f)), fsz * 0.92f, c_math, den);
-        cx += bar_w + S(8.0f);
-    } else if (num && num[0]) {
-        float wn = 0.0f;
-        draw_latex_text_at(dl, ImVec2(cx, mid_y - fsz * 0.52f), fsz, c_math, num, &wn);
-        cx += wn + S(8.0f);
-    }
-    if (rhs_suffix && rhs_suffix[0]) {
-        float ws = 0.0f;
-        draw_latex_text_at(dl, ImVec2(cx, mid_y - fsz * 0.52f), fsz, c_lhs, rhs_suffix, &ws);
-        cx += ws + S(10.0f);
-    }
-    if (live_val && live_val[0]) {
-        ImVec2 vsz = ImGui::CalcTextSize(live_val);
-        float vx = cx + S(6.0f);
-        if (vx + vsz.x + S(54.0f) < p0.x + box_w) {
-            dl->AddRectFilled(ImVec2(vx - S(6), mid_y - vsz.y * 0.5f - S(3)), ImVec2(vx + vsz.x + S(6), mid_y + vsz.y * 0.5f + S(3)), IM_COL32(16, 185, 129, 38), S(4.0f));
-            dl->AddRect(ImVec2(vx - S(6), mid_y - vsz.y * 0.5f - S(3)), ImVec2(vx + vsz.x + S(6), mid_y + vsz.y * 0.5f + S(3)), IM_COL32(16, 185, 129, 145), S(4.0f));
-            dl->AddText(ImVec2(vx, mid_y - vsz.y * 0.5f), IM_COL32(62, 235, 165, 255), live_val);
-        }
+    float axis_y = p0.y + pad_y + m.asc;
+    latex_math::draw_tex_at(dl, cx, axis_y, fsz, c_math, tex, false);
+
+    if (has_live) {
+        float vx = live_inline ? (cx + m.w + S(14.0f)) : (p0.x + S(18.0f));
+        float vy = live_inline ? (axis_y - vsz.y * 0.5f) : (p0.y + eq_h + S(2.0f));
+        dl->AddRectFilled(ImVec2(vx - S(6), vy - S(2.5f)), ImVec2(vx + vsz.x + S(6), vy + vsz.y + S(2.5f)), IM_COL32(16, 185, 129, 36), S(4.0f));
+        dl->AddRect(ImVec2(vx - S(6), vy - S(2.5f)), ImVec2(vx + vsz.x + S(6), vy + vsz.y + S(2.5f)), IM_COL32(16, 185, 129, 145), S(4.0f));
+        dl->AddText(ImVec2(vx, vy), IM_COL32(62, 235, 165, 255), live_val);
     }
     if (eq_no && eq_no[0]) {
         ImVec2 esz = ImGui::CalcTextSize(eq_no);
-        dl->AddText(ImVec2(p0.x + box_w - esz.x - S(12.0f), mid_y - esz.y * 0.5f), IM_COL32(130, 155, 188, 210), eq_no);
+        dl->AddText(ImVec2(p0.x + box_w - esz.x - S(12.0f), axis_y - esz.y * 0.5f), IM_COL32(130, 155, 188, 210), eq_no);
     }
     ImGui::Dummy(ImVec2(box_w, box_h + S(4.0f)));
 }
@@ -755,14 +669,14 @@ static void draw_latex_eq_box(const char *eq_no, const char *lhs, const char *nu
 static void draw_formula_inspector_window() {
     if (g_formula_stage < 1 || g_formula_stage > 8) return;
     bool open = true;
-    ImGui::SetNextWindowSize(ImVec2(640, 420), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(S(740.0f), S(480.0f)), ImGuiCond_FirstUseEver);
     const char *titles[9] = {
         "",
         "环节 1 · 3D 电磁射线追踪 (Friis / Fresnel / 多径统计) 公式透视",
         "环节 2 · OFDM 宽带 CFR / CP定时同步 / 盲CFO / ADC 公式透视",
         "环节 3 · ALL RAWCE (Gold / ×181>>8 / 2048-LUT / RSSI) & CE 公式透视",
-        "环节 4 · 融合 NE (导频残差 / 滑窗平滑 / 色噪检测 / 2×2 R_nn) 公式透视",
-        "环节 5 · CTP-MIMO (Cholesky L / 定点指数) & PDS-MIMO (QR / RML) 公式透视",
+        "环节 4 · 融合 NE (导频残差 / 滑窗平滑 / 色噪检测 / 2×2 噪声协方差) 公式透视",
+        "环节 5 · CTP-MIMO (Cholesky 白化 / 定点指数) & PDS-MIMO (QR / RML) 公式透视",
         "环节 6 · Gray-QAM 折叠 LLR & S(8,3) / Q-bit 定点量化公式透视",
         "环节 7 · HARQ-IR 循环缓冲 & Layered OMS LDPC 伴随式收敛公式透视",
         "环节 8 · PDCCH (OB / Non-ovlp CCE / Candi-ET / Polar De-RM / FA) 公式透视"
@@ -775,13 +689,13 @@ static void draw_formula_inspector_window() {
         char vbuf[128];
 
         if (g_formula_stage == 1) {
-            snprintf(vbuf, sizeof(vbuf), "= %.4f m (f=%.2fGHz)", lam, g_cfg.freq_ghz);
-            draw_math_frac("λ = ", "c", "f", vbuf);
-            snprintf(vbuf, sizeof(vbuf), "= %.2f dB (d=%.1fm)", fspl, d3d);
-            draw_math_frac("PL_FSPL = 20·log10(", "4π · d", "λ", vbuf);
-            draw_math_frac("Γ_TE = ", "cosθ_i - √(ε_r - sin²θ_i)", "cosθ_i + √(ε_r - sin²θ_i)", g_cfg.pol ? "当前:TM" : "当前:TE");
-            snprintf(vbuf, sizeof(vbuf), "= %.3f MHz (τ_rms=%.2fns)", g_has_probe ? (double)g_cst.coh_bw_mhz : 0.0, g_has_probe ? (double)g_cst.rms_delay_ns : 0.0);
-            draw_math_frac("B_c (50%) ≈ ", "1", "5 · τ_rms", vbuf);
+            snprintf(vbuf, sizeof(vbuf), "= %.4f m (f=%.2f GHz)", lam, g_cfg.freq_ghz);
+            draw_latex_eq_box("(1.1)", "\\lambda = \\frac{c}{f}", vbuf);
+            snprintf(vbuf, sizeof(vbuf), "= %.2f dB (d=%.1f m)", fspl, d3d);
+            draw_latex_eq_box("(1.2)", "\\mathrm{PL}_{\\mathrm{FSPL}} = 20 \\log_{10}\\left(\\frac{4\\pi d}{\\lambda}\\right)", vbuf);
+            draw_latex_eq_box("(1.3)", "\\Gamma_{\\mathrm{TE}} = \\frac{\\cos\\theta_i - \\sqrt{\\varepsilon_r - \\sin^2\\theta_i}}{\\cos\\theta_i + \\sqrt{\\varepsilon_r - \\sin^2\\theta_i}}", g_cfg.pol ? "当前: TM" : "当前: TE");
+            snprintf(vbuf, sizeof(vbuf), "= %.3f MHz (τ_rms=%.2f ns)", g_has_probe ? (double)g_cst.coh_bw_mhz : 0.0, g_has_probe ? (double)g_cst.rms_delay_ns : 0.0);
+            draw_latex_eq_box("(1.4)", "B_c \\approx \\frac{1}{5\\,\\tau_{\\mathrm{rms}}}", vbuf);
             ImGui::Separator();
             ImGui::BulletText("传播掩码 = 0x%02X | 有效多径 = %d (%s) | 总接收功率 = %.2f dBm | 角度扩展 σ_θ = %.1f°",
                               g_cfg.prop_mask, g_has_probe ? g_probe.n : 0, (g_has_probe && g_cst.has_los) ? "LOS" : "NLOS",
@@ -789,13 +703,13 @@ static void draw_formula_inspector_window() {
         } else if (g_formula_stage == 2) {
             double bw_hz = (double)g_nrcfg.n_prb * 12.0 * g_nrcfg.scs_khz * 1e3;
             double wrap_c = g_nrcfg.remove_tau0 ? 0.0 : (bw_hz * (g_has_probe ? g_probe.tau0_ns * 1e-9 : 0.0));
-            draw_formula_line("H(f_k) = Σ α_l · exp( -j·2π·f_k·(τ_l - τ_ref) + j·φ_l )");
-            snprintf(vbuf, sizeof(vbuf), "= %.1f Hz (v=%.0fkm/h)", g_nr.doppler_hz, g_nrcfg.ue_speed_kmh);
-            draw_math_frac("多普勒 f_d = ", "v · f_c", "c", vbuf);
-            snprintf(vbuf, sizeof(vbuf), "盲估=%.1fHz  残余=%.1fHz", g_nr.cfo_est_hz, g_nr.cfo_res_hz);
-            draw_math_frac("盲 CFO 估计 Δf = ", "arg( Σ H_sym2* · H_sym1 )", "2π · Δt_sym", vbuf);
+            draw_latex_eq_box("(2.1)", "H(f_k) = \\sum_{l} \\alpha_l \\, e^{j\\phi_l - j 2\\pi f_k (\\tau_l - \\tau_{\\mathrm{ref}})}");
+            snprintf(vbuf, sizeof(vbuf), "= %.1f Hz (v=%.0f km/h)", g_nr.doppler_hz, g_nrcfg.ue_speed_kmh);
+            draw_latex_eq_box("(2.2)", "f_d = \\frac{v \\cdot f_c}{c}", vbuf);
+            snprintf(vbuf, sizeof(vbuf), "盲估=%.1f Hz | 残余=%+.1f Hz", g_nr.cfo_est_hz, g_nr.cfo_res_hz);
+            draw_latex_eq_box("(2.3)", "\\hat{\\Delta f} = \\frac{\\arg\\left(\\sum H_{\\mathrm{sym2}}^* \\cdot H_{\\mathrm{sym1}}\\right)}{2\\pi \\cdot \\Delta t_{\\mathrm{sym}}}", vbuf);
             snprintf(vbuf, sizeof(vbuf), "= %.1f dB (削波 %.2f%%)", g_nr.adc_sqnr_db, g_nr.adc_clip_pct);
-            draw_math_frac("ADC SQNR = 10·log10(", "P_sig", "E[ |x - Q_B(x)|² ]", vbuf);
+            draw_latex_eq_box("(2.4)", "\\mathrm{SQNR}_{\\mathrm{ADC}} = 10 \\log_{10}\\left(\\frac{P_{\\mathrm{sig}}}{\\mathbb{E}\\left[|x - Q_B(x)|^2\\right]}\\right)", vbuf);
             ImGui::Separator();
             ImGui::BulletText("定时同步 remove_tau0=%s | 相位卷绕 N_wrap=%.2f 圈 | OFDM PAPR=%.2f dB | CP峰[%d]=%.3f",
                               g_nrcfg.remove_tau0 ? "开" : "关", wrap_c, g_nr.papr_db, g_nr.sto_cp_peak_idx,
@@ -805,55 +719,54 @@ static void draw_formula_inspector_window() {
                               g_nr.sto_coarse_samp, g_nr.sto_fine_samp, g_nr.sto_est_ns, g_nr.sto_res_samp);
         } else if (g_formula_stage == 3) {
             snprintf(vbuf, sizeof(vbuf), "= 0.707031 (误差 -82.4 dB)");
-            draw_math_frac("ALL RAWCE 定点 1/√2 ≈ ", "181", "256 (>> 8)", vbuf);
-            draw_formula_line("H_raw(p) = y(p) · r*(p)   |   2048点 PhaseRotation LUT (256点对称存储)");
-            draw_formula_line("H_DFT = FFT( W_CP · IFFT(H_LS) )   |   H_LMMSE = R_hh(R_hh + σ²I)^(-1) H_LS");
+            draw_latex_eq_box("(3.1)", "\\frac{1}{\\sqrt{2}} \\approx \\frac{181}{256} \\quad (\\text{RAWCE 定点 } \\times 181 \\gg 8)", vbuf);
+            draw_latex_eq_box("(3.2)", "H_{\\mathrm{raw}}(p) = y(p) \\cdot r^*(p), \\quad \\mathbf{H}_{\\mathrm{LMMSE}} = \\mathbf{R}_{hh}\\left(\\mathbf{R}_{hh} + \\sigma_n^2 \\mathbf{I}\\right)^{-1}\\mathbf{H}_{\\mathrm{LS}}");
             snprintf(vbuf, sizeof(vbuf), "= %.2f dB", g_nr.ce_mse_db);
-            draw_math_frac("NMSE = 10·log10(", "E[ |H_hat - H|² ]", "E[ |H|² ]", vbuf);
+            draw_latex_eq_box("(3.3)", "\\mathrm{NMSE} = 10 \\log_{10}\\left(\\frac{\\mathbb{E}\\left[|\\hat{H} - H|^2\\right]}{\\mathbb{E}\\left[|H|^2\\right]}\\right)", vbuf);
             ImGui::Separator();
             ImGui::BulletText("Gold c_init = %u (0x%08X) | 导频带内 RSSI = %.2f dBm", g_nr.rawce_cinit, g_nr.rawce_cinit, g_nr.rawce_rssi_dbm);
             ImGui::BulletText("首导频解扰 H_raw[0] = %+.4f %+.4fj  →  CE 滤波后 H_est[0] = %+.4f %+.4fj",
                               g_nr.pil0_raw_re, g_nr.pil0_raw_im, g_nr.pil0_est_re, g_nr.pil0_est_im);
         } else if (g_formula_stage == 4) {
-            draw_formula_line("1) 残差: n_p = H_raw(p) - H_mmse(p)   |   频域滑窗: [1, 2, 2, 1] / 6");
-            snprintf(vbuf, sizeof(vbuf), "= %.3f (Th_W=0.25)", g_nr.ne_rho_off);
-            draw_math_frac("2) 色噪声判据 ρ_off = ", "|R_01|", "√( R_00 · R_11 )", vbuf);
+            draw_latex_eq_box("(4.1)", "\\mathbf{n}_p = \\mathbf{H}_{\\mathrm{raw}}(p) - \\mathbf{H}_{\\mathrm{mmse}}(p), \\quad \\mathbf{w}_{\\mathrm{smooth}} = \\frac{1}{6}\\,[1, 2, 2, 1]");
+            snprintf(vbuf, sizeof(vbuf), "= %.3f (门限 Th_W = 0.25)", g_nr.ne_rho_off);
+            draw_latex_eq_box("(4.2)", "\\rho_{\\mathrm{off}} = \\frac{|R_{01}|}{\\sqrt{R_{00} \\cdot R_{11}}}", vbuf);
             char m00[32], m01[32], m10[32], m11[32];
             snprintf(m00, sizeof(m00), "%.5f", g_nr.ne_rn00);
             snprintf(m01, sizeof(m01), "%+.4f%+.4fj", g_nr.ne_rn01_re, g_nr.ne_rn01_im);
             snprintf(m10, sizeof(m10), "%+.4f%+.4fj", g_nr.ne_rn01_re, -g_nr.ne_rn01_im);
             snprintf(m11, sizeof(m11), "%.5f", g_nr.ne_rn11);
-            draw_math_mat2("3) 实时 RB0 噪声协方差 R_nn = ", m00, m01, m10, m11);
+            draw_math_mat2("\\mathbf{R}_{nn}(\\mathrm{RB}_0) =", m00, m01, m10, m11);
             ImGui::Separator();
             ImGui::BulletText("全带色噪声=%s | InterfRBSet 受扰 RB=%d (连续>3自动扩邻域) | 宽带 σ²_hat=%.5f",
                               g_nr.ne_diag.is_wb_colored ? "是" : "否", g_nr.ne_diag.n_interf_rb, g_nr.ne_est_var);
         } else if (g_formula_stage == 5) {
-            draw_formula_line("1) Cholesky 白化: R_nn = L·L^H,  H_w = L^(-1)·H,  y_w = L^(-1)·y");
+            draw_latex_eq_box("(5.1)", "\\mathbf{R}_{nn} = \\mathbf{L}\\mathbf{L}^H \\Rightarrow \\mathbf{H}_w = \\mathbf{L}^{-1}\\mathbf{H}, \\quad \\mathbf{y}_w = \\mathbf{L}^{-1}\\mathbf{y}");
             char l00[32], l01[32], l10[32], l11[32];
             snprintf(l00, sizeof(l00), "%.4f", g_nr.chol_l00);
             snprintf(l01, sizeof(l01), "0.0000");
             snprintf(l10, sizeof(l10), "%+.4f%+.4fj", g_nr.chol_l10_re, g_nr.chol_l10_im);
             snprintf(l11, sizeof(l11), "%.4f", g_nr.chol_l11);
-            draw_math_mat2("   实时下三角白化因子 L = ", l00, l01, l10, l11);
-            draw_formula_line("2) MMSE-IRC: W = (H^H R_nn^(-1) H + I)^(-1) H^H R_nn^(-1)  |  PDS-RML 8×5 QR 树搜索");
-            snprintf(vbuf, sizeof(vbuf), "EVM=%.2f%%  SINR=%.2fdB", g_nr.evm_pct, g_nr.post_sinr_db);
-            draw_math_frac("3) 均衡质量 EVM = √(", "E[ |s_hat - s|² ]", "E[ |s|² ]", vbuf);
+            draw_math_mat2("\\mathbf{L}_{\\mathrm{Chol}} =", l00, l01, l10, l11);
+            draw_latex_eq_box("(5.2)", "\\mathbf{W}_{\\mathrm{IRC}} = \\left(\\mathbf{H}^H \\mathbf{R}_{nn}^{-1} \\mathbf{H} + \\mathbf{I}\\right)^{-1} \\mathbf{H}^H \\mathbf{R}_{nn}^{-1}");
+            snprintf(vbuf, sizeof(vbuf), "EVM=%.2f%% | SINR=%.2f dB", g_nr.evm_pct, g_nr.post_sinr_db);
+            draw_latex_eq_box("(5.3)", "\\mathrm{EVM} = \\sqrt{\\frac{\\mathbb{E}\\left[|\\hat{s} - s|^2\\right]}{\\mathbb{E}\\left[|s|^2\\right]}}", vbuf);
             ImGui::Separator();
             ImGui::BulletText("信道条件数 κ(H) = %.2f | CTP-MIMO 定点指数追踪: shift_r=%d (偶数), n_exp_hw=%d",
                               g_nr.mimo_cond_num, g_nr.ctp_shift_r, g_nr.ctp_exp_out);
         } else if (g_formula_stage == 6) {
             double q_lim = (g_nrcfg.ldpc_q_bits > 0) ? ((double)((1 << (g_nrcfg.ldpc_q_bits - 1)) - 1) / (double)(1 << g_nrcfg.ldpc_q_frac)) : 16.0;
-            snprintf(vbuf, sizeof(vbuf), "E[|LLR|]=%.2f", g_nr.llr_mean_abs);
-            draw_math_frac("1) Max-Log LLR(b_k) = ", "min_{S1}|r-s|² - min_{S0}|r-s|²", "2 · σ²_axis", vbuf);
-            snprintf(vbuf, sizeof(vbuf), "限幅±%.2f  截断率=%.1f%%", q_lim, g_nr.llr_clip_pct);
-            draw_math_frac("2) S(8,3)/Q-bit 定点 LLR_Q = ", "clip( round(LLR · 2^f), ±(2^(B-1)-1) )", "2^f", vbuf);
+            snprintf(vbuf, sizeof(vbuf), "E[|LLR|] = %.2f", g_nr.llr_mean_abs);
+            draw_latex_eq_box("(6.1)", "\\mathrm{LLR}(b_k) = \\frac{\\min_{s \\in S_1} |r - s|^2 - \\min_{s \\in S_0} |r - s|^2}{2\\,\\sigma_{\\mathrm{axis}}^2}", vbuf);
+            snprintf(vbuf, sizeof(vbuf), "限幅 ±%.2f | 截断率=%.1f%%", q_lim, g_nr.llr_clip_pct);
+            draw_latex_eq_box("(6.2)", "\\mathrm{LLR}_Q = \\frac{\\clip\\left(\\round(\\mathrm{LLR} \\cdot 2^f),\\; \\pm(2^{B-1}-1)\\right)}{2^f}", vbuf);
             ImGui::Separator();
             ImGui::BulletText("实测 LLR 范围 = [%.2f, %.2f] | 调制 Qm=%d (%dQAM) | Gray-QAM 分段线性折叠",
                               g_nr.llr_min, g_nr.llr_max, g_nr.qm, 1 << g_nr.qm);
         } else if (g_formula_stage == 7) {
-            draw_formula_line("1) HARQ-IR 软合并:  LLR_cb[n] ← LLR_cb[n] + LLR_rx[n]   (RV: 0 → 2 → 3 → 1)");
-            draw_formula_line("2) Layered OMS 校验更新:  m_{c→v} = (∏ sgn(q)) · max(0, min_{v'≠v}|q| - β), β=0.5");
-            draw_formula_line("3) 伴随式早停:  s = H · u_hat^T (mod 2),  w(s) == 0 即提前收敛");
+            draw_latex_eq_box("(7.1)", "\\mathrm{LLR}_{\\mathrm{cb}}[n] \\leftarrow \\mathrm{LLR}_{\\mathrm{cb}}[n] + \\mathrm{LLR}_{\\mathrm{rx}}[n] \\quad (\\mathrm{RV}: 0 \\to 2 \\to 3 \\to 1)");
+            draw_latex_eq_box("(7.2)", "m_{c \\to v} = \\left(\\prod_{v' \\ne v} \\sgn(q_{v'})\\right) \\cdot \\max\\left(0,\\; \\min_{v' \\ne v} |q_{v'}| - \\beta\\right), \\quad \\beta = 0.5");
+            draw_latex_eq_box("(7.3)", "\\mathbf{s} = \\mathbf{H} \\cdot \\hat{\\mathbf{u}}^T \\pmod{2}, \\quad w(\\mathbf{s}) = 0 \\Rightarrow \\text{提前收敛}");
             ImGui::Separator();
             ImGui::BulletText("TBS=%d bit | BG%d Zc=%d C=%d | R=%.3f | HARQ=%d次 | 迭代=%.1f次 | CRC=%s",
                               g_nr.tbs, g_nr.bg, g_nr.zc, g_nr.n_cb, g_nr.code_rate, g_nr.tx_used, g_nr.avg_iters, g_nr.crc_ok ? "PASS" : "FAIL");
@@ -863,9 +776,9 @@ static void draw_formula_inspector_window() {
         } else if (g_formula_stage == 8) {
             const char *et_br[4] = { "未触发", "干扰分支A", "非干扰B1(均跌)", "非干扰B2(极差)" };
             const char *pm_nm[3] = { "Puncturing (打孔)", "Shortening (缩短)", "Repetition (重复)" };
-            draw_formula_line("1) 搜索空间哈希:  Y_p = (39827 · Y_{p-1}) mod 65537  (Y_{-1} = RNTI)");
+            draw_latex_eq_box("(8.1)", "Y_p = (39827 \\cdot Y_{p-1}) \\bmod 65537, \\quad Y_{-1} = \\mathrm{RNTI}");
             snprintf(vbuf, sizeof(vbuf), "= %.1f (K=64, AL=2)", g_nr.pdcch_et_cr_eq);
-            draw_math_frac("2) Candi-ET 免除法码率 CR_eq = ", "K", "2^(log2 AL)  (即 K >> al_type)", vbuf);
+            draw_latex_eq_box("(8.2)", "\\mathrm{CR}_{\\mathrm{eq}} = \\frac{K}{2^{\\log_2 \\mathrm{AL}}} \\quad (\\text{即硬件移位 } K \\gg \\mathrm{al\\_type})", vbuf);
             ImGui::Separator();
             ImGui::BulletText("OB & Non-ovlp CCE: RNTI=%d → Y_p=%d | 唯一CCE=%d/48 | 去重节省=%d次",
                               g_pdcch_rnti, g_pdcch_yp, g_pdcch_uniq, g_pdcch_saved);
@@ -950,7 +863,7 @@ static void draw_sc_probe_window() {
             fmt_c2(a01, sizeof(a01), sp.h_true_re[1], sp.h_true_im[1]);
             fmt_c2(a10, sizeof(a10), sp.h_true_re[2], sp.h_true_im[2]);
             fmt_c2(a11, sizeof(a11), sp.h_true_re[3], sp.h_true_im[3]);
-            draw_math_mat2("H_true(k) = ", a00, a01, a10, a11);
+            draw_math_mat2(R"(\mathbf{H}_{\mathrm{true}}(k) =)", a00, a01, a10, a11);
         }
 
         /* Step 1 */
@@ -973,7 +886,7 @@ static void draw_sc_probe_window() {
             fmt_c2(a01, sizeof(a01), sp.pil_raw_re[1], sp.pil_raw_im[1]);
             fmt_c2(a10, sizeof(a10), sp.pil_raw_re[2], sp.pil_raw_im[2]);
             fmt_c2(a11, sizeof(a11), sp.pil_raw_re[3], sp.pil_raw_im[3]);
-            draw_math_mat2("H_raw(p_near) = ", a00, a01, a10, a11);
+            draw_math_mat2(R"(\mathbf{H}_{\mathrm{raw}}(p_{\mathrm{near}}) =)", a00, a01, a10, a11);
         }
 
         /* Step 3 */
@@ -982,7 +895,7 @@ static void draw_sc_probe_window() {
             fmt_c2(a01, sizeof(a01), sp.h_est_re[1], sp.h_est_im[1]);
             fmt_c2(a10, sizeof(a10), sp.h_est_re[2], sp.h_est_im[2]);
             fmt_c2(a11, sizeof(a11), sp.h_est_re[3], sp.h_est_im[3]);
-            draw_math_mat2("H_est(k) = ", a00, a01, a10, a11);
+            draw_math_mat2(R"(\mathbf{H}_{\mathrm{est}}(k) =)", a00, a01, a10, a11);
             ImGui::BulletText("该子载波估计误差 NMSE(k) = %.2f dB", sp.ce_nmse_db);
         }
 
@@ -994,7 +907,7 @@ static void draw_sc_probe_window() {
             fmt_c2(a01, sizeof(a01), sp.rn_fin_01_re, sp.rn_fin_01_im);
             fmt_c2(a10, sizeof(a10), sp.rn_fin_01_re, -sp.rn_fin_01_im);
             snprintf(a11, sizeof(a11), "%.5f", sp.rn_fin_11);
-            draw_math_mat2("R_nn(RB) = ", a00, a01, a10, a11);
+            draw_math_mat2(R"(\mathbf{R}_{nn}(\mathrm{RB}) =)", a00, a01, a10, a11);
         }
 
         /* Step 5 */
@@ -1007,13 +920,13 @@ static void draw_sc_probe_window() {
             snprintf(a01, sizeof(a01), "0");
             fmt_c2(a10, sizeof(a10), sp.chol_l10_re, sp.chol_l10_im);
             snprintf(a11, sizeof(a11), "%.4f", sp.chol_l11);
-            draw_math_mat2("L(RB) = ", a00, a01, a10, a11);
+            draw_math_mat2(R"(\mathbf{L}(\mathrm{RB}) =)", a00, a01, a10, a11);
 
             fmt_c2(a00, sizeof(a00), sp.hw_re[0], sp.hw_im[0]);
             fmt_c2(a01, sizeof(a01), sp.hw_re[1], sp.hw_im[1]);
             fmt_c2(a10, sizeof(a10), sp.hw_re[2], sp.hw_im[2]);
             fmt_c2(a11, sizeof(a11), sp.hw_re[3], sp.hw_im[3]);
-            draw_math_mat2("H_w(k) = L^-1 H_est = ", a00, a01, a10, a11);
+            draw_math_mat2(R"(\mathbf{H}_w(k) = \mathbf{L}^{-1}\mathbf{H}_{\mathrm{est}} =)", a00, a01, a10, a11);
             ImGui::BulletText("白化接收向量 y_w(k) = [%+.4f%+.4fj, %+.4f%+.4fj]  |  真实 SVD 条件数 κ(H_est) = %.3f",
                               sp.yw_re[0], sp.yw_im[0], sp.yw_re[1], sp.yw_im[1], sp.sc_cond_num);
             draw_cholesky_ellipse(sp.rn_fin_00, sp.rn_fin_01_re, sp.rn_fin_01_im, sp.rn_fin_11);
@@ -1814,7 +1727,7 @@ static void draw_studio_ui() {
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 46.0f);
         ImGui::Combo("##rf1", &g_rf_left_mode, rf1m, 4);
         ImGui::SameLine(); if (ImGui::SmallButton("公式##f1")) g_formula_stage = 1;
-        draw_formula_line("PL=20lg(4πd/λ) | Bc≈1/(5·τ_rms)");
+        draw_formula_line(R"(\mathrm{PL} = 20\log_{10}\left(\frac{4\pi d}{\lambda}\right),\; B_c \approx \frac{1}{5\tau_{\mathrm{rms}}})");
         float ph1 = ImGui::GetContentRegionAvail().y;
         if (g_rf_left_mode == 0) {
             if (ImPlot::BeginPlot("##CIR1", ImVec2(-1, ph1), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
@@ -1901,7 +1814,7 @@ static void draw_studio_ui() {
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 46.0f);
         ImGui::Combo("##rf2", &g_rf_right_mode, rf2m, 4);
         ImGui::SameLine(); if (ImGui::SmallButton("公式##f2")) g_formula_stage = 2;
-        draw_formula_line("H(f)=Σα·e^(-j2πf(τ-τ0)+jφ)");
+        draw_formula_line(R"(H(f_k) = \sum_l \alpha_l \, e^{j\phi_l - j2\pi f_k(\tau_l - \tau_0)})");
         float ph2 = ImGui::GetContentRegionAvail().y;
         if (g_rf_right_mode == 0) {
             if (ImPlot::BeginPlot("##CFR2", ImVec2(-1, ph2), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
@@ -1977,7 +1890,7 @@ static void draw_studio_ui() {
         ImGui::SameLine();
         ImGui::TextDisabled("%.1fdB", g_nr_ok ? g_nr.ce_mse_db : 0.0);
         ImGui::SameLine(); if (ImGui::SmallButton("公式##f3")) g_formula_stage = 3;
-        draw_formula_line("H_raw=y·r*(×181>>8) | H_DFT=FFT(W·IFFT(H))");
+        draw_formula_line(R"(H_{\mathrm{raw}} = y\cdot r^*,\; \mathbf{H}_{\mathrm{DFT}} = \FFT(\mathbf{W}\cdot\IFFT(\mathbf{H}_{\mathrm{LS}})))");
         ImGui::SameLine(); if (ImGui::SmallButton(g_stg3_view ? "频域|H|" : "时域CIR")) g_stg3_view = !g_stg3_view;
         if (g_stg3_view == 0) {
             if (ImPlot::BeginPlot("##P3", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
@@ -2026,7 +1939,7 @@ static void draw_studio_ui() {
         ImGui::SameLine();
         ImGui::TextDisabled("ρ=%.2f", g_nr_ok ? g_nr.ne_rho_off : 0.0f);
         ImGui::SameLine(); if (ImGui::SmallButton("公式##f4")) g_formula_stage = 4;
-        draw_formula_line("R_nn=E[n·n^H], L·L^H=R_nn, H_w=L^-1 H");
+        draw_formula_line(R"(\mathbf{R}_{nn} = \mathbb{E}[\mathbf{n}\mathbf{n}^H],\; \mathbf{L}\mathbf{L}^H = \mathbf{R}_{nn},\; \mathbf{H}_w = \mathbf{L}^{-1}\mathbf{H})");
         ImGui::SameLine(); if (ImGui::SmallButton(g_stg4_view ? "RB噪声" : "资源栅格")) g_stg4_view = !g_stg4_view;
         if (g_stg4_view == 1) {
             ImVec2 gp0 = ImGui::GetCursorScreenPos();
@@ -2079,7 +1992,7 @@ static void draw_studio_ui() {
         ImGui::SameLine();
         ImGui::TextDisabled("EVM%.0f%%", g_nr_ok ? g_nr.evm_pct : 0.0);
         ImGui::SameLine(); if (ImGui::SmallButton("公式##f5")) g_formula_stage = 5;
-        draw_formula_line("W=(H^H R_nn^-1 H+I)^-1 H^H R_nn^-1");
+        draw_formula_line(R"(\mathbf{W} = \left(\mathbf{H}^H \mathbf{R}_{nn}^{-1} \mathbf{H} + \mathbf{I}\right)^{-1} \mathbf{H}^H \mathbf{R}_{nn}^{-1})");
         ImGui::SameLine();
         const char *s5b[3] = { "后均衡", "前均衡", "SC信噪" };
         if (ImGui::SmallButton(s5b[g_stg5_view])) g_stg5_view = (g_stg5_view + 1) % 3;
@@ -2153,7 +2066,7 @@ static void draw_studio_ui() {
         ImGui::SameLine();
         ImGui::TextDisabled("截%.0f%%", g_nr_ok ? g_nr.llr_clip_pct : 0.0f);
         ImGui::SameLine(); if (ImGui::SmallButton("公式##f6")) g_formula_stage = 6;
-        draw_formula_line("LLR_Q=clip(round(LLR·2^f),±(2^(B-1)-1))");
+        draw_formula_line(R"(\mathrm{LLR}_Q = \clip\left(\round(\mathrm{LLR}\cdot 2^f),\; \pm(2^{B-1}-1)\right))");
         if (ImPlot::BeginPlot("##P6", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
             ImPlot::SetupAxes("LLR", "计数", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
             if (g_nr_ok) {
@@ -2184,7 +2097,7 @@ static void draw_studio_ui() {
             g_ldpc_timer += ImGui::GetIO().DeltaTime;
             if (g_ldpc_timer > 0.28f) { g_ldpc_timer = 0.0f; g_ldpc_step = (g_ldpc_step % g_nr.conv_n) + 1; }
         }
-        draw_formula_line("LLR+=LLR_rx | m=sgn·max(0,min|q|-β)");
+        draw_formula_line(R"(\mathrm{LLR} \leftarrow \mathrm{LLR} + \mathrm{LLR}_{\mathrm{rx}},\; m_{c\to v} = \sgn\cdot\max(0, \min|q|-\beta))");
         if (ImPlot::BeginPlot("##P7", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
             ImPlot::SetupAxes("迭代", "伴随式", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
             if (g_nr_ok && g_nr.conv_n > 0) {
@@ -2207,7 +2120,7 @@ static void draw_studio_ui() {
         ImGui::SetNextItemWidth(76);
         if (ImGui::DragInt("##rnti8", &g_pdcch_rnti, 1, 1, 4095, "RNTI:%d")) compute_pdcch_live();
         ImGui::SameLine(); if (ImGui::SmallButton("公式##f8")) g_formula_stage = 8;
-        draw_formula_line("Yp=(39827·Y_{p-1}) mod 65537 | CR=K>>log2(AL)");
+        draw_formula_line(R"(Y_p = (39827\,Y_{p-1}) \bmod 65537,\; \mathrm{CR}_{\mathrm{eq}} = \frac{K}{2^{\log_2 \mathrm{AL}}})");
         ImGui::Text("Yp=%d | 省%dCCE | ET:%s | CRC24C:%s | IBC=%d", g_pdcch_yp, g_pdcch_saved, g_nr.pdcch_et_triggered ? "早停" : "全译", g_nr.pdcch_crc_ok ? "OK" : "FAIL", g_nr.pdcch_fa_ibc);
         ImGui::TextDisabled("CORESET 48-CCE (青:占用  绿:Non-ovlp复用命中)");
 
@@ -2381,8 +2294,10 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     static const ImWchar math_ranges[] = {
         0x00A0, 0x00FF, /* Latin-1 (± × ÷ ° ² ³) */
         0x0370, 0x03FF, /* Greek (α β γ δ ε θ λ μ π ρ σ τ φ ω Σ Δ Ω) */
+        0x2010, 0x205F, /* General Punctuation (′ — …) */
         0x2070, 0x209F, /* Superscripts & Subscripts */
-        0x2190, 0x22FF, /* Arrows & Mathematical Operators (→ ← ∑ ∏ √ ∞ ∠ ≈ ≠ ≤ ≥ ∈) */
+        0x2100, 0x214F, /* Letterlike Symbols (ℂ ℝ ℤ) */
+        0x2190, 0x22FF, /* Arrows & Mathematical Operators (→ ← ⇒ ∑ ∏ √ ∞ ∠ ≈ ≠ ≤ ≥ ∈ ⊕) */
         0x25A0, 0x25CF, /* Geometric Markers (● ■) */
         0
     };
@@ -2396,23 +2311,34 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
         }
     }
     if (!font_loaded) io.Fonts->AddFontDefault();
-    const char *math_fonts[] = {
+    const char *math_roman_fonts[] = {
         "C:\\Windows\\Fonts\\cambria.ttc",
+        "C:\\Windows\\Fonts\\times.ttf",
+        "C:\\Windows\\Fonts\\georgia.ttf"
+    };
+    const char *math_italic_fonts[] = {
+        "C:\\Windows\\Fonts\\cambriai.ttf",
         "C:\\Windows\\Fonts\\timesi.ttf",
-        "C:\\Windows\\Fonts\\georgiai.ttf",
-        "C:\\Windows\\Fonts\\times.ttf"
+        "C:\\Windows\\Fonts\\georgiai.ttf"
     };
     static ImVector<ImWchar> math_only_ranges;
     ImFontGlyphRangesBuilder mb;
     mb.AddRanges(io.Fonts->GetGlyphRangesDefault());
     mb.AddRanges(math_ranges);
     mb.BuildRanges(&math_only_ranges);
-    for (const char *mfp : math_fonts) {
+    for (const char *mfp : math_roman_fonts) {
         if (GetFileAttributesA(mfp) != INVALID_FILE_ATTRIBUTES) {
             g_math_font = io.Fonts->AddFontFromFileTTF(mfp, 28.0f, nullptr, math_only_ranges.Data);
             break;
         }
     }
+    for (const char *mfp : math_italic_fonts) {
+        if (GetFileAttributesA(mfp) != INVALID_FILE_ATTRIBUTES) {
+            g_math_italic_font = io.Fonts->AddFontFromFileTTF(mfp, 28.0f, nullptr, math_only_ranges.Data);
+            break;
+        }
+    }
+    if (!g_math_italic_font) g_math_italic_font = g_math_font;
 
     ImGui_ImplWin32_InitForOpenGL(g_hw);
     ImGui_ImplOpenGL3_Init("#version 330");

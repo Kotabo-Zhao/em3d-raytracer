@@ -506,7 +506,8 @@ static void draw_beginner_classroom_view() {
 
     /* 1. 顶部 10 关两行导航栏 */
     {
-        ImGui::BeginChild("##QuestBar10", ImVec2(-1, S(82.0f)), true, ImGuiWindowFlags_NoScrollbar);
+        float qbar_h = ImGui::GetFrameHeightWithSpacing() * 2.0f + ImGui::GetStyle().WindowPadding.y * 2.0f + S(6.0f);
+        ImGui::BeginChild("##QuestBar10", ImVec2(-1, qbar_h), true, ImGuiWindowFlags_NoScrollbar);
         const char *qnames[10] = {
             "1.发射与OFDM/ADC", "2.多径与双极化信道", "3.两级CFO/STO同步", "4.RAWCE与CDM2解正交", "5.2D Wiener信道估计",
             "6.Fused NE与Cholesky", "7.MIMO检测全过程", "8.折叠LLR与LDPC", "9.HARQ与PDCCH Polar", "10.闭环CSI/SVD/PMI"
@@ -519,7 +520,7 @@ static void draw_beginner_classroom_view() {
             ImVec4 col = sel ? ImVec4(0.08f, 0.56f, 0.78f, 1.0f)
                              : (i == 6 ? ImVec4(0.32f, 0.22f, 0.52f, 1.0f) : ImVec4(0.15f, 0.22f, 0.34f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Button, col);
-            if (ImGui::Button(qnames[i], ImVec2(bw, S(28.0f)))) g_quest_idx = i;
+            if (ImGui::Button(qnames[i], ImVec2(bw, ImGui::GetFrameHeight()))) g_quest_idx = i;
             ImGui::PopStyleColor();
             if (i % 5 != 4) {
                 ImVec2 rmax = ImGui::GetItemRectMax(), rmin = ImGui::GetItemRectMin();
@@ -532,9 +533,9 @@ static void draw_beginner_classroom_view() {
         ImGui::EndChild();
     }
 
-    float bit_bar_h = S(78.0f);
-    float body_h = std::max(S(320.0f), avail_h - S(84.0f) - bit_bar_h);
-    float left_w = avail_w * 0.46f;
+    float bit_bar_h = ImGui::GetTextLineHeightWithSpacing() * 3.1f + ImGui::GetStyle().WindowPadding.y * 2.0f + S(12.0f);
+    float body_h = std::max(S(260.0f), ImGui::GetContentRegionAvail().y - bit_bar_h - ImGui::GetStyle().ItemSpacing.y);
+    float left_w = clampf(avail_w * 0.45f, S(300.0f), avail_w - S(340.0f));
 
     MimoTeachCalc mimo_c = {};
     if (g_quest_idx == 6) compute_mimo_teach(mimo_c);
@@ -691,7 +692,7 @@ static void draw_beginner_classroom_view() {
         {
             const TeachInsight &ins = g_teach_insights[g_quest_idx];
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.14f, 0.22f, 0.94f));
-            ImGui::BeginChild("##InsightCard", ImVec2(-1, S(76.0f)), true);
+            ImGui::BeginChild("##InsightCard", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
             ImGui::TextColored(ImVec4(0.38f, 0.92f, 0.72f, 1.0f), "💡 一句话直觉类比:");
             ImGui::SameLine(); ImGui::TextWrapped("%s", ins.analogy);
             ImGui::TextColored(ImVec4(0.98f, 0.72f, 0.30f, 1.0f), "⚠ 芯片/工程避坑:");

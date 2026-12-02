@@ -300,7 +300,7 @@ static void draw_teaching_lab_workspace() {
             /* Tab 0: 实时持续通信仿真监控 (Live Slot Stream) */
             if (ImGui::BeginTabItem("实时持续仿真监控 (Live)")) {
                 ImGui::PushStyleColor(ImGuiCol_Button, g_live_sim ? ImVec4(0.86f, 0.30f, 0.22f, 1.0f) : ImVec4(0.06f, 0.62f, 0.42f, 1.0f));
-                if (ImGui::Button(g_live_sim ? "■ 暂停仿真##lv" : "▶ 启动持续仿真##lv", ImVec2(S(136.0f), S(26.0f)))) {
+                if (ImGui::Button(g_live_sim ? "■ 暂停仿真##lv" : "▶ 启动持续仿真##lv", ImVec2(0, 0))) {
                     g_live_sim = !g_live_sim;
                     if (g_live_sim && g_live_slots == 0) g_live_accum = 1.0f;
                 }
@@ -312,7 +312,7 @@ static void draw_teaching_lab_workspace() {
                 ImGui::SameLine();
                 ImGui::Checkbox("同步移动 UE 轨迹##lv", &g_live_move_ue);
                 ImGui::SameLine();
-                if (ImGui::Button("清零统计##lv", ImVec2(S(80.0f), S(26.0f)))) reset_live_stats();
+                if (ImGui::Button("清零统计##lv", ImVec2(0, 0))) reset_live_stats();
 
                 ImGui::TextWrapped("学习提示：开启持续仿真后，系统按真实 5G NR 时隙节拍逐 Slot 生成独立随机传输块、AWGN 噪声与干扰，连续串联执行「CP粗同步 → 双DM-RS细同步 → RAWCE → 2D频/时域CE → Fused NE → Cholesky白化 → MIMO均衡 → HARQ/LDPC与PDCCH Polar译码」，可直观观察链路吞吐量、累积 BLER 与同步误差的动态收敛过程。");
 
@@ -325,13 +325,13 @@ static void draw_teaching_lab_workspace() {
                     g_live_slots, run_bler * 100.0, g_live_crc_pass, g_live_slots, pdcch_ok, avg_tput, g_live_bits_total * 1e-6, avg_sinr);
 
                 ImGui::Columns(2, nullptr, false);
-                if (ImPlot::BeginPlot("实时后均衡 SINR (dB)", ImVec2(-1, S(200.0f)))) {
+                if (ImPlot::BeginPlot("实时后均衡 SINR (dB)", ImVec2(-1, std::max(S(155.0f), (ImGui::GetContentRegionAvail().y - S(20.0f)) * 0.48f)))) {
                     ImPlot::SetupAxes("Slot 序号", "SINR (dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                     if (g_live_hist_n > 0) ImPlot::PlotLine("Post-EQ SINR", g_live_slot_x, g_live_sinr, g_live_hist_n);
                     ImPlot::EndPlot();
                 }
                 ImGui::NextColumn();
-                if (ImPlot::BeginPlot("实时有效吞吐量 (Mbps)", ImVec2(-1, S(200.0f)))) {
+                if (ImPlot::BeginPlot("实时有效吞吐量 (Mbps)", ImVec2(-1, std::max(S(155.0f), (ImGui::GetContentRegionAvail().y - S(20.0f)) * 0.48f)))) {
                     ImPlot::SetupAxes("Slot 序号", "Mbps", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                     if (g_live_hist_n > 0) ImPlot::PlotLine("Throughput", g_live_slot_x, g_live_tput, g_live_hist_n);
                     ImPlot::EndPlot();
@@ -339,14 +339,14 @@ static void draw_teaching_lab_workspace() {
                 ImGui::Columns(1);
 
                 ImGui::Columns(2, nullptr, false);
-                if (ImPlot::BeginPlot("实时累积 BLER 收敛曲线", ImVec2(-1, S(200.0f)))) {
+                if (ImPlot::BeginPlot("实时累积 BLER 收敛曲线", ImVec2(-1, std::max(S(155.0f), (ImGui::GetContentRegionAvail().y - S(20.0f)) * 0.48f)))) {
                     ImPlot::SetupAxes("Slot 序号", "BLER", ImPlotAxisFlags_AutoFit, 0);
                     ImPlot::SetupAxisLimits(ImAxis_Y1, -0.03, 1.05);
                     if (g_live_hist_n > 0) ImPlot::PlotLine("Running BLER", g_live_slot_x, g_live_bler_ma, g_live_hist_n);
                     ImPlot::EndPlot();
                 }
                 ImGui::NextColumn();
-                if (ImPlot::BeginPlot("实时残余频偏 |ΔCFO| & 残余时偏 |ΔSTO|", ImVec2(-1, S(200.0f)))) {
+                if (ImPlot::BeginPlot("实时残余频偏 |ΔCFO| & 残余时偏 |ΔSTO|", ImVec2(-1, std::max(S(155.0f), (ImGui::GetContentRegionAvail().y - S(20.0f)) * 0.48f)))) {
                     ImPlot::SetupAxes("Slot 序号", "残余误差", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                     if (g_live_hist_n > 0) {
                         ImPlot::PlotLine("|ΔCFO| (Hz)", g_live_slot_x, g_live_cfo_res, g_live_hist_n);
@@ -376,7 +376,7 @@ static void draw_teaching_lab_workspace() {
                 ImGui::TextColored(ImVec4(0.98f, 0.82f, 0.32f, 1.0f),
                     "Type I 码本 PMI 搜索: 最优 PMI=%d (增益 %+.2f dB)", g_nr.csi_pmi, g_nr.csi_pmi_gain_db);
                 float pmix[4] = { 0, 1, 2, 3 };
-                if (ImPlot::BeginPlot("Type I 2-Port PMI 码字 (0..3) SINR", ImVec2(-1, S(165.0f)))) {
+                if (ImPlot::BeginPlot("Type I 2-Port PMI 码字 (0..3) SINR", ImVec2(-1, std::max(S(145.0f), ImGui::GetContentRegionAvail().y * 0.36f)))) {
                     ImPlot::SetupAxes("PMI 码字", "等效 SINR (dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                     ImPlot::PlotBars("PMI SINR", pmix, g_nr.csi_pmi_sinr_db, 4, 0.5);
                     ImPlot::EndPlot();
@@ -384,7 +384,7 @@ static void draw_teaching_lab_workspace() {
                 ImGui::NextColumn();
                 ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "HARQ-IR 多次重传软合并 |LLR| 能量递增 (实际=%d次)", g_nr.tx_used);
                 float tx_x[4] = {1, 2, 3, 4};
-                if (ImPlot::BeginPlot("HARQ-IR 软合并 |LLR|", ImVec2(-1, S(165.0f)))) {
+                if (ImPlot::BeginPlot("HARQ-IR 软合并 |LLR|", ImVec2(-1, std::max(S(145.0f), ImGui::GetContentRegionAvail().y * 0.36f)))) {
                     ImPlot::SetupAxes("传输轮次 (RV0/2/3/1)", "均|LLR|", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                     ImPlot::PlotBars("合并后|LLR|", tx_x, g_nr.harq_tx_llr_abs, 4, 0.5);
                     ImPlot::EndPlot();
@@ -437,7 +437,7 @@ static void draw_teaching_lab_workspace() {
                 int nrb = std::min(24, std::max(1, g_nr.n_rb_vis));
                 float rbx[24], shf[24], exph[24];
                 for (int i = 0; i < nrb; i++) { rbx[i] = (float)i; shf[i] = (float)g_nr.ctp_rb_shift_r[i]; exph[i] = (float)g_nr.ctp_rb_exp_hw[i]; }
-                if (ImPlot::BeginPlot("##CtpExp", ImVec2(-1, 170))) {
+                if (ImPlot::BeginPlot("##CtpExp", ImVec2(-1, std::max(S(150.0f), ImGui::GetContentRegionAvail().y * 0.38f)))) {
                     ImPlot::SetupAxes("PRB 索引", "位移/指数");
                     ImPlot::PlotStairs("shift_r (偶数右移)", rbx, shf, nrb);
                     ImPlot::PlotStairs("n_exp_hw (公共指数)", rbx, exph, nrb);
@@ -466,7 +466,7 @@ static void draw_teaching_lab_workspace() {
 
                 ImGui::Columns(2, nullptr, false);
                 /* 图1: 真实 van de Beek CP 滑窗自相关 + 定时峰值 */
-                if (ImPlot::BeginPlot("真实 CP 滑窗自相关 (van de Beek ML)", ImVec2(-1, 155))) {
+                if (ImPlot::BeginPlot("真实 CP 滑窗自相关 (van de Beek ML)", ImVec2(-1, std::max(S(145.0f), ImGui::GetContentRegionAvail().y * 0.34f)))) {
                     ImPlot::SetupAxes("样点索引 d", "Λ(d)");
                     ImPlot::SetupAxisLimits(ImAxis_Y1, 0.0, 1.08);
                     ImPlot::PlotLine("Λ(d)", g_nr.cp_corr, 64);
@@ -477,7 +477,7 @@ static void draw_teaching_lab_workspace() {
                 ImGui::NextColumn();
                 /* 图2: STO 频域相位斜坡 (补偿前 vs 补偿后) */
                 int np_p = std::min(64, std::max(2, g_nr.sto_phase_n));
-                if (ImPlot::BeginPlot("STO 频域导频相位斜坡 (去旋转前后)", ImVec2(-1, 155))) {
+                if (ImPlot::BeginPlot("STO 频域导频相位斜坡 (去旋转前后)", ImVec2(-1, std::max(S(145.0f), ImGui::GetContentRegionAvail().y * 0.34f)))) {
                     ImPlot::SetupAxes("导频序号 p", "解卷绕相位 (rad)");
                     ImPlot::PlotLine("补偿前 (含STO斜坡)", g_nr.sto_phase_raw, np_p);
                     ImPlot::PlotLine("去旋转补偿后", g_nr.sto_phase_comp, np_p);
@@ -489,7 +489,7 @@ static void draw_teaching_lab_workspace() {
                 /* 图3: CFO 14符号相位旋转轨迹 (补偿前 vs NCO补偿后) */
                 float sym_x[14];
                 for (int s = 0; s < 14; s++) sym_x[s] = (float)s;
-                if (ImPlot::BeginPlot("14 符号 CFO 公共相位误差轨迹 (CPE)", ImVec2(-1, 155))) {
+                if (ImPlot::BeginPlot("14 符号 CFO 公共相位误差轨迹 (CPE)", ImVec2(-1, std::max(S(145.0f), ImGui::GetContentRegionAvail().y * 0.34f)))) {
                     ImPlot::SetupAxes("OFDM 符号 l (0..13)", "累积相位 (rad)");
                     ImPlot::PlotLine("NCO 补偿前", sym_x, g_nr.cfo_sym_phase_raw, 14);
                     ImPlot::PlotLine("NCO 补偿后", sym_x, g_nr.cfo_sym_phase_comp, 14);
@@ -497,7 +497,7 @@ static void draw_teaching_lab_workspace() {
                 }
                 ImGui::NextColumn();
                 /* 图4: 时域 14 符号 Jakes-Wiener 插值系数 (l0=2, l1=11) */
-                if (ImPlot::BeginPlot("时域 14 符号 Jakes-Wiener 插值系数", ImVec2(-1, 155))) {
+                if (ImPlot::BeginPlot("时域 14 符号 Jakes-Wiener 插值系数", ImVec2(-1, std::max(S(145.0f), ImGui::GetContentRegionAvail().y * 0.34f)))) {
                     ImPlot::SetupAxes("OFDM 符号 l (0..13)", "时域权重 w_t(l)");
                     ImPlot::PlotLine("w_t0 (前导DM-RS l=2)", sym_x, g_nr.ce_wt_d0, 14);
                     ImPlot::PlotLine("w_t1 (附加DM-RS l=11)", sym_x, g_nr.ce_wt_d1, 14);
@@ -513,7 +513,7 @@ static void draw_teaching_lab_workspace() {
                 if (wn > 0) {
                     float px[12];
                     for (int i = 0; i < wn; i++) px[i] = (float)g_nr.ce_w_pil_sc[i];
-                    if (ImPlot::BeginPlot("频域 12-Tap 导频插值权重 w_f(k, p)", ImVec2(-1, 170))) {
+                    if (ImPlot::BeginPlot("频域 12-Tap 导频插值权重 w_f(k, p)", ImVec2(-1, std::max(S(150.0f), ImGui::GetContentRegionAvail().y * 0.38f)))) {
                         ImPlot::SetupAxes("导频子载波索引 p_sc", "插值系数 w_i");
                         ImPlot::PlotLine("Wiener / LMMSE", px, g_nr.ce_w_lmmse, wn);
                         ImPlot::PlotLine("Linear 线性", px, g_nr.ce_w_linear, wn);
@@ -551,7 +551,7 @@ static void draw_teaching_lab_workspace() {
                     }
                 }
                 if (g_sweep.valid) {
-                    if (ImPlot::BeginPlot("##SweepBLER", ImVec2(-1, 220))) {
+                    if (ImPlot::BeginPlot("##SweepBLER", ImVec2(-1, std::max(S(180.0f), ImGui::GetContentRegionAvail().y * 0.48f)))) {
                         ImPlot::SetupAxes("SNR (dB)", "BLER");
                         ImPlot::SetupAxisLimits(ImAxis_Y1, -0.05, 1.05);
                         ImPlot::PlotLine("Fused NE + IRC (Float)", g_sweep.snr_db, g_sweep.bler_irc, NR_SWEEP_PTS);
@@ -559,7 +559,7 @@ static void draw_teaching_lab_workspace() {
                         ImPlot::PlotLine("IRC + 6-bit 定点 LDPC", g_sweep.snr_db, g_sweep.bler_q6, NR_SWEEP_PTS);
                         ImPlot::EndPlot();
                     }
-                    if (ImPlot::BeginPlot("##SweepNMSE", ImVec2(-1, 180))) {
+                    if (ImPlot::BeginPlot("##SweepNMSE", ImVec2(-1, std::max(S(160.0f), ImGui::GetContentRegionAvail().y * 0.44f)))) {
                         ImPlot::SetupAxes("SNR (dB)", "CE NMSE (dB)");
                         ImPlot::PlotLine("LMMSE CE", g_sweep.snr_db, g_sweep.nmse_lmmse, NR_SWEEP_PTS);
                         ImPlot::PlotLine("LS-Linear CE", g_sweep.snr_db, g_sweep.nmse_ls, NR_SWEEP_PTS);

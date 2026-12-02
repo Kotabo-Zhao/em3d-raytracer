@@ -136,76 +136,179 @@ static void add_poly_prism_raw(Scene *s, float cx, float cy, float r, float z0, 
     }
 }
 
-/* 树木/植物障碍物: 木质树干 (M_WOOD) + 双层圆锥树冠 (M_FOLIAGE, ITU-R P.833 衰减) */
-static void add_tree_raw(Scene *s, float cx, float cy, float sc) {
-    float tr = 0.24f * sc, th = 2.1f * sc;
-    float cr1 = 1.65f * sc, ch1 = 3.2f * sc;
-    float cr2 = 1.20f * sc, ch2 = 2.6f * sc;
-    int segs = 6;
+/* ==================== AAA 级高精度程序化 3D 资产 (参与真实 SAH-BVH 电磁传播) ==================== */
+static void add_tapered_cyl(Scene *s, V3 a, V3 b, float r0, float r1, int segs, int mat, int bid) {
+    V3 axis = sb(b, a);
+    float len = ln(axis);
+    if (len < 1e-4f) return;
+    V3 w = ml(axis, 1.0f / len);
+    V3 up = (fabsf(w.z) < 0.9f) ? v3(0, 0, 1) : v3(1, 0, 0);
+    V3 u = nm(v3cross(up, w));
+    V3 v = v3cross(w, u);
     for (int i = 0; i < segs; i++) {
-        float a0 = (float)i * 6.2831853f / (float)segs;
-        float a1 = (float)(i + 1) * 6.2831853f / (float)segs;
-        float c0 = cosf(a0), s0 = sinf(a0), c1 = cosf(a1), s1 = sinf(a1);
-        /* 树干 */
-        V3 tb0 = v3(cx + tr*c0, cy + tr*s0, 0.0f), tb1 = v3(cx + tr*c1, cy + tr*s1, 0.0f);
-        V3 tt0 = v3(tb0.x, tb0.y, th), tt1 = v3(tb1.x, tb1.y, th);
-        tri_raw(s, tb0, tb1, tt1, M_WOOD, -1); tri_raw(s, tb0, tt1, tt0, M_WOOD, -1);
-        /* 下层树冠 */
-        V3 k0 = v3(cx + cr1*c0, cy + cr1*s0, th * 0.85f), k1 = v3(cx + cr1*c1, cy + cr1*s1, th * 0.85f);
-        tri_raw(s, k0, k1, v3(cx, cy, th * 0.85f + ch1), M_FOLIAGE, -1);
-        /* 上层树冠 */
-        V3 u0 = v3(cx + cr2*c0, cy + cr2*s0, th + ch1 * 0.45f), u1 = v3(cx + cr2*c1, cy + cr2*s1, th + ch1 * 0.45f);
-        tri_raw(s, u0, u1, v3(cx, cy, th + ch1 * 0.45f + ch2), M_FOLIAGE, -1);
+        float t0 = (float)i * 6.2831853f / (float)segs;
+        float t1 = (float)(i + 1) * 6.2831853f / (float)segs;
+        float c0 = cosf(t0), s0 = sinf(t0), c1 = cosf(t1), s1 = sinf(t1);
+        V3 d0 = ad(ml(u, c0), ml(v, s0));
+        V3 d1 = ad(ml(u, c1), ml(v, s1));
+        V3 p00 = ad(a, ml(d0, r0)), p01 = ad(a, ml(d1, r0));
+        V3 p10 = ad(b, ml(d0, r1)), p11 = ad(b, ml(d1, r1));
+        tri_raw(s, p00, p01, p11, mat, bid);
+        tri_raw(s, p00, p11, p10, mat, bid);
     }
 }
 
-/* 城市路灯: 金属灯杆 + 悬臂 (M_METAL) + 暖色发光灯头 (M_LAMP) */
+static void add_octa_sphere(Scene *s, float cx, float cy, float cz, float rx, float ry, float rz,
+                            int stacks, int slices, int mat, int bid) {
+    for (int i = 0; i < stacks; i++) {
+        float p0 = -1.5707963f + 3.1415926f * (float)i / (float)stacks;
+        float p1 = -1.5707963f + 3.1415926f * (float)(i + 1) / (float)stacks;
+        float cp0 = cosf(p0), sp0 = sinf(p0), cp1 = cosf(p1), sp1 = sinf(p1);
+        for (int j = 0; j < slices; j++) {
+            float t0 = 6.2831853f * (float)j / (float)slices;
+            float t1 = 6.2831853f * (float)(j + 1) / (float)slices;
+            V3 v00 = v3(cx + rx*cp0*cosf(t0), cy + ry*cp0*sinf(t0), cz + rz*sp0);
+            V3 v10 = v3(cx + rx*cp0*cosf(t1), cy + ry*cp0*sinf(t1), cz + rz*sp0);
+            V3 v11 = v3(cx + rx*cp1*cosf(t1), cy + ry*cp1*sinf(t1), cz + rz*sp1);
+            V3 v01 = v3(cx + rx*cp1*cosf(t0), cy + ry*cp1*sinf(t0), cz + rz*sp1);
+            if (i > 0)          tri_raw(s, v00, v10, v11, mat, bid);
+            if (i < stacks - 1) tri_raw(s, v00, v11, v01, mat, bid);
+        }
+    }
+}
+
+static void add_rot_box(Scene *s, float cx, float cy, float z0, float z1,
+                        float hx, float hy, float yaw, int mat, int bid) {
+    float c = cosf(yaw), sn = sinf(yaw);
+    V3 b[4], t[4];
+    float lx[4] = { -hx, hx, hx, -hx };
+    float ly[4] = { -hy, -hy, hy, hy };
+    for (int i = 0; i < 4; i++) {
+        float wx = cx + lx[i]*c - ly[i]*sn;
+        float wy = cy + lx[i]*sn + ly[i]*c;
+        b[i] = v3(wx, wy, z0);
+        t[i] = v3(wx, wy, z1);
+    }
+    for (int i = 0; i < 4; i++) {
+        int j = (i + 1) & 3;
+        tri_raw(s, b[i], b[j], t[j], mat, bid);
+        tri_raw(s, b[i], t[j], t[i], mat, bid);
+    }
+    tri_raw(s, t[0], t[1], t[2], mat, bid);
+    tri_raw(s, t[0], t[2], t[3], mat, bid);
+}
+
+/* AAA 级自然行道树: 粗根收分树干 + 3 根自然斜枝 + 5 团不对称蓬松球冠 (M_WOOD + M_FOLIAGE) */
+static void add_tree_raw(Scene *s, float cx, float cy, float sc) {
+    float th = 2.35f * sc;
+    /* 树池石沿 */
+    add_tapered_cyl(s, v3(cx, cy, 0.0f), v3(cx, cy, 0.22f), 0.72f*sc, 0.68f*sc, 8, M_CONCRETE, -1);
+    /* 根部微膨、上部收分树干 */
+    add_tapered_cyl(s, v3(cx, cy, 0.0f), v3(cx + 0.06f*sc, cy - 0.04f*sc, th), 0.25f*sc, 0.13f*sc, 8, M_WOOD, -1);
+    /* 3 根自然分叉主枝 */
+    V3 top = v3(cx + 0.06f*sc, cy - 0.04f*sc, th * 0.88f);
+    V3 b1 = v3(cx + 0.95f*sc, cy + 0.35f*sc, th + 1.15f*sc);
+    V3 b2 = v3(cx - 0.85f*sc, cy + 0.55f*sc, th + 1.25f*sc);
+    V3 b3 = v3(cx - 0.15f*sc, cy - 0.95f*sc, th + 1.05f*sc);
+    add_tapered_cyl(s, top, b1, 0.11f*sc, 0.05f*sc, 5, M_WOOD, -1);
+    add_tapered_cyl(s, top, b2, 0.11f*sc, 0.05f*sc, 5, M_WOOD, -1);
+    add_tapered_cyl(s, top, b3, 0.10f*sc, 0.05f*sc, 5, M_WOOD, -1);
+    /* 5 团重叠丰满树冠 (低面数平滑椭球簇, 避免生硬圆锥感) */
+    add_octa_sphere(s, cx,            cy,            th + 1.75f*sc, 1.55f*sc, 1.48f*sc, 1.35f*sc, 5, 8, M_FOLIAGE, -1);
+    add_octa_sphere(s, b1.x + 0.2f*sc, b1.y,         b1.z + 0.45f*sc, 1.18f*sc, 1.12f*sc, 0.95f*sc, 4, 7, M_FOLIAGE, -1);
+    add_octa_sphere(s, b2.x - 0.15f*sc, b2.y + 0.1f*sc, b2.z + 0.40f*sc, 1.15f*sc, 1.08f*sc, 0.98f*sc, 4, 7, M_FOLIAGE, -1);
+    add_octa_sphere(s, b3.x,          b3.y - 0.15f*sc, b3.z + 0.35f*sc, 1.10f*sc, 1.15f*sc, 0.90f*sc, 4, 7, M_FOLIAGE, -1);
+    add_octa_sphere(s, cx + 0.1f*sc,  cy + 0.08f*sc, th + 2.85f*sc, 1.05f*sc, 0.98f*sc, 0.85f*sc, 4, 7, M_FOLIAGE, -1);
+}
+
+/* AAA 级现代弧形鹅颈路灯: 铸铁八角底座 + 收分钢杆 + 5段平滑弧形悬臂 + 流线型LED灯壳 */
 static void add_streetlight_raw(Scene *s, float cx, float cy, float h, float dx, float dy) {
-    float r = 0.10f;
     float dlen = sqrtf(dx*dx + dy*dy);
     if (dlen < 1e-4f) { dx = 1.0f; dy = 0.0f; } else { dx /= dlen; dy /= dlen; }
-    /* 竖直灯杆 (4面柱) */
-    quad(s, v3(cx-r, cy-r, 0), v3(cx+r, cy-r, 0), v3(cx+r, cy-r, h), v3(cx-r, cy-r, h), v3(0,-1,0), M_METAL, -1);
-    quad(s, v3(cx+r, cy-r, 0), v3(cx+r, cy+r, 0), v3(cx+r, cy+r, h), v3(cx+r, cy-r, h), v3(1, 0,0), M_METAL, -1);
-    quad(s, v3(cx+r, cy+r, 0), v3(cx-r, cy+r, 0), v3(cx-r, cy+r, h), v3(cx+r, cy+r, h), v3(0, 1,0), M_METAL, -1);
-    quad(s, v3(cx-r, cy+r, 0), v3(cx-r, cy-r, 0), v3(cx-r, cy-r, h), v3(cx-r, cy+r, h), v3(-1,0,0), M_METAL, -1);
-    /* 悬臂与发光灯头 */
-    float lx = cx + dx * 1.45f, ly = cy + dy * 1.45f;
-    float hr = 0.24f;
-    quad(s, v3(cx, cy, h-0.12f), v3(lx, ly, h-0.06f), v3(lx, ly, h+0.08f), v3(cx, cy, h+0.04f), v3(-dy, dx, 0), M_METAL, -1);
-    quad(s, v3(lx-hr, ly-hr, h-0.18f), v3(lx+hr, ly-hr, h-0.18f), v3(lx+hr, ly+hr, h-0.18f), v3(lx-hr, ly+hr, h-0.18f), v3(0,0,-1), M_LAMP, -1);
-    quad(s, v3(lx-hr, ly-hr, h-0.18f), v3(lx+hr, ly-hr, h-0.18f), v3(lx+hr, ly-hr, h+0.04f), v3(lx-hr, ly-hr, h+0.04f), v3(0,-1,0), M_LAMP, -1);
-    quad(s, v3(lx+hr, ly-hr, h-0.18f), v3(lx+hr, ly+hr, h-0.18f), v3(lx+hr, ly+hr, h+0.04f), v3(lx+hr, ly-hr, h+0.04f), v3(1, 0,0), M_LAMP, -1);
-    quad(s, v3(lx+hr, ly+hr, h-0.18f), v3(lx-hr, ly+hr, h-0.18f), v3(lx-hr, ly+hr, h+0.04f), v3(lx+hr, ly+hr, h+0.04f), v3(0, 1,0), M_LAMP, -1);
-    quad(s, v3(lx-hr, ly+hr, h-0.18f), v3(lx-hr, ly-hr, h-0.18f), v3(lx-hr, ly-hr, h+0.04f), v3(lx-hr, ly+hr, h+0.04f), v3(-1,0,0), M_LAMP, -1);
-    quad(s, v3(lx-hr, ly-hr, h+0.04f), v3(lx+hr, ly-hr, h+0.04f), v3(lx+hr, ly+hr, h+0.04f), v3(lx-hr, ly+hr, h+0.04f), v3(0,0,1), M_METAL, -1);
+    float yaw = atan2f(dy, dx);
+    /* 铸铁底座与收分主灯杆 */
+    add_tapered_cyl(s, v3(cx, cy, 0.0f), v3(cx, cy, 0.55f), 0.24f, 0.16f, 8, M_METAL, -1);
+    add_tapered_cyl(s, v3(cx, cy, 0.55f), v3(cx, cy, h - 0.65f), 0.11f, 0.065f, 8, M_METAL, -1);
+    /* 5 段平滑鹅颈弧形悬臂 */
+    V3 prev = v3(cx, cy, h - 0.65f);
+    for (int k = 1; k <= 5; k++) {
+        float t = (float)k / 5.0f;
+        float ang = t * 1.45f; /* 0 -> ~83 deg */
+        float rad = 1.55f * (1.0f - cosf(ang));
+        float zz  = (h - 0.65f) + 0.95f * sinf(ang);
+        V3 cur = v3(cx + dx * rad, cy + dy * rad, zz);
+        add_tapered_cyl(s, prev, cur, 0.060f - 0.015f*t, 0.055f - 0.015f*t, 6, M_METAL, -1);
+        prev = cur;
+    }
+    /* 流线型金属灯罩 + 底部高亮发光 LED 面板 */
+    add_rot_box(s, prev.x + dx*0.18f, prev.y + dy*0.18f, prev.z - 0.05f, prev.z + 0.11f, 0.36f, 0.16f, yaw, M_METAL, -1);
+    add_rot_box(s, prev.x + dx*0.20f, prev.y + dy*0.20f, prev.z - 0.10f, prev.z - 0.04f, 0.28f, 0.12f, yaw, M_LAMP, -1);
 }
 
-/* 行人/人体障碍物: 约 1.75m 高 (双腿 + 躯干 + 头部, M_HUMAN 高含水介电遮挡) */
+/* AAA 级自然行走姿态行人: 球形头颈 + 收分夹克躯干 + 摆动双臂 + 迈步双腿 + 鞋履 (1.76m) */
 static void add_human_raw(Scene *s, float cx, float cy) {
-    /* 躯干 (0.82 ~ 1.46m) */
-    float tw = 0.22f, td = 0.14f;
-    quad(s, v3(cx-tw,cy-td,0.80f), v3(cx+tw,cy-td,0.80f), v3(cx+tw,cy-td,1.46f), v3(cx-tw,cy-td,1.46f), v3(0,-1,0), M_HUMAN, -1);
-    quad(s, v3(cx+tw,cy-td,0.80f), v3(cx+tw,cy+td,0.80f), v3(cx+tw,cy+td,1.46f), v3(cx+tw,cy-td,1.46f), v3(1, 0,0), M_HUMAN, -1);
-    quad(s, v3(cx+tw,cy+td,0.80f), v3(cx-tw,cy+td,0.80f), v3(cx-tw,cy+td,1.46f), v3(cx+tw,cy+td,1.46f), v3(0, 1,0), M_HUMAN, -1);
-    quad(s, v3(cx-tw,cy+td,0.80f), v3(cx-tw,cy-td,0.80f), v3(cx-tw,cy-td,1.46f), v3(cx-tw,cy+td,1.46f), v3(-1,0,0), M_HUMAN, -1);
-    quad(s, v3(cx-tw,cy-td,1.46f), v3(cx+tw,cy-td,1.46f), v3(cx+tw,cy+td,1.46f), v3(cx-tw,cy+td,1.46f), v3(0, 0,1), M_HUMAN, -1);
-    /* 双腿 (0 ~ 0.80m) */
-    float lw = 0.08f;
-    for (int side = -1; side <= 1; side += 2) {
-        float lx = cx + side * 0.10f;
-        quad(s, v3(lx-lw,cy-lw,0), v3(lx+lw,cy-lw,0), v3(lx+lw,cy-lw,0.80f), v3(lx-lw,cy-lw,0.80f), v3(0,-1,0), M_ASPHALT, -1);
-        quad(s, v3(lx+lw,cy-lw,0), v3(lx+lw,cy+lw,0), v3(lx+lw,cy+lw,0.80f), v3(lx+lw,cy-lw,0.80f), v3(1, 0,0), M_ASPHALT, -1);
-        quad(s, v3(lx+lw,cy+lw,0), v3(lx-lw,cy+lw,0), v3(lx-lw,cy+lw,0.80f), v3(lx+lw,cy+lw,0.80f), v3(0, 1,0), M_ASPHALT, -1);
-        quad(s, v3(lx-lw,cy+lw,0), v3(lx-lw,cy-lw,0), v3(lx-lw,cy-lw,0.80f), v3(lx-lw,cy+lw,0.80f), v3(-1,0,0), M_ASPHALT, -1);
+    /* 迈步双腿 (左前右后自然步态) */
+    add_tapered_cyl(s, v3(cx - 0.10f, cy + 0.12f, 0.06f), v3(cx - 0.09f, cy + 0.02f, 0.84f), 0.058f, 0.082f, 6, M_ASPHALT, -1);
+    add_tapered_cyl(s, v3(cx + 0.10f, cy - 0.12f, 0.06f), v3(cx + 0.09f, cy - 0.02f, 0.84f), 0.058f, 0.082f, 6, M_ASPHALT, -1);
+    /* 双鞋 */
+    add_rot_box(s, cx - 0.10f, cy + 0.16f, 0.0f, 0.07f, 0.06f, 0.11f, 0.0f, M_METAL, -1);
+    add_rot_box(s, cx + 0.10f, cy - 0.08f, 0.0f, 0.07f, 0.06f, 0.11f, 0.0f, M_METAL, -1);
+    /* 雕塑感躯干与肩部 (M_HUMAN 高含水介电体) */
+    add_tapered_cyl(s, v3(cx, cy, 0.82f), v3(cx, cy, 1.44f), 0.14f, 0.19f, 8, M_HUMAN, -1);
+    add_octa_sphere(s, cx, cy, 1.41f, 0.23f, 0.13f, 0.09f, 3, 7, M_HUMAN, -1);
+    /* 左右摆动双臂 */
+    add_tapered_cyl(s, v3(cx - 0.22f, cy, 1.38f), v3(cx - 0.25f, cy - 0.14f, 0.86f), 0.052f, 0.038f, 5, M_HUMAN, -1);
+    add_tapered_cyl(s, v3(cx + 0.22f, cy, 1.38f), v3(cx + 0.25f, cy + 0.14f, 0.86f), 0.052f, 0.038f, 5, M_HUMAN, -1);
+    /* 颈部与圆润头部 */
+    add_tapered_cyl(s, v3(cx, cy, 1.44f), v3(cx, cy, 1.54f), 0.055f, 0.052f, 6, M_WOOD, -1);
+    add_octa_sphere(s, cx, cy, 1.64f, 0.105f, 0.115f, 0.125f, 4, 8, M_WOOD, -1);
+}
+
+/* AAA 级城市现代轿车: 流线车身 + 玻璃座舱 + 4 车轮 + 发光前大灯 (参与金属车身反射与遮挡) */
+static void add_car_raw(Scene *s, float cx, float cy, float yaw, int body_mat) {
+    float c = cosf(yaw), sn = sinf(yaw);
+    /* 底盘与流线主车身 (长 4.4m, 宽 1.85m, 离地 0.22m~0.88m) */
+    add_rot_box(s, cx, cy, 0.22f, 0.86f, 2.20f, 0.92f, yaw, body_mat, -1);
+    /* 玻璃乘员舱 (0.86m ~ 1.46m, 前后收分) */
+    add_rot_box(s, cx - 0.18f*c, cy - 0.18f*sn, 0.86f, 1.44f, 1.12f, 0.78f, yaw, M_GLASS, -1);
+    /* 车顶金属盖 */
+    add_rot_box(s, cx - 0.18f*c, cy - 0.18f*sn, 1.44f, 1.50f, 0.96f, 0.72f, yaw, body_mat, -1);
+    /* 四个深色轮胎 */
+    float wx[4] = { 1.35f, 1.35f, -1.35f, -1.35f };
+    float wy[4] = { 0.88f, -0.88f, 0.88f, -0.88f };
+    for (int k = 0; k < 4; k++) {
+        float px = cx + wx[k]*c - wy[k]*sn;
+        float py = cy + wx[k]*sn + wy[k]*c;
+        add_rot_box(s, px, py, 0.0f, 0.58f, 0.30f, 0.14f, yaw, M_ASPHALT, -1);
     }
-    /* 头部 (1.48 ~ 1.74m) */
-    float hr = 0.12f;
-    quad(s, v3(cx-hr,cy-hr,1.48f), v3(cx+hr,cy-hr,1.48f), v3(cx+hr,cy-hr,1.74f), v3(cx-hr,cy-hr,1.74f), v3(0,-1,0), M_WOOD, -1);
-    quad(s, v3(cx+hr,cy-hr,1.48f), v3(cx+hr,cy+hr,1.48f), v3(cx+hr,cy+hr,1.74f), v3(cx+hr,cy-hr,1.74f), v3(1, 0,0), M_WOOD, -1);
-    quad(s, v3(cx+hr,cy+hr,1.48f), v3(cx-hr,cy+hr,1.48f), v3(cx-hr,cy+hr,1.74f), v3(cx+hr,cy+hr,1.74f), v3(0, 1,0), M_WOOD, -1);
-    quad(s, v3(cx-hr,cy+hr,1.48f), v3(cx-hr,cy-hr,1.48f), v3(cx-hr,cy-hr,1.74f), v3(cx-hr,cy+hr,1.74f), v3(-1,0,0), M_WOOD, -1);
-    quad(s, v3(cx-hr,cy-hr,1.74f), v3(cx+hr,cy-hr,1.74f), v3(cx+hr,cy+hr,1.74f), v3(cx-hr,cy+hr,1.74f), v3(0, 0,1), M_WOOD, -1);
+    /* 发光 LED 前大灯 */
+    for (int side = -1; side <= 1; side += 2) {
+        float lx = cx + 2.22f*c - (side * 0.65f)*sn;
+        float ly = cy + 2.22f*sn + (side * 0.65f)*c;
+        add_rot_box(s, lx, ly, 0.50f, 0.68f, 0.06f, 0.16f, yaw, M_LAMP, -1);
+    }
+}
+
+/* 屋顶 5G Massive MIMO 基站抱杆与三扇区天线阵 + HVAC 空调机组 */
+static void add_rooftop_details(Scene *s, float x0, float y0, float x1, float y1, float h, int has_5g, int bid) {
+    float wx = x1 - x0, wy = y1 - y0;
+    float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1);
+    if (wx > 6.5f && wy > 6.5f) {
+        /* 屋顶女儿墙装饰框与 HVAC 冷却机组 */
+        add_rot_box(s, x0 + wx*0.28f, y0 + wy*0.28f, h, h + 1.35f, 1.25f, 0.85f, 0.0f, M_METAL, bid);
+        add_rot_box(s, x0 + wx*0.28f, y0 + wy*0.56f, h, h + 1.15f, 0.95f, 0.75f, 0.0f, M_CONCRETE, bid);
+    }
+    if (has_5g && wx > 5.0f && wy > 5.0f) {
+        /* 5G 基站钢抱杆 + 3 面相控阵天线面板 + 顶部航空警示红灯 */
+        float mx = cx + wx * 0.18f, my = cy + wy * 0.18f;
+        add_tapered_cyl(s, v3(mx, my, h), v3(mx, my, h + 4.8f), 0.14f, 0.09f, 6, M_METAL, bid);
+        for (int a = 0; a < 3; a++) {
+            float ang = (float)a * 2.0943951f;
+            float px = mx + cosf(ang) * 0.42f, py = my + sinf(ang) * 0.42f;
+            add_rot_box(s, px, py, h + 3.1f, h + 4.5f, 0.09f, 0.24f, ang, M_CONCRETE, bid);
+        }
+        add_octa_sphere(s, mx, my, h + 4.95f, 0.16f, 0.16f, 0.16f, 3, 6, M_LAMP, bid);
+    }
 }
 
 static int pick_mat(Rng *r) {
@@ -285,7 +388,11 @@ static void gen_city(Scene *s, Rng *r, float den) {
                     float pr = 0.45f * fminf(fx1 - fx0, fy1 - fy0);
                     float pcx = 0.5f * (fx0 + fx1), pcy = 0.5f * (fy0 + fy1);
                     add_poly_prism_raw(s, pcx, pcy, pr, 0.0f, h, 8, M_GLASS);
-                    if (pr > 3.2f) add_poly_prism_raw(s, pcx, pcy, pr * 0.62f, h, h + 6.5f, 8, M_METAL);
+                    if (pr > 3.2f) {
+                        add_poly_prism_raw(s, pcx, pcy, pr * 0.62f, h, h + 6.5f, 8, M_METAL);
+                        add_tapered_cyl(s, v3(pcx, pcy, h + 6.5f), v3(pcx, pcy, h + 15.5f), 0.38f, 0.06f, 6, M_METAL, -1);
+                        add_octa_sphere(s, pcx, pcy, h + 15.6f, 0.24f, 0.24f, 0.24f, 3, 6, M_LAMP, -1);
+                    }
                 } else {
                     int bid0 = add_box(s, fx0, fy0, fx1, fy1, 0.0f, h, mat, 0);
                     /* 退台塔身 / 屋顶设备间 / 坡屋顶装饰，让城市天际线富有建筑层次感 */
@@ -298,9 +405,12 @@ static void gen_city(Scene *s, Rng *r, float den) {
                             add_box(s, ux0, uy0, ux1, uy1, h, h2, mat == M_GLASS ? M_METAL : mat, 0);
                             if (ux1 - ux0 > 5.0f && uy1 - uy0 > 5.0f)
                                 add_box(s, ux0 + 1.2f, uy0 + 1.2f, ux1 - 1.2f, uy1 - 1.2f, h2, h2 + 2.6f, M_METAL, 0);
+                            add_rooftop_details(s, ux0, uy0, ux1, uy1, h2, rnd(r) < 0.45f, bid0);
                         }
                     } else if (h < 18.0f && rnd(r) < 0.40f && bid0 >= 0) {
                         add_pitched_roof(s, fx0, fy0, fx1, fy1, h, rr(r, 2.2f, 4.5f), M_BRICK, bid0);
+                    } else if (bid0 >= 0) {
+                        add_rooftop_details(s, fx0, fy0, fx1, fy1, h, rnd(r) < 0.35f, bid0);
                     }
                 }
             }
@@ -312,14 +422,27 @@ static void gen_city(Scene *s, Rng *r, float den) {
             float bx = ox + (float)i * pitch, by = oy + (float)j * pitch;
             float sx_edge = bx + block + street * 0.22f;
             float sy_edge = by + block + street * 0.22f;
+            /* 抬升式混凝土人行道基座 (0.16m 路缘石层次感) */
+            add_rot_box(s, bx + block * 0.5f, by + block * 0.5f, 0.0f, 0.16f,
+                        block * 0.5f + 0.6f, block * 0.5f + 0.6f, 0.0f, M_CONCRETE, -1);
             if (i + 1 < nx && sx_edge < S - 2.0f) {
-                add_tree_raw(s, sx_edge, by + block * 0.28f, rr(r, 0.85f, 1.25f));
-                add_streetlight_raw(s, sx_edge, by + block * 0.65f, 6.2f, 1.0f, 0.0f);
-                if (rnd(r) < 0.70f) add_human_raw(s, sx_edge + 1.1f, by + block * 0.48f);
+                add_tree_raw(s, sx_edge, by + block * 0.28f, rr(r, 0.88f, 1.22f));
+                add_streetlight_raw(s, sx_edge, by + block * 0.65f, 6.4f, 1.0f, 0.0f);
+                if (rnd(r) < 0.72f) add_human_raw(s, sx_edge + 0.85f, by + block * 0.48f);
+                /* 城市干道行驶车辆 (沿 Y 轴方向) */
+                if (rnd(r) < 0.55f) {
+                    float car_x = bx + block + street * 0.58f;
+                    int cmat = (rnd(r) < 0.5f) ? M_METAL : M_HUMAN;
+                    add_car_raw(s, car_x, by + block * rr(r, 0.20f, 0.82f), 1.5707963f, cmat);
+                }
             }
             if (j + 1 < ny && sy_edge < S - 2.0f) {
-                add_tree_raw(s, bx + block * 0.72f, sy_edge, rr(r, 0.85f, 1.20f));
-                if (rnd(r) < 0.65f) add_human_raw(s, bx + block * 0.35f, sy_edge + 0.9f);
+                add_tree_raw(s, bx + block * 0.72f, sy_edge, rr(r, 0.88f, 1.18f));
+                if (rnd(r) < 0.65f) add_human_raw(s, bx + block * 0.35f, sy_edge + 0.85f);
+                if (rnd(r) < 0.45f) {
+                    float car_y = by + block + street * 0.56f;
+                    add_car_raw(s, bx + block * rr(r, 0.20f, 0.80f), car_y, 0.0f, M_METAL);
+                }
             }
         }
     }

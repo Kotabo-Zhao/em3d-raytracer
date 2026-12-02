@@ -8,18 +8,20 @@
 
 #define SHADOW_SZ   2048
 #define MAX_RAYSEG  120000
+/* AAA 电影级 ACES Filmic 色调映射 (Narkowicz 2015 / UE5 标准曲线) */
 #define TMGLSL \
     "vec3 tonemap(vec3 c, float e){\n" \
-    "  c = max(c * e, vec3(0.0));\n" \
-    "  return pow(vec3(1.0) - exp(-c), vec3(1.0 / 2.2));\n" \
+    "  vec3 x = max(c * e * 0.85, vec3(0.0));\n" \
+    "  vec3 mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);\n" \
+    "  return pow(mapped, vec3(1.0 / 2.2));\n" \
     "}\n"
 
-/* 线性空间光照常量 */
-static const V3 C_ZENITH  = { 0.012f, 0.028f, 0.078f };
-static const V3 C_HORIZON = { 0.075f, 0.135f, 0.235f };
-static const V3 C_SUN     = { 4.100f, 3.250f, 2.350f };
-static const V3 C_SKYAMB  = { 0.160f, 0.250f, 0.420f };
-static const V3 C_GNDAMB  = { 0.055f, 0.068f, 0.095f };
+/* AAA 黄金时刻物理光照常量 (高对比电影感天光 + 暖金太阳 + 冷蓝天穹) */
+static const V3 C_ZENITH  = { 0.016f, 0.042f, 0.125f };
+static const V3 C_HORIZON = { 0.220f, 0.245f, 0.340f };
+static const V3 C_SUN     = { 5.200f, 3.850f, 2.550f };
+static const V3 C_SKYAMB  = { 0.220f, 0.330f, 0.540f };
+static const V3 C_GNDAMB  = { 0.085f, 0.088f, 0.110f };
 
 static float smooth01(float x) { x = clampf(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); }
 
@@ -89,16 +91,19 @@ static const char *FS_SKY =
     "  float lum = dot(uHorizon, vec3(0.299, 0.587, 0.114));\n"
     "  vec3 haze = vec3(lum) * vec3(0.52, 0.60, 0.78) * 0.16;\n"
     "  col = mix(col, haze, smoothstep(0.02, 0.30, -h));\n"
-    /* 极轻微高空卷云 */
-    "  if (h > 0.05) {\n"
-    "    vec2 cp = d.xy / (d.z + 0.18) * 1.4;\n"
-    "    float n = vnoise(cp * 1.5) * 0.6 + vnoise(cp * 3.1) * 0.3 + vnoise(cp * 6.7) * 0.1;\n"
-    "    float cir = smoothstep(0.56, 0.86, n) * smoothstep(0.05, 0.38, h);\n"
-    "    col += vec3(1.0, 0.97, 0.92) * cir * 0.10;\n"
-    "  }\n"
+    /* AAA 大气瑞利/米氏散射 + 多层立体阳光卷积云 */
     "  float sd = max(dot(d, uSunDir), 0.0);\n"
-    "  col += uSunCol * (pow(sd, 1400.0) * 6.0 + pow(sd, 32.0) * 0.30 + pow(sd, 5.0) * 0.07);\n"
-    "  col += uHorizon * 0.06 * exp(-abs(h) * 9.0);\n"
+    "  vec3 mieWarm = vec3(1.0, 0.62, 0.28) * pow(sd, 4.0) * exp(-abs(h) * 4.5) * 0.38;\n"
+    "  col += mieWarm;\n"
+    "  if (h > 0.03) {\n"
+    "    vec2 cp = d.xy / (d.z + 0.16) * 1.35;\n"
+    "    float n = vnoise(cp * 1.4) * 0.52 + vnoise(cp * 3.0) * 0.27 + vnoise(cp * 6.3) * 0.14 + vnoise(cp * 13.1) * 0.07;\n"
+    "    float cld = smoothstep(0.50, 0.84, n) * smoothstep(0.03, 0.26, h);\n"
+    "    vec3 cldLit = mix(vec3(0.55, 0.66, 0.85), vec3(1.35, 0.98, 0.68), pow(sd, 2.5) * 0.85 + 0.15);\n"
+    "    col = mix(col, cldLit, cld * 0.32);\n"
+    "  }\n"
+    "  col += uSunCol * (pow(sd, 1800.0) * 9.0 + pow(sd, 48.0) * 0.36 + pow(sd, 6.0) * 0.09);\n"
+    "  col += uHorizon * 0.12 * exp(-abs(h) * 7.5);\n"
     "  vec3 c = tonemap(col, uExposure);\n"
     "  c += (hash12(gl_FragCoord.xy) - 0.5) * (1.0 / 255.0);\n"
     "  o = vec4(c, 1.0);\n"
@@ -199,13 +204,19 @@ static const char *FS_MESH =
     "      alb = mix(alb, glassAlb, win);\n"
     "      rough = mix(rough, 0.07, win);\n"
     "      metal = mix(metal, 0.0, win);\n"
-    /* 部分窗户暖色自发光: 世界坐标 hash, 稳定不闪 */
+    /* AAA 建筑微纹理 + 窗框凹陷AO + 视差室内光感 (暖居室/冷白写字楼色温层次) */
+    "      float brickNoise = hash12(floor(vec2(u * 3.5, vW.z * 5.0)));\n"
+    "      alb *= 0.94 + 0.12 * brickNoise;\n"
     "      vec2 id = floor(cell);\n"
     "      float h1 = hash12(id + N.xy * 37.0);\n"
-    "      float lit = step(0.80, h1) * win;\n"
+    "      float lit = step(0.68, h1) * win;\n"
     "      float h2 = hash12(id * 1.7 + 11.3);\n"
-    "      emiss += vec3(1.0, 0.72, 0.36) * lit * (0.55 + 0.75 * h2);\n"
-    "      alb *= 1.0 + 0.30 * para;\n"
+    "      float roomGrad = smoothstep(0.18, 0.85, f.y);\n"
+    "      vec3 warmRoom = vec3(1.15, 0.76, 0.34);\n"
+    "      vec3 coolRoom = vec3(0.58, 0.82, 1.08);\n"
+    "      vec3 roomCol = mix(warmRoom, coolRoom, step(0.65, h2));\n"
+    "      emiss += roomCol * lit * (0.35 + 0.85 * roomGrad) * (0.55 + 0.75 * h2);\n"
+    "      alb *= 1.0 + 0.28 * para;\n"
     "    } else if (curtain > 0.5) {\n"
     /* 玻璃/金属幕墙: 整面高反射 + 层间挡板带 + 竖梃 */
     "      vec2 mc = vec2(u / 1.6, vW.z / fh);\n"
@@ -226,21 +237,22 @@ static const char *FS_MESH =
     "    alb *= 0.88 + 0.16 * gn;\n"
     "  }\n"
     "  vec3 F0 = mix(vec3(0.04), alb, metal);\n"
-    /* --- 阴影: 3x3 PCF --- */
+    /* --- AAA 16-tap 旋转 Vogel-Disk 柔化 PCF 阴影 (消除锯齿, 细腻建筑半影) --- */
     "  float sh = 1.0;\n"
     "  if (uShadowOn > 0.5) {\n"
     "    vec3 pc = vLight.xyz / max(vLight.w, 1e-6);\n"
     "    pc = pc * 0.5 + 0.5;\n"
     "    if (pc.x > 0.002 && pc.x < 0.998 && pc.y > 0.002 && pc.y < 0.998 && pc.z < 1.0) {\n"
-    "      float bias = (0.05 + 0.30 * (1.0 - NdL)) / max(uDepthRange, 1.0);\n"
+    "      float bias = (0.04 + 0.26 * (1.0 - NdL)) / max(uDepthRange, 1.0);\n"
+    "      float rot = hash12(gl_FragCoord.xy) * 6.2831853;\n"
     "      float acc = 0.0;\n"
-    "      for (int j = -1; j <= 1; j++) {\n"
-    "        for (int i = -1; i <= 1; i++) {\n"
-    "          vec2 off = vec2(float(i), float(j)) * uTexel;\n"
-    "          acc += texture(uShadow, vec3(pc.xy + off, pc.z - bias));\n"
-    "        }\n"
+    "      for (int k = 0; k < 16; k++) {\n"
+    "        float rad = sqrt((float(k) + 0.5) / 16.0) * 2.15 * uTexel;\n"
+    "        float ang = float(k) * 2.3999632 + rot;\n"
+    "        vec2 off = vec2(cos(ang), sin(ang)) * rad;\n"
+    "        acc += texture(uShadow, vec3(pc.xy + off, pc.z - bias));\n"
     "      }\n"
-    "      sh = acc / 9.0;\n"
+    "      sh = acc / 16.0;\n"
     "    }\n"
     "  }\n"
     "  sh = mix(1.0, sh, uShadowStr);\n"
@@ -264,9 +276,20 @@ static const char *FS_MESH =
     "  vec3 env = mix(uGndCol, uSkyCol, 0.5 + 0.5 * R.z) * 1.35;\n"
     "  vec3 Fe = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - NdV, 5.0);\n"
     "  col += env * Fe * (1.0 - rough * 0.65) * ao;\n"
-    /* --- Fresnel 边缘光 + 窗户自发光 --- */
-    "  col += uSkyCol * pow(1.0 - NdV, 4.0) * 0.30 * (0.25 + 0.75 * metal);\n"
-    "  if (alb.r > 0.92 && alb.g > 0.80 && alb.b < 0.65 && rough < 0.20) emiss += vec3(2.4, 1.85, 0.85);\n"
+    /* --- AAA 叶片次表面透射光 + 湿润沥青微粗糙度反光 + 路灯/车灯 HDR 辉光 --- */
+    "  float isFoliage = step(alb.r * 1.25, alb.g) * step(alb.b * 1.15, alb.g) * step(0.18, alb.g);\n"
+    "  if (isFoliage > 0.5) {\n"
+    "    float sss = pow(clamp(dot(V, -L), 0.0, 1.0), 3.0) * 0.55 + 0.12;\n"
+    "    col += vec3(0.28, 0.58, 0.14) * uSunCol * sss * (0.35 + 0.65 * sh);\n"
+    "  }\n"
+    "  if (vW.z < 0.05 && N.z > 0.85) {\n"
+    "    float aspN = hash12(floor(vW.xy * 4.5));\n"
+    "    float puddle = smoothstep(0.62, 0.88, hash12(floor(vW.xy * 0.18)));\n"
+    "    col *= 0.92 + 0.14 * aspN;\n"
+    "    col += env * puddle * pow(1.0 - NdV, 3.0) * 0.45;\n"
+    "  }\n"
+    "  col += uSkyCol * pow(1.0 - NdV, 4.0) * 0.32 * (0.25 + 0.75 * metal);\n"
+    "  if (alb.r > 0.92 && alb.g > 0.80 && alb.b < 0.65 && rough < 0.20) emiss += vec3(3.6, 2.65, 1.15);\n"
     "  col += emiss;\n"
     /* --- 地面程序化网格 --- */
     "  float gnd = step(vW.z, 0.06) * step(0.75, N.z);\n"

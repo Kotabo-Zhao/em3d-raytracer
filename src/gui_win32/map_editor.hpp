@@ -174,7 +174,7 @@ static void draw_map_editor_workspace() {
     }
     float avail_w = ImGui::GetContentRegionAvail().x;
     float avail_h = ImGui::GetContentRegionAvail().y;
-    float left_w  = avail_w * 0.64f;
+    float left_w  = clampf(avail_w * 0.64f, S(340.0f), std::max(S(340.0f), avail_w - S(270.0f)));
 
     /* 左栏 (64%): 交互式 2D 俯视蓝图画布 */
     ImGui::BeginChild("##MapEdCanvas", ImVec2(left_w, avail_h), true, ImGuiWindowFlags_NoScrollbar);
@@ -322,7 +322,7 @@ static void draw_map_editor_workspace() {
     ImGui::BeginChild("##MapEdInspector", ImVec2(-1, avail_h), true);
     {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.60f, 0.42f, 1.0f));
-        if (ImGui::Button("✓ 应用地图并运行 3D 电磁仿真 →", ImVec2(-1, S(32.0f)))) {
+        if (ImGui::Button("✓ 应用地图并运行 3D 电磁仿真 →", ImVec2(-1, ImGui::GetFrameHeight() + S(6.0f)))) {
             ed_apply_to_scene(true);
             g_active_workspace = 0;
         }
@@ -339,7 +339,7 @@ static void draw_map_editor_workspace() {
         for (int t = 0; t < 9; t++) {
             bool on = (g_ed_tool == t);
             ImGui::PushStyleColor(ImGuiCol_Button, on ? ImVec4(0.08f, 0.56f, 0.78f, 1.0f) : ImVec4(0.16f, 0.22f, 0.34f, 1.0f));
-            if (ImGui::Button(tools[t], ImVec2(-1, S(26.0f)))) g_ed_tool = t;
+            if (ImGui::Button(tools[t], ImVec2(-1, 0))) g_ed_tool = t;
             ImGui::PopStyleColor();
             ImGui::NextColumn();
         }
@@ -369,7 +369,7 @@ static void draw_map_editor_workspace() {
             if (ch) ed_apply_to_scene(false);
 
             ImGui::Columns(2, "##selact2", false);
-            if (ImGui::Button("复制物体", ImVec2(-1, S(26.0f)))) {
+            if (ImGui::Button("复制物体", ImVec2(-1, 0))) {
                 ed_push_undo();
                 MapObj cp = o; cp.cx = std::min(g_sc.size - 4.0f, cp.cx + 8.0f);
                 g_ed_objs.push_back(cp); g_ed_sel = (int)g_ed_objs.size() - 1;
@@ -377,7 +377,7 @@ static void draw_map_editor_workspace() {
             }
             ImGui::NextColumn();
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.76f, 0.22f, 0.22f, 1.0f));
-            if (ImGui::Button("删除选中", ImVec2(-1, S(26.0f)))) {
+            if (ImGui::Button("删除选中", ImVec2(-1, 0))) {
                 ed_push_undo();
                 g_ed_objs.erase(g_ed_objs.begin() + g_ed_sel);
                 g_ed_sel = g_ed_objs.empty() ? -1 : std::min(g_ed_sel, (int)g_ed_objs.size() - 1);
@@ -392,21 +392,21 @@ static void draw_map_editor_workspace() {
         ImGui::Separator();
         ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "【3. 场景操作与经典实验地图模板】");
         ImGui::Columns(2, "##edops2", false);
-        if (ImGui::Button("导入当前3D场景", ImVec2(-1, S(26.0f)))) ed_import_from_scene();
+        if (ImGui::Button("导入当前3D场景", ImVec2(-1, 0))) ed_import_from_scene();
         ImGui::NextColumn();
-        if (ImGui::Button("清空为空白地图", ImVec2(-1, S(26.0f)))) { ed_push_undo(); g_ed_objs.clear(); g_ed_sel = -1; ed_apply_to_scene(false); }
+        if (ImGui::Button("清空为空白地图", ImVec2(-1, 0))) { ed_push_undo(); g_ed_objs.clear(); g_ed_sel = -1; ed_apply_to_scene(false); }
         ImGui::NextColumn();
-        if (ImGui::Button("撤销上一步", ImVec2(-1, S(26.0f))) && !g_ed_undo.empty()) { g_ed_objs = g_ed_undo.back(); g_ed_undo.pop_back(); g_ed_sel = -1; ed_apply_to_scene(false); }
+        if (ImGui::Button("撤销上一步", ImVec2(-1, 0)) && !g_ed_undo.empty()) { g_ed_objs = g_ed_undo.back(); g_ed_undo.pop_back(); g_ed_sel = -1; ed_apply_to_scene(false); }
         ImGui::NextColumn();
-        if (ImGui::Button("保存地图JSON", ImVec2(-1, S(26.0f)))) ed_save_map_json();
+        if (ImGui::Button("保存地图JSON", ImVec2(-1, 0))) ed_save_map_json();
         ImGui::NextColumn();
-        if (ImGui::Button("加载地图JSON", ImVec2(-1, S(26.0f)))) ed_load_map_json();
+        if (ImGui::Button("加载地图JSON", ImVec2(-1, 0))) ed_load_map_json();
         ImGui::NextColumn();
-        if (ImGui::Button("模板: 双楼峡谷", ImVec2(-1, S(26.0f)))) ed_load_preset(1);
+        if (ImGui::Button("模板: 双楼峡谷", ImVec2(-1, 0))) ed_load_preset(1);
         ImGui::NextColumn();
-        if (ImGui::Button("模板: 十字路口", ImVec2(-1, S(26.0f)))) ed_load_preset(2);
+        if (ImGui::Button("模板: 十字路口", ImVec2(-1, 0))) ed_load_preset(2);
         ImGui::NextColumn();
-        if (ImGui::Button("模板: 森林公园", ImVec2(-1, S(26.0f)))) ed_load_preset(3);
+        if (ImGui::Button("模板: 森林公园", ImVec2(-1, 0))) ed_load_preset(3);
         ImGui::Columns(1);
     }
     ImGui::EndChild();

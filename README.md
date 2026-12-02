@@ -3,9 +3,9 @@
 > **3D 电磁射线追踪 × 3GPP TS 38.211/212/214 5G NR 链路 × 融合基带 工业级基带接收机算法学习平台**
 
 本项目对原 `em3d-raytracer` 进行了彻底的物理审计、协议纠偏、跨平台架构解耦与 UI 全面重构：
-- **零 Win32 污染的纯 C11 计算核心（`libem3d_core.a`）**：Linux / macOS / Windows (MSYS2/CMake) 一键编译，全部 37 项自动化单元测试严格断言通过。
+- **零 Win32 污染的纯 C11 计算核心（`libem3d_core.a`）**：Linux / macOS / Windows (MSYS2/CMake) 一键编译，全部 41 项自动化单元测试严格断言通过。
 - **深度融合 融合基带 工业级下行基带接收机算法**：涵盖 **ALL RAWCE**（定点 `×181 >> 8` 解扰、CDM2/4/8 DeOCC、2048 点对称相位旋转 LUT、15 场景去 DC）、**融合 NE**（`H_raw - H_mmse` 残差提取、频域平滑、MMSE 噪声损耗补偿、色噪声检测 `InterfRBSet` 与连续 `>3` 邻域扩展）、**CTP-MIMO**（1/2 端口 IRC + Alamouti SFBC + 全链路定点指数追踪）、**PDS-MIMO**（对角加载 Cholesky 白化、8×5 增广矩阵 Givens QRD、RML 树搜索与 Gray-QAM 分段线性折叠 LLR）以及 **PDCCH 盲检控制层**（哈希 `Y_p`、56 槽位 Non-ovlp CCE 缓存、Candi-SNR ET 早停、Polar 32 子块解速率匹配与 FA Checker）。
-- **原生 Windows 桌面工作室（`src/gui_win32/` → `build/em3d_studio.exe`）**：Win32 / OpenGL 3.3 单一可执行文件，任意几何体与 OBJ 导入、6 种传播机制组合、逐级 5G NR PHY 可视化（资源网格 / 信道估计 / 插值 / 频谱 / 星座 / LLR / LDPC 收敛）。
+- **原生 Windows 桌面工作室（`src/gui_win32/` → `build/em3d_studio.exe`）**：Dear ImGui + ImPlot + OpenGL 3.3（PBR 光照 + 1.5×SSAA + 等值线热图），把射线追踪与 5G NR 融合基带全部 8 个算法环节收进同一块实时工作台：3D TX/RX 自由布点、真实 RF/DFE 前端（多普勒、盲 CFO + NCO、ADC 量化、时域 OFDM PAPR、CP 相关、Pre-EQ、DFT-CIR）、14×24 资源网格、逐级 C11 中间量与结构化公式（R_nn 矩阵、导频 RAWCE、LLR 截断率、真 LDPC 伴随式轨迹）。
 
 ## 快速开始
 
@@ -13,15 +13,15 @@
 # 1. 编译纯 C11 核心静态库与无头 CLI 引擎（零第三方依赖）
 make all
 
-# 2. 运行全部 4 套自动化单元测试（37 项物理与协议黄金向量断言）
+# 2. 运行全部 4 套自动化单元测试（41 项物理与协议黄金向量断言）
 make test
 
-# 3. 编译原生桌面工作室（Win32 + OpenGL 3.3，零第三方依赖）
-#    MSYS2 ucrt64 环境下一键：
+# 3. 编译原生桌面工作室（Win32 + OpenGL 3.3 + Dear ImGui/ImPlot）
+#    MSYS2 ucrt64 环境下一键（自动在 make / mingw32-make 之间选择）：
 ./build_win_gui.bat
-#    或走 make 目标（交叉编译器语言环境下）：
+#    或直接走 make 目标：
 make win64
-#    产物：build/em3d_studio.exe
+#    产物：build/em3d_studio.exe（约 9.8 MB，静态链接 libstdc++）
 
 # 4. 或一键运行全部 5 组命令行物理层对照实验并生成 CSV + 图表
 python3 labs/run_all_labs.py
@@ -34,7 +34,8 @@ python3 labs/run_all_labs.py
 | `include/em3d/` | 纯 C11 公共头文件（零 `<windows.h>`、`cir.h` 解耦契约、UTF-8 字符串） |
 | `src/core/` | 14 个核心计算模块：EM 射线追踪（`scene`/`curved`/`rt3`/`channel`/`models`/`interf`）+ 融合基带 基带（`rawce`/`ne_engine`/`mimo_rx`/`pdcch_rx`）+ 3GPP NR PHY（`nrldpc`/`nr_phy`/`phy_legacy`） |
 | `src/cli/` | 跨平台无头实验 CLI（`probe` / `nr-sweep` / `ce-compare` / `ne-color-demo` / `harq-compare` / `ldpc-quant` / `mimo-compare` / `pdcch-demo`） |
-| `src/gui_win32/` | 原生 Windows 桌面工作室（Win32 + OpenGL 3.3）：3D 场景渲染、几何编辑/OBJ 导入、逐级 PHY 图表，构建为 `build/em3d_studio.exe` |
+| `src/gui_win32/` | 原生 Windows 桌面工作室（Win32 + OpenGL 3.3 + Dear ImGui/ImPlot）：3D PBR 场景渲染、TX/RX 布点、RF/DFE 前端与 8 级 PHY 图表，构建为 `build/em3d_studio.exe` |
+| `third_party/` | vendored Dear ImGui + ImPlot 源码（MIT），随仓库一起提交，编译期无外部依赖 |
 | `tests/` | 4 套纯 C11 单元测试（`test_rt3_physics` / `test_nr_3gpp` / `test_nr_baseband` / `test_nr_rx_algos`） |
 | `labs/` | 5 组循序渐进的物理层与数字基带 IC 学习实验指南 + 一键跑数脚本 `run_all_labs.py` |
 | `docs/` | `ARCHITECTURE.md`（分层架构设计）与 `AUDIT_AND_CHANGELOG.md`（原仓库缺陷复盘与修复台账） |

@@ -802,10 +802,9 @@ static void fmt_c2(char *buf, size_t n, float re, float im) {
     snprintf(buf, n, "%+.4f%+.4fj", re, im);
 }
 
-static void draw_sc_probe_window() {
-    if (!g_show_sc_probe) return;
-    ImGui::SetNextWindowSize(ImVec2(760, 620), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("单子载波全链路逐级算子透视 (任意子载波 k 真实数值追踪)", &g_show_sc_probe, ImGuiWindowFlags_NoCollapse)) {
+static void draw_sc_probe_workspace() {
+    ImGui::BeginChild("##ScProbeWorkspace", ImVec2(-1, -1), true);
+    {
         int max_sc = std::max(1, g_nrcfg.n_prb * 12) - 1;
         if (g_nrcfg.probe_sc > max_sc) g_nrcfg.probe_sc = max_sc;
         if (g_nrcfg.probe_sc < 0) g_nrcfg.probe_sc = 0;
@@ -843,7 +842,7 @@ static void draw_sc_probe_window() {
         const NrScProbe &sp = g_nr.sc_probe;
         if (!sp.valid) {
             ImGui::TextDisabled("尚未运行基带仿真，请先刷新链路。");
-            ImGui::End();
+            ImGui::EndChild();
             return;
         }
         ImGui::Text("当前追踪: SC k=%d  |  PRB #%d (RB内RE #%d)  |  相对频偏 %+.3f MHz  |  %dx%d MIMO Qm=%d  |  干扰:%s  色噪检测:%s",
@@ -932,7 +931,6 @@ static void draw_sc_probe_window() {
             draw_math_mat2(R"(\mathbf{H}_w(k) = \mathbf{L}^{-1}\mathbf{H}_{\mathrm{est}} =)", a00, a01, a10, a11);
             ImGui::BulletText("白化接收向量 y_w(k) = [%+.4f%+.4fj, %+.4f%+.4fj]  |  真实 SVD 条件数 κ(H_est) = %.3f",
                               sp.yw_re[0], sp.yw_im[0], sp.yw_re[1], sp.yw_im[1], sp.sc_cond_num);
-            draw_cholesky_ellipse(sp.rn_fin_00, sp.rn_fin_01_re, sp.rn_fin_01_im, sp.rn_fin_11);
             }
         }
 
@@ -989,7 +987,7 @@ static void draw_sc_probe_window() {
 
         ImGui::EndChild();
     }
-    ImGui::End();
+    ImGui::EndChild();
 }
 
 /* ==================== 实验场景与全链路配置 JSON 保存 / 加载 ==================== */
@@ -1142,91 +1140,61 @@ static void draw_studio_ui() {
     ImGui::Begin("##EM3DUnifiedRoot", nullptr, root_flags);
     ImGui::PopStyleVar(2);
 
-    /* ---------- 1. 顶部全局导航 + 持续通信仿真控制 + 全链路公式数据流 + KPI 卡片 ---------- */
+    /* ---------- 1. 顶部极简全局导航: 4 大清晰分区 (零重复、无堆叠浮窗) + 全局仿真控制 ---------- */
     {
         ImGui::BeginChild("##TopBar", ImVec2(-1, S(42.0f)), true, ImGuiWindowFlags_NoScrollbar);
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.05f, 0.52f, 0.74f, 1.0f));
-        ImGui::Button("EM3D × NR-PHY", ImVec2(S(112.0f), S(26.0f)));
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-
-        /* 双模式切换: 零基础教学模式 vs 专家工作台 */
-        ImGui::PushStyleColor(ImGuiCol_Button, g_beginner_mode ? ImVec4(0.12f, 0.62f, 0.36f, 1.0f) : ImVec4(0.22f, 0.28f, 0.42f, 1.0f));
-        if (ImGui::Button(g_beginner_mode ? "模式: 零基础教学" : "模式: 专家工作台", ImVec2(S(130.0f), S(26.0f)))) {
-            g_beginner_mode = !g_beginner_mode;
+        const char *ws_lbl[4] = {
+            "① 3D 电磁与工作台",
+            "② 10关原理与推导",
+            "③ 实验室与扫频",
+            "④ 单子载波审计"
+        };
+        for (int w = 0; w < 4; w++) {
+            bool act = (g_active_workspace == w);
+            ImGui::PushStyleColor(ImGuiCol_Button, act ? ImVec4(0.06f, 0.56f, 0.78f, 1.0f) : ImVec4(0.16f, 0.22f, 0.34f, 1.0f));
+            if (ImGui::Button(ws_lbl[w], ImVec2(S(w < 2 ? 142.0f : 122.0f), S(26.0f)))) g_active_workspace = w;
+            ImGui::PopStyleColor();
+            ImGui::SameLine();
         }
-        ImGui::PopStyleColor();
-        help_tip("点击在「零基础教学模式 (5大闯关 + 物理直觉微沙盒 + 4步互动推导 + 追踪1个比特的一生)」与「专家工作台」之间一键切换");
-        ImGui::SameLine();
 
-        /* 持续运行通信仿真主控按钮 */
+        ImGui::TextDisabled("|"); ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, g_live_sim ? ImVec4(0.86f, 0.30f, 0.22f, 1.0f) : ImVec4(0.06f, 0.62f, 0.42f, 1.0f));
-        if (ImGui::Button(g_live_sim ? "■ 暂停仿真" : "▶ 持续仿真", ImVec2(S(96.0f), S(26.0f)))) {
+        if (ImGui::Button(g_live_sim ? "■ 暂停仿真" : "▶ 持续仿真", ImVec2(S(92.0f), S(26.0f)))) {
             g_live_sim = !g_live_sim;
-            if (g_live_sim && g_live_slots == 0) { g_live_accum = 1.0f; }
+            if (g_live_sim && g_live_slots == 0) g_live_accum = 1.0f;
         }
         ImGui::PopStyleColor();
-        help_tip("开启后连续逐 Slot 运行 5G NR 全链路通信仿真，实时累积 BLER、吞吐量与两级同步残差，所有图表和公式数据流同步跳动");
         ImGui::SameLine();
         const char *rates[] = { "1Hz", "2Hz", "5Hz", "10Hz" };
-        ImGui::SetNextItemWidth(S(60.0f));
+        ImGui::SetNextItemWidth(S(58.0f));
         ImGui::Combo("##lrate", &g_live_rate_idx, rates, 4);
         ImGui::SameLine();
         ImGui::Checkbox("联动UE", &g_live_move_ue);
-        help_tip("勾选后持续仿真时同步沿 3D 场景移动 RX (UE)，实时观察多径衰落、多普勒与自适应链路变化");
-        ImGui::SameLine();
-
-        /* 全链路公式与数据流向串联图按钮 */
-        ImGui::PushStyleColor(ImGuiCol_Button, g_show_flow_map ? ImVec4(0.08f, 0.64f, 0.76f, 1.0f) : ImVec4(0.10f, 0.40f, 0.56f, 1.0f));
-        if (ImGui::Button("全链路公式数据流", ImVec2(S(134.0f), S(26.0f)))) g_show_flow_map = !g_show_flow_map;
-        ImGui::PopStyleColor();
-        help_tip("可视化串联全部 9 大算法环节的数据流向与数学公式：点击任意节点查看原理说明、物理意义、实时输入输出代入值与硬件实现要点");
-        ImGui::SameLine();
-
-        ImGui::PushStyleColor(ImGuiCol_Button, g_show_sc_probe ? ImVec4(0.85f, 0.45f, 0.10f, 1.0f) : ImVec4(0.14f, 0.42f, 0.32f, 1.0f));
-        char scbtn[64]; snprintf(scbtn, sizeof(scbtn), "SC透视(k=%d)", g_nrcfg.probe_sc);
-        if (ImGui::Button(scbtn, ImVec2(S(106.0f), S(26.0f)))) g_show_sc_probe = !g_show_sc_probe;
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Button, g_show_teach_lab ? ImVec4(0.72f, 0.28f, 0.62f, 1.0f) : ImVec4(0.24f, 0.32f, 0.62f, 1.0f));
-        if (ImGui::Button("分析实验室", ImVec2(S(96.0f), S(26.0f)))) g_show_teach_lab = !g_show_teach_lab;
-        ImGui::PopStyleColor();
-        help_tip("打开综合分析实验室: 实时持续仿真监控 / 两级同步与2D插值系数 / AoA玫瑰图 / Cholesky椭圆 / 折叠LLR / Polar热图 / 浮点定点对比 / SNR扫频");
         ImGui::SameLine();
         const char *presets[] = { "场景预设...", "1.强场LOS 256QAM", "2.城市NLOS深衰落", "3.局部4RB强色噪", "4.高铁300km/h多普勒", "5.边缘HARQ-IR救活", "6.Q4定点极限压力" };
-        ImGui::SetNextItemWidth(S(122.0f));
+        ImGui::SetNextItemWidth(S(136.0f));
         if (ImGui::Combo("##tpreset", &g_preset_idx, presets, 7) && g_preset_idx > 0) apply_teaching_preset(g_preset_idx);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(S(96.0f));
-        if (ImGui::InputTextWithHint("##tsearch", "搜公式...", g_term_search, sizeof(g_term_search), ImGuiInputTextFlags_EnterReturnsTrue)) {
-            handle_term_search();
-        }
-        ImGui::SameLine();
         if (g_live_sim) {
-            ImGui::TextColored(ImVec4(0.20f, 0.95f, 0.65f, 1.0f), "● LIVE #%d (BLER %.1f%%)",
-                               g_live_slots, g_live_slots > 0 ? 100.0 * (1.0 - (double)g_live_crc_pass / (double)g_live_slots) : 0.0);
-        } else {
-            ImGui::TextDisabled("| %s", g_status);
+            ImGui::TextColored(ImVec4(0.20f, 0.95f, 0.65f, 1.0f), "● LIVE #%d", g_live_slots);
         }
 
         float right_x = ImGui::GetContentRegionAvail().x;
-        ImGui::SameLine(ImGui::GetCursorPosX() + std::max(S(6.0f), right_x - S(296.0f)));
-        if (ImGui::Button(g_baseA.valid ? "更新基准A" : "定格基准A", ImVec2(S(80.0f), S(26.0f)))) {
+        ImGui::SameLine(ImGui::GetCursorPosX() + std::max(S(6.0f), right_x - S(226.0f)));
+        if (ImGui::Button(g_baseA.valid ? "更新基准A" : "基准A", ImVec2(S(68.0f), S(26.0f)))) {
             g_baseA.valid = true;
             g_baseA.sinr  = g_nr_ok ? g_nr.post_sinr_db : 0.0;
             g_baseA.nmse  = g_nr_ok ? g_nr.ce_mse_db : 0.0;
             g_baseA.tput  = g_nr_ok ? g_nr.throughput_mbps : 0.0;
         }
         ImGui::SameLine();
-        if (ImGui::Button(g_dark_theme ? "浅色" : "深色", ImVec2(S(48.0f), S(26.0f)))) {
+        if (ImGui::Button(g_dark_theme ? "浅色" : "深色", ImVec2(S(46.0f), S(26.0f)))) {
             g_dark_theme = !g_dark_theme;
             apply_studio_theme(g_dark_theme);
         }
         ImGui::SameLine();
-        if (ImGui::Button("导出CSV", ImVec2(S(64.0f), S(26.0f))) && g_sim) export_csv();
-        ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.58f, 0.76f, 1.0f));
-        if (ImGui::Button((g_busy || g_nr_busy) ? "计算中..." : "刷新全链路", ImVec2(S(84.0f), S(26.0f)))) {
+        if (ImGui::Button((g_busy || g_nr_busy) ? "计算中..." : "刷新全链路", ImVec2(S(88.0f), S(26.0f)))) {
             start_sim();
             run_probe_at(g_has_probe ? g_probe.rx : g_rb);
         }
@@ -1234,7 +1202,40 @@ static void draw_studio_ui() {
         ImGui::EndChild();
     }
 
+    /* 持续实时通信仿真调度器 + UE 轨迹联动 (所有工作区后台保持同步) */
     {
+        float dt = ImGui::GetIO().DeltaTime;
+        if (g_ue_anim_play || (g_live_sim && g_live_move_ue)) {
+            float spd = std::max(0.15f, (float)g_nrcfg.ue_speed_kmh / 100.0f);
+            g_ue_anim_t += dt * spd * 0.45f;
+            g_ue_anim_accum += dt;
+            if (g_ue_anim_accum > 0.35f) {
+                g_ue_anim_accum = 0.0f;
+                float cx = g_sc.size * 0.5f;
+                float r_x = g_sc.size * 0.28f, r_y = g_sc.size * 0.24f;
+                g_rb.x = clampf(cx + r_x * sinf(g_ue_anim_t), 4.0f, g_sc.size - 4.0f);
+                g_rb.y = clampf(cx + r_y * cosf(0.7f * g_ue_anim_t), 4.0f, g_sc.size - 4.0f);
+                g_rb.z = g_cfg.rx_h;
+                run_probe_at(g_rb);
+            }
+        }
+        if (g_live_sim && !g_nr_busy) {
+            static const float periods[4] = { 1.0f, 0.5f, 0.2f, 0.1f };
+            float per = periods[g_live_rate_idx & 3];
+            g_live_accum += dt;
+            if (g_live_accum >= per) {
+                g_live_accum = 0.0f;
+                g_nrcfg.seed = (g_nrcfg.seed ? g_nrcfg.seed : 20261201ULL) + 0x9E3779B97F4A7C15ULL;
+                int saved_ntb = g_nr_ntb;
+                g_nr_ntb = 1;
+                start_nr();
+                g_nr_ntb = saved_ntb;
+            }
+        }
+    }
+
+    /* KPI 仪表条与故障注入条仅在 ① 3D 电磁与工作台显示，释放 ②/③/④ 纵向空间 */
+    if (g_active_workspace == 0) {
         ImGui::BeginChild("##KpiRibbon", ImVec2(-1, S(54.0f)), true, ImGuiWindowFlags_NoScrollbar);
         char b1[40], b2[40], b3[48], b4[40], b5[40], b6[40], b7[48], b8[40];
         char d_sinr[24] = "", d_nmse[24] = "", d_tput[24] = "";
@@ -1260,15 +1261,13 @@ static void draw_studio_ui() {
         kpi_badge("后均衡 SINR", b6, ImVec4(0.06f, 0.80f, 0.56f, 1.0f), d_sinr, (g_nr.post_sinr_db - g_baseA.sinr) >= 0); ImGui::NextColumn();
         kpi_badge("BLER / 吞吐量", b7, (g_nr_ok && g_nr.bler < 0.1) ? ImVec4(0.06f, 0.80f, 0.56f, 1.0f) : ImVec4(0.96f, 0.25f, 0.37f, 1.0f), d_tput, (g_nr.throughput_mbps - g_baseA.tput) >= 0); ImGui::NextColumn();
         kpi_badge("闭环 CSI 反馈", b8, ImVec4(0.66f, 0.33f, 0.97f, 1.0f));
-        help_tip("#22 3GPP TS 38.214 闭环 4-bit CQI (0..15) / Rank Indicator / 推荐 MCS");
         ImGui::Columns(1);
         ImGui::EndChild();
-        /* #20 链路瓶颈自动归因诊断 + #2 UE 移动轨迹 + #3 一键故障注入快捷条 */
+
         ImGui::BeginChild("##DiagBar", ImVec2(-1, S(30.0f)), true, ImGuiWindowFlags_NoScrollbar);
         draw_auto_diagnosis_inline();
         ImGui::SameLine(std::max(S(380.0f), ImGui::GetWindowWidth() - S(580.0f)));
         if (ImGui::SmallButton(g_ue_anim_play ? "暂停轨迹##ue" : "播放UE轨迹##ue")) g_ue_anim_play = !g_ue_anim_play;
-        help_tip("#2 按当前车速在3D地图中沿道路自动移动UE，实时观测时变衰落与多普勒");
         ImGui::SameLine();
         if (ImGui::SmallButton("故障:无定时同步")) { capture_ghost_h(); g_nrcfg.remove_tau0 = 0; start_nr(); }
         ImGui::SameLine();
@@ -1280,41 +1279,14 @@ static void draw_studio_ui() {
         ImGui::SameLine();
         if (ImGui::SmallButton("恢复正常")) { g_nrcfg.remove_tau0 = 1; g_nrcfg.adc_bits = 12; g_nrcfg.mrc_en = 0; g_nrcfg.cfo_comp_en = 1; g_nrcfg.ue_speed_kmh = 30.0; start_nr(); }
         ImGui::EndChild();
-        /* 持续实时通信仿真调度器 + UE 轨迹联动 */
-        {
-            float dt = ImGui::GetIO().DeltaTime;
-            if (g_ue_anim_play || (g_live_sim && g_live_move_ue)) {
-                float spd = std::max(0.15f, (float)g_nrcfg.ue_speed_kmh / 100.0f);
-                g_ue_anim_t += dt * spd * 0.45f;
-                g_ue_anim_accum += dt;
-                if (g_ue_anim_accum > 0.35f) {
-                    g_ue_anim_accum = 0.0f;
-                    float cx = g_sc.size * 0.5f;
-                    float r_x = g_sc.size * 0.28f, r_y = g_sc.size * 0.24f;
-                    g_rb.x = clampf(cx + r_x * sinf(g_ue_anim_t), 4.0f, g_sc.size - 4.0f);
-                    g_rb.y = clampf(cx + r_y * cosf(0.7f * g_ue_anim_t), 4.0f, g_sc.size - 4.0f);
-                    g_rb.z = g_cfg.rx_h;
-                    run_probe_at(g_rb);
-                }
-            }
-            if (g_live_sim && !g_nr_busy) {
-                static const float periods[4] = { 1.0f, 0.5f, 0.2f, 0.1f };
-                float per = periods[g_live_rate_idx & 3];
-                g_live_accum += dt;
-                if (g_live_accum >= per) {
-                    g_live_accum = 0.0f;
-                    g_nrcfg.seed = (g_nrcfg.seed ? g_nrcfg.seed : 20261201ULL) + 0x9E3779B97F4A7C15ULL;
-                    int saved_ntb = g_nr_ntb;
-                    g_nr_ntb = 1;
-                    start_nr();
-                    g_nr_ntb = saved_ntb;
-                }
-            }
-        }
     }
 
-    if (g_beginner_mode) {
+    if (g_active_workspace == 1) {
         draw_beginner_classroom_view();
+    } else if (g_active_workspace == 2) {
+        draw_teaching_lab_workspace();
+    } else if (g_active_workspace == 3) {
+        draw_sc_probe_workspace();
     } else {
         /* ---------- 2. 三栏一体化主舞台: 左控制栏 | 中 3D+信道 | 右 6 大基带算法环节 ---------- */
         float avail_h = ImGui::GetContentRegionAvail().y;
@@ -1741,7 +1713,7 @@ static void draw_studio_ui() {
             const char *rf1m[] = { "多径 CIR (PDP)", "路径损耗 PL 对照", "多站 SINR CDF", "时域 OFDM I/Q 波形" };
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 46.0f);
             ImGui::Combo("##rf1", &g_rf_left_mode, rf1m, 4);
-            ImGui::SameLine(); if (ImGui::SmallButton("公式##f1")) g_formula_stage = 1;
+            ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f1")) { g_active_workspace = 1; g_quest_idx = 1; }
             draw_formula_line(R"(\mathrm{PL} = 20\log_{10}\left(\frac{4\pi d}{\lambda}\right),\; B_c \approx \frac{1}{5\tau_{\mathrm{rms}}})");
             float ph1 = ImGui::GetContentRegionAvail().y;
             if (g_rf_left_mode == 0) {
@@ -1828,7 +1800,7 @@ static void draw_studio_ui() {
             const char *rf2m[] = { "宽带 CFR 幅相", "CP 自相关定时峰", "接收功率谱 PSD", "实时多径明细表" };
             ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 46.0f);
             ImGui::Combo("##rf2", &g_rf_right_mode, rf2m, 4);
-            ImGui::SameLine(); if (ImGui::SmallButton("公式##f2")) g_formula_stage = 2;
+            ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f2")) { g_active_workspace = 1; g_quest_idx = 2; }
             draw_formula_line(R"(H(f_k) = \sum_l \alpha_l \, e^{j\phi_l - j2\pi f_k(\tau_l - \tau_0)})");
             float ph2 = ImGui::GetContentRegionAvail().y;
             if (g_rf_right_mode == 0) {
@@ -1904,7 +1876,7 @@ static void draw_studio_ui() {
             if (ImGui::Combo("##ce3", &g_nrcfg.ce_mode, ce_it, 4)) start_nr();
             ImGui::SameLine();
             ImGui::TextDisabled("%.1fdB", g_nr_ok ? g_nr.ce_mse_db : 0.0);
-            ImGui::SameLine(); if (ImGui::SmallButton("公式##f3")) g_formula_stage = 3;
+            ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f3")) { g_active_workspace = 1; g_quest_idx = 4; }
             draw_formula_line(R"(H_{\mathrm{raw}} = y\cdot r^*,\; \mathbf{H}_{\mathrm{DFT}} = \FFT(\mathbf{W}\cdot\IFFT(\mathbf{H}_{\mathrm{LS}})))");
             ImGui::SameLine(); if (ImGui::SmallButton(g_stg3_view ? "频域|H|" : "时域CIR")) g_stg3_view = !g_stg3_view;
             if (g_stg3_view == 0) {
@@ -1953,7 +1925,7 @@ static void draw_studio_ui() {
             if (ImGui::Combo("##ne4", &g_nrcfg.mrc_en, ne_it, 2)) start_nr();
             ImGui::SameLine();
             ImGui::TextDisabled("ρ=%.2f", g_nr_ok ? g_nr.ne_rho_off : 0.0f);
-            ImGui::SameLine(); if (ImGui::SmallButton("公式##f4")) g_formula_stage = 4;
+            ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f4")) { g_active_workspace = 1; g_quest_idx = 5; }
             draw_formula_line(R"(\mathbf{R}_{nn} = \mathbb{E}[\mathbf{n}\mathbf{n}^H],\; \mathbf{L}\mathbf{L}^H = \mathbf{R}_{nn},\; \mathbf{H}_w = \mathbf{L}^{-1}\mathbf{H})");
             ImGui::SameLine(); if (ImGui::SmallButton(g_stg4_view ? "RB噪声" : "资源栅格")) g_stg4_view = !g_stg4_view;
             if (g_stg4_view == 1) {
@@ -2006,7 +1978,7 @@ static void draw_studio_ui() {
             if (ImGui::Combo("##mm5", &g_nrcfg.eq_mode, mm_it, 3)) start_nr();
             ImGui::SameLine();
             ImGui::TextDisabled("EVM%.0f%%", g_nr_ok ? g_nr.evm_pct : 0.0);
-            ImGui::SameLine(); if (ImGui::SmallButton("公式##f5")) g_formula_stage = 5;
+            ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f5")) { g_active_workspace = 1; g_quest_idx = 6; }
             draw_formula_line(R"(\mathbf{W} = \left(\mathbf{H}^H \mathbf{R}_{nn}^{-1} \mathbf{H} + \mathbf{I}\right)^{-1} \mathbf{H}^H \mathbf{R}_{nn}^{-1})");
             ImGui::SameLine();
             const char *s5b[3] = { "后均衡", "前均衡", "SC信噪" };
@@ -2080,7 +2052,7 @@ static void draw_studio_ui() {
             if (ImGui::Combo("##q6", &qi, q_it, 4)) { int qm[4] = { 0, 8, 6, 4 }; g_nrcfg.ldpc_q_bits = qm[qi]; start_nr(); }
             ImGui::SameLine();
             ImGui::TextDisabled("截%.0f%%", g_nr_ok ? g_nr.llr_clip_pct : 0.0f);
-            ImGui::SameLine(); if (ImGui::SmallButton("公式##f6")) g_formula_stage = 6;
+            ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f6")) { g_active_workspace = 1; g_quest_idx = 7; }
             draw_formula_line(R"(\mathrm{LLR}_Q = \clip\left(\round(\mathrm{LLR}\cdot 2^f),\; \pm(2^{B-1}-1)\right))");
             if (ImPlot::BeginPlot("##P6", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
                 ImPlot::SetupAxes("LLR", "计数", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
@@ -2107,7 +2079,7 @@ static void draw_studio_ui() {
             ImGui::SameLine();
             ImGui::TextDisabled("BG%d %d次", g_nr_ok ? g_nr.bg : 2, g_nr_ok ? g_nr.tx_used : 1);
             ImGui::SameLine(); if (ImGui::SmallButton(g_ldpc_play ? "停##lp" : "步进##lp")) { g_ldpc_play = !g_ldpc_play; g_ldpc_step = 1; }
-            ImGui::SameLine(); if (ImGui::SmallButton("公式##f7")) g_formula_stage = 7;
+            ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f7")) { g_active_workspace = 1; g_quest_idx = 8; }
             if (g_ldpc_play && g_nr.conv_n > 0) {
                 g_ldpc_timer += ImGui::GetIO().DeltaTime;
                 if (g_ldpc_timer > 0.28f) { g_ldpc_timer = 0.0f; g_ldpc_step = (g_ldpc_step % g_nr.conv_n) + 1; }
@@ -2134,7 +2106,7 @@ static void draw_studio_ui() {
             ImGui::SameLine();
             ImGui::SetNextItemWidth(76);
             if (ImGui::DragInt("##rnti8", &g_pdcch_rnti, 1, 1, 4095, "RNTI:%d")) compute_pdcch_live();
-            ImGui::SameLine(); if (ImGui::SmallButton("公式##f8")) g_formula_stage = 8;
+            ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f8")) { g_active_workspace = 1; g_quest_idx = 9; }
             draw_formula_line(R"(Y_p = (39827\,Y_{p-1}) \bmod 65537,\; \mathrm{CR}_{\mathrm{eq}} = \frac{K}{2^{\log_2 \mathrm{AL}}})");
             ImGui::Text("Yp=%d | 省%dCCE | ET:%s | CRC24C:%s | IBC=%d", g_pdcch_yp, g_pdcch_saved, g_nr.pdcch_et_triggered ? "早停" : "全译", g_nr.pdcch_crc_ok ? "OK" : "FAIL", g_nr.pdcch_fa_ibc);
             ImGui::TextDisabled("CORESET 48-CCE (青:占用  绿:Non-ovlp复用命中)");
@@ -2168,10 +2140,6 @@ static void draw_studio_ui() {
     }
 
     ImGui::End();
-    draw_formula_inspector_window();
-    draw_sc_probe_window();
-    draw_teaching_lab_window();
-    draw_pipeline_flow_window();
 }
 
 /* ==================== Win32 消息与 OpenGL 3.3 入口 ==================== */

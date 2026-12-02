@@ -10,7 +10,8 @@
 #include <string.h>
 #include <algorithm>
 
-static bool  g_beginner_mode   = false; /* false = 专家工作台, true = 零基础教学模式 */
+static int   g_active_workspace = 0;    /* 0=3D工作台, 1=10关教学精讲, 2=实验室与扫频, 3=单子载波审计 */
+static bool  g_show_flow_strip  = true; /* 在教学区顶部显示紧凑型正交数据流向图 */
 static int   g_quest_idx       = 0;     /* 0..9 对应全链路第 1~10 关 */
 static int   g_deriv_step[10]  = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
 static const int g_deriv_max[10] = { 4, 5, 4, 4, 4, 4, 5, 4, 4, 4 };
@@ -431,20 +432,28 @@ static void draw_beginner_classroom_view() {
 
     /* 1. 顶部 10 关两行导航栏 */
     {
-        ImGui::BeginChild("##QuestBar10", ImVec2(-1, S(76.0f)), true, ImGuiWindowFlags_NoScrollbar);
+        ImGui::BeginChild("##QuestBar10", ImVec2(-1, S(82.0f)), true, ImGuiWindowFlags_NoScrollbar);
         const char *qnames[10] = {
             "1.发射与OFDM/ADC", "2.多径与双极化信道", "3.两级CFO/STO同步", "4.RAWCE与CDM2解正交", "5.2D Wiener信道估计",
             "6.Fused NE与Cholesky", "7.MIMO检测全过程", "8.折叠LLR与LDPC", "9.HARQ与PDCCH Polar", "10.闭环CSI/SVD/PMI"
         };
-        float bw = (avail_w - S(58.0f)) / 5.0f;
+        float gap = S(20.0f);
+        float bw = (avail_w - S(26.0f) - 4.0f * gap) / 5.0f;
+        ImDrawList *qdl = ImGui::GetWindowDrawList();
         for (int i = 0; i < 10; i++) {
             bool sel = (g_quest_idx == i);
             ImVec4 col = sel ? ImVec4(0.08f, 0.56f, 0.78f, 1.0f)
                              : (i == 6 ? ImVec4(0.32f, 0.22f, 0.52f, 1.0f) : ImVec4(0.15f, 0.22f, 0.34f, 1.0f));
             ImGui::PushStyleColor(ImGuiCol_Button, col);
-            if (ImGui::Button(qnames[i], ImVec2(bw, S(26.0f)))) g_quest_idx = i;
+            if (ImGui::Button(qnames[i], ImVec2(bw, S(28.0f)))) g_quest_idx = i;
             ImGui::PopStyleColor();
-            if (i % 5 != 4) ImGui::SameLine();
+            if (i % 5 != 4) {
+                ImVec2 rmax = ImGui::GetItemRectMax(), rmin = ImGui::GetItemRectMin();
+                float ym = 0.5f * (rmin.y + rmax.y);
+                qdl->AddLine(ImVec2(rmax.x + S(2), ym), ImVec2(rmax.x + gap - S(4), ym), IM_COL32(72, 200, 240, 220), 2.0f);
+                qdl->AddTriangleFilled(ImVec2(rmax.x + gap - S(2), ym), ImVec2(rmax.x + gap - S(8), ym - S(4)), ImVec2(rmax.x + gap - S(8), ym + S(4)), IM_COL32(72, 200, 240, 235));
+                ImGui::SameLine(0.0f, gap);
+            }
         }
         ImGui::EndChild();
     }
@@ -902,6 +911,8 @@ static void draw_beginner_classroom_view() {
         ImGui::BeginChild("##FollowOneBit", ImVec2(-1, bit_bar_h), true, ImGuiWindowFlags_NoScrollbar);
         const NrScProbe &sp = g_nr.sc_probe;
         ImGui::TextColored(ImVec4(0.30f, 0.94f, 0.72f, 1.0f), "【追踪一个比特的一生 · 子载波 k=%d (RB %d) 第 0 号比特实测流转】", sp.sc, sp.rb);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("进入 ④ 单子载波完整矩阵审计 →")) g_active_workspace = 3;
         if (sp.valid) {
             char b0[64], b1[64], b2[64], b3[64], b4[64], b5[64], b6[64];
             snprintf(b0, sizeof(b0), "1.编码比特\nb0=%d (扰%d)", sp.tx_coded_bits[0], sp.scram_bits[0]);

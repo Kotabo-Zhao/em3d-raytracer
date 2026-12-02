@@ -93,6 +93,7 @@ static void draw_deriv_step_card(int step_no, const char *title, const char *why
     ImGui::PopID();
 }
 
+#include "visual_diagrams.hpp"
 #include "beginner_quests_extra.hpp"
 
 /* Q1 沙盒: OFDM 时域波形 + ADC B-bit 阶梯量化误差可视化 */
@@ -596,6 +597,7 @@ static void draw_beginner_classroom_view() {
                     "把符号末尾 N_cp 个样点复制到开头，只要多径最大时延小于 CP，频域每个子载波就完全独立无符号间干扰！",
                     R"(x[n] = \frac{1}{\sqrt{N}}\sum_{k=0}^{N-1} X[k]\,e^{j2\pi kn/N}, \quad y = h \circledast x \iff Y[k] = H[k]X[k])", nb,
                     "代价是多个独立子载波同相叠加产生高峰均比（实测 PAPR ≈ 7~10 dB）。");
+                vdiag_ofdm_cp();
             }
             if (st >= 4) {
                 snprintf(nb, sizeof(nb), R"(B = %d \Rightarrow \Delta = \frac{2}{2^{%d}} = %.5f, \quad \mathrm{SQNR} = 6.02 \cdot %d + 1.76 = %.1f\,\mathrm{dB})",
@@ -630,6 +632,7 @@ static void draw_beginner_classroom_view() {
                     "左矩阵为单极化纯 LOS（两行完全相同，det=0 退化为 Rank-1 崩溃）；右矩阵为 3GPP TR 38.901 ±45° 双极化，满秩稳定承载双流！",
                     R"(\mathbf{H}_{\mathrm{XPol}} = \frac{1}{\sqrt{1+\chi^2}} \begin{bmatrix} 1 & \chi \\ -\chi & 1 \end{bmatrix}, \quad \chi = 10^{-\mathrm{XPD}/20})", nb,
                     "把 XPD 拖到 0 dB vs 15 dB，对比下面两个完整 2×2 矩阵的秩与条件数！");
+                vdiag_xpol_antennas(g_sb_xpd_db);
                 draw_mat2_pair(R"(\mathbf{H}_{\mathrm{ULA,LOS}}(\text{秩1})=)", a00, a01, a10, a11,
                                R"(\mathbf{H}_{\mathrm{XPol}}(\text{满秩2})=)", b00, b01, b10, b11);
             }
@@ -667,6 +670,7 @@ static void draw_beginner_classroom_view() {
                 snprintf(nb, sizeof(nb), R"(\hat{f}_{\mathrm{fine}} = \frac{%+.3f}{2\pi\cdot %.1f\,\mu\mathrm{s}} = %+.1f\,\mathrm{Hz} \quad (\text{残余 } %+.1f\,\mathrm{Hz}))", dphi_dmrs, dt_dmrs_us, g_nr.cfo_fine_hz, g_nr.cfo_res_hz);
                 draw_deriv_step_card(3, "第 2 级：双 DM-RS 共轭相关细 CFO", "l=11 与 l=2 导频共轭相乘抵消信道相位，只留纯频偏相位差。",
                     R"(\hat{f}_{\mathrm{fine}} = \frac{\arg(\sum H^{(l_1)} H^{(l_0)*})}{2\pi\,\Delta T_{\mathrm{DMRS}}})", nb, "开启 CFO 补偿后，星座停止转圈。");
+                vdiag_sync_grid();
             }
             if (st >= 4) {
                 snprintf(nb, sizeof(nb), R"(\hat{\tau}_{\mathrm{fine}} = %+.2f\,\mathrm{samp} \quad (\text{残余 } %+.2f\,\mathrm{samp}))", g_nr.sto_fine_samp, g_nr.sto_res_samp);
@@ -711,6 +715,7 @@ static void draw_beginner_classroom_view() {
                     "真实多径能量全部集中在时延 0..N_cp 内，而白噪声均匀铺满整个 256 点；IFFT 后把窗外清零再 FFT 回去即大幅去噪。",
                     R"(\mathbf{H}_{\mathrm{DFT}} = \FFT\left(\mathbf{W}_{\mathrm{CP}} \cdot \IFFT(\mathbf{H}_{\mathrm{LS}})\right))", nb,
                     "这是芯片里最常用的低复杂度近最优信道估计算法之一。");
+                vdiag_dft_window();
             }
         } else if (g_quest_idx == 4) {
             float sig2 = powf(10.0f, -g_sb_ce_snr / 10.0f), rm = sqrtf(g_sb_ce_rho);
@@ -747,6 +752,7 @@ static void draw_beginner_classroom_view() {
                 snprintf(nb, sizeof(nb), R"(w_{t0}(6)=%.3f, \; w_{t1}(6)=%.3f \Rightarrow \text{全链路 12-tap NMSE} = %.2f\,\mathrm{dB})", g_nr.ce_wt_d0[6], g_nr.ce_wt_d1[6], g_nr.ce_mse_db);
                 draw_deriv_step_card(4, "时域 14 符号 Jakes-Wiener 内插", "由 l=2 和 l=11 两列导频按多普勒相关性内插出全部 14 个符号。",
                     R"(\mathbf{H}_{\mathrm{2D}}(l,k) = w_{t0}(l)\mathbf{H}^{(2)}(k) + w_{t1}(l)\mathbf{H}^{(11)}(k))", nb, "切换左侧 LS / DFT / 2D LMMSE 观察左图曲线差异。");
+                vdiag_2d_interp(w_opt);
             }
         } else if (g_quest_idx == 5) {
             float r00 = std::max(1e-6f, g_nr.ne_rn00), r11 = std::max(1e-6f, g_nr.ne_rn11);
@@ -766,6 +772,7 @@ static void draw_beginner_classroom_view() {
                     "将含噪导频 H_raw 减去平滑信道 H_est 剥离信号，对外积平均并经 [1,2,2,1]/6 频域平滑与 MMSE 偏差补偿得完整 R_nn。",
                     R"(\mathbf{R}_{nn} = \frac{c_{\mathrm{comp}}}{N_{\mathrm{pil}}}\sum_p (\mathbf{H}_{\mathrm{raw}}-\mathbf{H}_{\mathrm{est}})(\mathbf{H}_{\mathrm{raw}}-\mathbf{H}_{\mathrm{est}})^H)", nb,
                     "拖动左侧 INR 观察下方 R_nn 非对角项急剧增大！");
+                vdiag_ne_residual();
                 draw_math_mat2(R"(\mathbf{R}_{nn} =)", a00, a01, a10, a11);
             }
             if (st >= 2) {
@@ -825,6 +832,7 @@ static void draw_beginner_classroom_view() {
                 snprintf(tk, sizeof(tk), "噪翻比特 q0=%+.1f 经校验节点投票更新为 %+.1f（%s）！", g_sb_q0, app_new, app_new >= 0 ? "成功翻正!" : "仍为负");
                 draw_deriv_step_card(4, "LDPC 分层 OMS 校验节点投票纠错", "可靠邻居把符号积与次小幅值投给受污染比特，将其翻正。",
                     R"(m_{c\to v} = \left(\prod_{v'\ne v}\sgn(q_{v'})\right)\max(0, \min_{v'\ne v}|q_{v'}|-\beta), \quad \mathrm{APP}' = q_0 + m_{c\to v})", nb, tk);
+                vdiag_ldpc_tanner(g_sb_q0, g_sb_q1, g_sb_q2, m_c2v, app_new);
             }
         } else if (g_quest_idx == 8) {
             float f_val = ((g_sb_pol_l0 >= 0 ? 1.0f : -1.0f) * (g_sb_pol_l1 >= 0 ? 1.0f : -1.0f)) * std::min(fabsf(g_sb_pol_l0), fabsf(g_sb_pol_l1));
@@ -836,6 +844,7 @@ static void draw_beginner_classroom_view() {
                     "每次重传发送新的校验位，并在同一码块软缓冲中把 LLR 直接相加，既提升能量又降低等效码率！",
                     R"(\mathrm{LLR}_{\mathrm{cb}}[n] \leftarrow \mathrm{LLR}_{\mathrm{cb}}[n] + \mathrm{LLR}_{\mathrm{rx}}[n] \quad (\mathrm{RV} \in \{0,2,3,1\}))", nb,
                     "边缘低 SNR 单次失败时，IR 重传能靠软合并把码块救活。");
+                vdiag_harq_ring(g_nr.tx_used);
             }
             if (st >= 2) {
                 snprintf(nb, sizeof(nb), R"(\mathrm{RNTI}=%d \Rightarrow Y_p = %d, \; \text{唯一 CCE}=%d/48 \;(\text{去重省 }%d\text{次}), \; \mathrm{CR}_{\mathrm{eq}}=%.1f)",
@@ -891,6 +900,7 @@ static void draw_beginner_classroom_view() {
                     "UE 遍历全部 4 个预编码码字矩阵，找出让等效信道容量最大的 PMI 编号反馈给基站（所有码字严格酉归一化 W^H W = I）！",
                     R"(\mathbf{W}^* = \arg\max_{\mathbf{W} \in \mathcal{C}_{\mathrm{TypeI}}} \log_2\det\left(\mathbf{I} + \mathrm{SNR}\cdot\mathbf{W}^H\mathbf{H}^H\mathbf{H}\mathbf{W}\right))", nb,
                     "拖动左侧「天线相位差 φ」，看左图 4 个码字容量柱状图随相位自动切换最优 PMI！");
+                vdiag_pmi_beam_polar(g_sb_pmi_phi, q10_best);
                 draw_mat2_pair(R"(\mathbf{W}_{\mathrm{R2},0}=)", a00, a01, a10, a11,
                                R"(\mathbf{W}_{\mathrm{R2},1}=)", b00, b01, b10, b11);
             }

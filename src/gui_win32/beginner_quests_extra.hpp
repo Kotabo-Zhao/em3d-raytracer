@@ -389,6 +389,7 @@ static void draw_deriv_q7_mimo(int st, const MimoTeachCalc &m) {
             "在 Gram 矩阵对角线加上噪声方差 σ_n² I，防止矩阵接近奇异，使总误差（残余干扰 + 放大噪声）严格最小。",
             R"(\mathbf{W}_{\mathrm{MMSE}} = \left(\mathbf{H}_w^H\mathbf{H}_w + \sigma_n^2 \mathbf{I}\right)^{-1}\mathbf{H}_w^H, \quad \hat{\mathbf{s}}_{\mathrm{MMSE}} = \mathbf{W}_{\mathrm{MMSE}}\mathbf{y}_w)",
             nb, tk);
+        vdiag_zf_vs_mmse_sphere(m.cond_k);
         draw_mat2_pair(R"(\mathbf{G}+\sigma_n^2\mathbf{I}=)", a00, a01, a10, a11,
                        R"(\mathbf{W}_{\mathrm{MMSE}}=)", b00, b01, b10, b11);
     }

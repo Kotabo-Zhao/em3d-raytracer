@@ -51,10 +51,14 @@ static float g_sb_q2           = +2.8f;
 static void draw_deriv_step_card(int step_no, const char *title, const char *why_explain,
                                  const char *sym_tex, const char *num_tex, const char *takeaway) {
     ImGui::PushID(step_no);
-    ImGui::TextColored(ImVec4(0.32f, 0.88f, 1.0f, 1.0f), "第 %d 步 · %s", step_no, title);
-    ImGui::PushStyleColor(ImGuiCol_Text, g_dark_theme ? ImVec4(0.84f, 0.89f, 0.96f, 1.0f) : ImVec4(0.15f, 0.22f, 0.34f, 1.0f));
+    ImGui::Spacing();
+    ImGui::TextColored(ImVec4(0.35f, 0.90f, 1.0f, 1.0f), "◆ 第 %d 步 · %s", step_no, title);
+    ImGui::PushStyleColor(ImGuiCol_Text, g_dark_theme ? ImVec4(0.88f, 0.92f, 0.97f, 1.0f) : ImVec4(0.12f, 0.19f, 0.30f, 1.0f));
+    ImGui::Indent(S(8.0f));
     ImGui::TextWrapped("%s", why_explain);
+    ImGui::Unindent(S(8.0f));
     ImGui::PopStyleColor();
+    ImGui::Spacing();
 
     char eq_id[16];
     snprintf(eq_id, sizeof(eq_id), "(S%d)", step_no);
@@ -604,21 +608,21 @@ static void draw_beginner_classroom_view() {
                 snprintf(nb, sizeof(nb), R"(c_{\mathrm{scram}} = (%d + %d) \bmod 2 = %d \quad (\mathrm{TBS}=%d\text{ bits, BG}%d, Z_c=%d))",
                          g_sb_tx_b0, g_sb_tx_gold, scram, g_nr.tbs, g_nr.bg, g_nr.zc);
                 draw_deriv_step_card(1, "31 阶 Gold 序列加扰：打散连 0/连 1 防止频谱尖峰",
-                    "LDPC 编码后的比特与小区专属伪随机序列模 2 加（异或），随机化信号统计特性并隔离邻区干扰。",
+                    "【为什么要加扰】原始业务数据经常出现大片连 0 或连 1，直接调制会导致发射信号长期停在同一个星座点，产生剧烈频谱尖峰并破坏接收端时钟恢复。\n【推导逻辑】用 3GPP 规定的 31 阶 Gold 伪随机序列 c_Gold（由小区 ID 和 RNTI 初始化）与编码比特逐位异或（模 2 加）：发送端异或一次打散规律，接收端用同一个 c_Gold 再乘以 (1-2c) 即可无损还原，同时把邻区干扰变成白噪声。",
                     R"(c_{\mathrm{scram}}(i) = \left(b_{\mathrm{RM}}(i) + c_{\mathrm{Gold}}(i)\right) \bmod 2)", nb,
                     "切换左侧原比特 b 与 Gold 比特 c，直接核对异或结果。");
             }
             if (st >= 2) {
                 snprintf(nb, sizeof(nb), R"(16\mathrm{QAM}: E_{\mathrm{avg}} = \frac{1^2+3^2}{2}\cdot 2 = 10 \Rightarrow s = \frac{I + jQ}{\sqrt{10}} = 0.3162\,(I+jQ))");
                 draw_deriv_step_card(2, "3GPP 嵌套 Gray-QAM 星座映射与单位功率归一化",
-                    "将每 Qm 个加扰比特映射为复数符号，并除以平均能量平方根确保平均发射功率 E[|s|²] = 1。",
+                    "【为什么要 Gray 映射与归一化】高阶调制（如 16QAM 每 4 比特合成 1 个复数点 I+jQ）中，I/Q 轴分别取 ±1, ±3。如果把相邻点按自然二进制编号，跨过 0 轴时 0111→1000 会一次错 4 个比特！Gray 映射保证任意两个相邻点只差 1 个比特。\n【推导逻辑】16QAM 单轴电平为 {±1,±3}，均方值 (1²+3²)/2=5，加上 I/Q 两轴总平均能量 E_QAM=5+5=10，因此必须除以 √10，让所有调制阶数的平均发射功率严格对齐为 1。",
                     R"(s(k) = \frac{1}{\sqrt{E_{\mathrm{QAM}}}}\left(I_{\mathrm{Gray}} + j\,Q_{\mathrm{Gray}}\right))", nb,
                     "相邻星座点仅差 1 比特，高 SNR 下 1 次符号误判只产生 1 比特错误。");
             }
             if (st >= 3) {
                 snprintf(nb, sizeof(nb), R"(N_{\mathrm{fft}}=256, \; N_{\mathrm{cp}}=18 \Rightarrow T_{\mathrm{cp}} = 2.34\,\mu\mathrm{s} > \tau_{\max} \Rightarrow Y(k) = H(k)X(k))");
                 draw_deriv_step_card(3, "OFDM IFFT 调制与循环前缀 CP（化线性卷积为循环卷积）",
-                    "把符号末尾 N_cp 个样点复制到开头，只要多径最大时延小于 CP，频域每个子载波就完全独立无符号间干扰！",
+                    "【物理痛点】无线多径会让上一个 OFDM 符号的“尾巴”拖进当前符号，造成符号间干扰 (ISI) 并破坏子载波正交性。\n【推导逻辑】发射端经 IFFT 把频域数据 X[k] 变成时域波形 x[n]，再把末尾 N_cp=18 个样点原样复制到开头。在接收端切掉 CP 后，多径信道与信号的“线性卷积”在有效窗口内严格变成了“循环卷积”；由傅里叶卷积定理，时域循环卷积在频域等价于逐点相乘 Y[k]=H[k]X[k]，彻底消灭了子载波间干扰！",
                     R"(x[n] = \frac{1}{\sqrt{N}}\sum_{k=0}^{N-1} X[k]\,e^{j2\pi kn/N}, \quad y = h \circledast x \iff Y[k] = H[k]X[k])", nb,
                     "代价是多个独立子载波同相叠加产生高峰均比（实测 PAPR ≈ 7~10 dB）。");
                 vdiag_ofdm_cp();
@@ -627,7 +631,7 @@ static void draw_beginner_classroom_view() {
                 snprintf(nb, sizeof(nb), R"(B = %d \Rightarrow \Delta = \frac{2}{2^{%d}} = %.5f, \quad \mathrm{SQNR} = 6.02 \cdot %d + 1.76 = %.1f\,\mathrm{dB})",
                          g_sb_adc_b, g_sb_adc_b, 2.0f / (float)(1 << g_sb_adc_b), g_sb_adc_b, sqnr);
                 draw_deriv_step_card(4, "ADC B-bit 定点量化与量化信噪比 SQNR 推导",
-                    "均匀量化误差近似服从 [-Δ/2, +Δ/2] 均匀分布，方差为 Δ²/12，因此每增加 1 bit 位宽，SQNR 提升 6.02 dB。",
+                    "【为什么芯片 ADC 不能无限精确】天线收到的是连续模拟电压，必须经 B-bit ADC 量化为 2^B 个离散台阶（步长 Δ=2/2^B）。\n【推导逻辑】设量化误差 e 在 [-Δ/2, +Δ/2] 上均匀分布，其平均噪声功率为 ∫ e²/Δ de = Δ²/12；满量程正弦波信号功率为 A²/2 = (2^{B-1}Δ)²/2。两者相除取 10·log10，正好得到通信工程最著名的经验公式：SQNR ≈ 6.02B + 1.76 dB（每省 1 bit 功耗，信噪比上限就掉 6 dB）。",
                     R"(\mathrm{SQNR}_{\mathrm{ADC}} = 10\log_{10}\left(\frac{P_{\mathrm{sig}}}{\Delta^2/12}\right) \approx 6.02\,B + 1.76\,\mathrm{dB})", nb,
                     "把左侧 ADC 位宽拖到 4 bit，看量化台阶变粗、高阶 64/256QAM 出现底噪墙！");
             }
@@ -645,7 +649,7 @@ static void draw_beginner_classroom_view() {
             float bc_mhz = (tau_rms > 0.2f) ? (1000.0f / (5.0f * tau_rms)) : 99.9f;
             if (st >= 1) {
                 snprintf(nb, sizeof(nb), R"(\lambda = \frac{3.00\times 10^8}{%.2f\times 10^9} = %.4f\,\mathrm{m} \Rightarrow \mathrm{PL} = 20\log_{10}\left(\frac{4\pi\cdot %.1f}{%.4f}\right) = %.2f\,\mathrm{dB})", fc, lam, g_sb_d_m, lam, fspl);
-                draw_deriv_step_card(1, "波长与 Friis 自由空间路损", "功率扩散到球面 4πd²，有效接收面积正比于 λ²。",
+                draw_deriv_step_card(1, "波长与 Friis 自由空间路损", "【物理直觉】想象在空中点亮一盏灯泡，光能均匀铺在半径为 d 的球面上，球面积 4πd² 随距离平方增大，所以单位面积功率密度为 P_tx/(4πd²)。\n【推导逻辑】电磁学证明各向同性接收天线的有效捕获面积 A_eff = λ²/(4π)（频率越高波长 λ 越短，天线“网口”越小）。将功率密度乘以 A_eff 得接收功率 P_rx = P_tx · (λ/(4πd))²，取倒数转成分贝 10·log10 即得 Friis 自由空间路损公式 PL = 20·log10(4πd/λ)。",
                     R"(\lambda = \frac{c}{f_c}, \quad \mathrm{PL}_{\mathrm{FSPL}} = 20\log_{10}\left(\frac{4\pi d}{\lambda}\right))", nb, "距离或频率翻倍，路损均增加 6.02 dB。");
             }
             if (st >= 2) {
@@ -653,7 +657,7 @@ static void draw_beginner_classroom_view() {
                 snprintf(b00, 28, "+1.000"); snprintf(b01, 28, "%+.3f", xpd_a); snprintf(b10, 28, "%+.3f", -xpd_a); snprintf(b11, 28, "+1.000");
                 snprintf(nb, sizeof(nb), R"(\mathrm{XPD} = %.1f\,\mathrm{dB} \Rightarrow \chi = 10^{-%.1f/20} = %.3f \Rightarrow \kappa(\mathbf{H}_{\mathrm{XPol}}) = %.2f)", g_sb_xpd_db, g_sb_xpd_db, xpd_a, cond_xpol);
                 draw_deriv_step_card(2, "±45° 双极化矩阵（为什么纯 LOS 下 2×2 MIMO 不会秩塌缩？）",
-                    "左矩阵为单极化纯 LOS（两行完全相同，det=0 退化为 Rank-1 崩溃）；右矩阵为 3GPP TR 38.901 ±45° 双极化，满秩稳定承载双流！",
+                    "【初学者最易踩的坑】很多人以为只要发射有 2 根天线、接收有 2 根天线就能发 2 路并行数据。但在只有 1 条直射径的空旷 LOS 场景，如果 2 根天线极化方向相同，两路电磁波路径几乎重合，2×2 信道矩阵的两行完全成比例（行列式 det=0，秩塌缩为 1），强行发双流会导致两路信号互相打架、EVM 飙破 100%！\n【工程解法】3GPP 规定基站与手机采用 +45° 与 -45° 正交双极化天线，两个极化通道天然垂直隔离（交叉极化鉴别度 XPD≈15 dB），即使只有 1 条直射径，信道矩阵对角占优、保持满秩 Rank-2。",
                     R"(\mathbf{H}_{\mathrm{XPol}} = \frac{1}{\sqrt{1+\chi^2}} \begin{bmatrix} 1 & \chi \\ -\chi & 1 \end{bmatrix}, \quad \chi = 10^{-\mathrm{XPD}/20})", nb,
                     "把 XPD 拖到 0 dB vs 15 dB，对比下面两个完整 2×2 矩阵的秩与条件数！");
                 vdiag_xpol_antennas(g_sb_xpd_db);
@@ -662,17 +666,17 @@ static void draw_beginner_classroom_view() {
             }
             if (st >= 3) {
                 snprintf(nb, sizeof(nb), R"(\Delta\tau = \frac{%.1f}{0.300} = %.1f\,\mathrm{ns}, \quad h(\tau) = %.2f\,\delta(\tau) + %.2f\,\delta(\tau - %.1f))", g_sb_delta_d, tau_ns, g_sb_a1, g_sb_a2, tau_ns);
-                draw_deriv_step_card(3, "多径路程差 → 时域脉冲响应", "反射波多走 Δd 米，晚到 Δτ = Δd/c 纳秒。",
+                draw_deriv_step_card(3, "多径路程差 → 时域脉冲响应", "【物理画面】电磁波在城市里遇到玻璃幕墙或地面发生反射，到达手机的路径比直射波多绕行了 Δd 米。因为光速 c ≈ 0.3 米/纳秒，所以反射波晚到 Δτ = Δd/c 纳秒，幅度衰减为 a2。\n【数学建模】用冲击函数 δ(τ) 表示瞬时到达的回波，两径叠加就写成了时域信道脉冲响应 h(τ) = a1·δ(τ) + a2·δ(τ - Δτ)。",
                     R"(\Delta\tau = \frac{\Delta d}{c}, \quad h(\tau) = a_1\delta(\tau) + a_2\delta(\tau - \Delta\tau))", nb, "每绕行 3 米，晚到 10 纳秒。");
             }
             if (st >= 4) {
                 snprintf(nb, sizeof(nb), R"(\Delta\phi = %.1f^\circ \Rightarrow |H(%.1f\,\mathrm{MHz})| = %.3f)", phase_deg, g_sb_fk_mhz, h_mag);
-                draw_deriv_step_card(4, "傅里叶变换 → 频域复矢量旋转叠加", "时延变成频域相位旋转 e^{-j2πf_kΔτ}，反相时发生深衰落。",
+                draw_deriv_step_card(4, "傅里叶变换 → 频域复矢量旋转叠加", "【为什么宽带信号会出现深衰落凹坑】对时域脉冲响应 h(τ) 做傅里叶变换：延时 Δτ 变成复指数旋转因子 e^{-j2πf_kΔτ}。注意旋转角度 Δφ = -2πf_kΔτ 随子载波频率 f_k 线性变化！\n【推导逻辑】当某频点正好满足 f_k·Δτ = 0.5, 1.5, 2.5... 时，反射波与直射波相位差恰好为 180°（cosΔφ = -1），两股波反相抵消，该频点信号能量骤降至 |a1-a2|，这就是“频率选择性深衰落”。",
                     R"(H(f_k) = a_1 + a_2\,e^{-j2\pi f_k\Delta\tau})", nb, "拖动左侧「观察频点 f_k」看矢量转到 180° 出现衰落谷。");
             }
             if (st >= 5) {
                 snprintf(nb, sizeof(nb), R"(\tau_{\mathrm{rms}} = %.2f\,\mathrm{ns} \Rightarrow B_c \approx \frac{1000}{5\cdot %.2f} = %.2f\,\mathrm{MHz})", tau_rms, std::max(0.1f, tau_rms), bc_mhz);
-                draw_deriv_step_card(5, "均方根时延扩展与相干带宽", "多径弥散越宽，频域起伏越密，相干带宽 Bc 越窄。",
+                draw_deriv_step_card(5, "均方根时延扩展与相干带宽", "【如何量化多径严重程度】把每条路径的功率当作概率权重，计算到达时延的标准差，就是均方根时延扩展 τ_rms。\n【物理意义】τ_rms 越大，说明多径拖尾越长，频域上相邻衰落谷的间隔越密，信道能够近似保持“平坦不变”的最大频率宽度——相干带宽 B_c ≈ 1/(5·τ_rms) 就越窄，基带接收机也就需要更密的导频来追踪信道变化。",
                     R"(B_c \approx \frac{1}{5\,\tau_{\mathrm{rms}}})", nb, "实测 3D 场景多径扩展直接决定信道插值滤波器的带宽。");
             }
         } else if (g_quest_idx == 2) {
@@ -681,7 +685,7 @@ static void draw_beginner_classroom_view() {
             double dphi_dmrs = 2.0 * 3.14159265 * g_nr.cfo_fine_hz * (dt_dmrs_us * 1e-6);
             if (st >= 1) {
                 snprintf(nb, sizeof(nb), R"(T_s = %.1f\,\mathrm{ns}, \; \Delta\tau = %+.2f\,\mathrm{samp}, \; \Delta f = %+.0f\,\mathrm{Hz})", ts_ns, g_nrcfg.sto_samples, g_nrcfg.cfo_hz);
-                draw_deriv_step_card(1, "CFO 与 STO 接收失真模型", "频偏导致逐符号相位旋转，时偏导致频域线性相位斜坡。",
+                draw_deriv_step_card(1, "CFO 与 STO 接收失真模型", "【两种硬件不完美】① 手机与基站晶振存在微小频差 Δf（加上高速移动多普勒），导致每个采样点累积相移 2πΔf·nT_s，表现为 14 个 OFDM 符号的星座图一圈圈旋转；② 接收机不知道精确的帧头起点，FFT 窗口偏移了 Δτ 个样点（时偏 STO），根据傅里叶时移定理，时域偏移 Δτ 会在频域引入线性相位斜坡 e^{-j2πkΔτ/N_fft}。",
                     R"(r[n] = x[n-\Delta\tau]\,e^{j2\pi\Delta f\,n\,T_s} + w[n])", nb, "拖动左侧 Δf 和 Δτ 滑块实时观察两者几何区别。");
             }
             if (st >= 2) {
@@ -694,19 +698,19 @@ static void draw_beginner_classroom_view() {
                         R"(P(d) = \sum_{m=0}^{L-1} r^*[d+m]\,r[d+m+L], \quad M(d) = \frac{|P(d)|^2}{R^2(d)})", nb,
                         "递推形式 P(d+1)=P(d)+r*[d+L]r[d+2L]-r*[d]r[d+L] 仅需 2 次复乘，极适合硬件流水线！");
                 } else {
-                    draw_deriv_step_card(2, "经典算法 · van de Beek CP 最大似然粗同步", "利用 CP 与符号尾部的重复性盲捕获边界和粗频偏，完全不占用额外前导开销。",
+                    draw_deriv_step_card(2, "经典算法 · van de Beek CP 最大似然粗同步", "【van de Beek 核心思想】OFDM 符号开头的 CP 是末尾样点的精确复制品。接收机用相距 N_fft 的两个滑窗逐点做共轭相关 γ(d) = Σ r[d+m]r*[d+m+N_fft]。\n【推导逻辑】只有当滑窗恰好对准 CP 与符号尾部时，信号部分完全同相叠加使相关性 Λ(d) 冲出尖峰（锁定粗符号边界 d*）；同时由于两段信号相隔整整 1 个有效符号周期 T_u，相关值的相位 arg(γ(d*)) 正好等于 -2πΔf·T_u，顺带就把粗频偏也估出来了！",
                         R"(\Lambda(d) = \frac{\left|\sum_m r[d+m]\,r^*[d+m+N_{\mathrm{fft}}]\right|}{\frac{1}{2}\sum_m(|r[d+m]|^2 + |r[d+m+N_{\mathrm{fft}}]|^2)})", nb, "捕获范围宽 (±0.5 SCS)，负责把大偏差压入 DM-RS 无模糊区间。");
                 }
             }
             if (st >= 3) {
                 snprintf(nb, sizeof(nb), R"(\hat{f}_{\mathrm{fine}} = \frac{%+.3f}{2\pi\cdot %.1f\,\mu\mathrm{s}} = %+.1f\,\mathrm{Hz} \quad (\text{残余 } %+.1f\,\mathrm{Hz}))", dphi_dmrs, dt_dmrs_us, g_nr.cfo_fine_hz, g_nr.cfo_res_hz);
-                draw_deriv_step_card(3, "第 2 级：双 DM-RS 共轭相关细 CFO", "l=11 与 l=2 导频共轭相乘抵消信道相位，只留纯频偏相位差。",
+                draw_deriv_step_card(3, "第 2 级：双 DM-RS 共轭相关细 CFO", "【为什么要做第 2 级细频偏】CP 粗同步受噪声影响，通常还残余几十到几百 Hz 频偏。\n【推导逻辑】5G NR 在一个时隙的符号 l=2 和 l=11 放了两列已知 DM-RS 导频。解扰后得到 H^(2) = H·e^{jθ0} 和 H^(11) = H·e^{j(θ0 + 2πΔf·ΔT)}。把两者共轭相乘 H^(11)·H^(2)* = |H|²·e^{j2πΔf·ΔT}，未知的真实信道相位 θ0 完美抵消！对全部导频求和降噪后取相角再除以 2πΔT_DMRS，就能把频偏锁定到几 Hz 精度。",
                     R"(\hat{f}_{\mathrm{fine}} = \frac{\arg(\sum H^{(l_1)} H^{(l_0)*})}{2\pi\,\Delta T_{\mathrm{DMRS}}})", nb, "开启 CFO 补偿后，星座停止转圈。");
                 vdiag_sync_grid();
             }
             if (st >= 4) {
                 snprintf(nb, sizeof(nb), R"(\hat{\tau}_{\mathrm{fine}} = %+.2f\,\mathrm{samp} \quad (\text{残余 } %+.2f\,\mathrm{samp}))", g_nr.sto_fine_samp, g_nr.sto_res_samp);
-                draw_deriv_step_card(4, "第 2 级：导频频域相位斜率细 STO", "测量相邻导频相位斜率即可反推亚样点级时偏并做频域去旋。",
+                draw_deriv_step_card(4, "第 2 级：导频频域相位斜率细 STO", "【细 STO 推导】在频域中，相邻两个 DM-RS 导频间隔 Δf_pil = 2·SCS。受残余时偏 Δτ 影响，第 p+1 个导频比第 p 个导频多旋转了 -2π·Δf_pil·Δτ 弧度。\n【工程关键】把所有相邻导频共轭相乘 H_{p+1}H_p* 求平均相角，即可线性反推出小数样点级时偏 τ_fine；最后给全带宽每个子载波乘上反向相位斜坡 e^{+j2πk·τ_fine/N_fft}，把歪斜的频域相位彻底拉平！",
                     R"(\hat{\tau}_{\mathrm{fine}} = -\frac{\mathrm{slope}(\arg(H_{p+1}H_p^*))}{2\pi\,\Delta f_{\mathrm{pil}}})", nb, "须在 CDM2 解正交前先用粗 STO 预去旋。");
             }
         } else if (g_quest_idx == 3) {
@@ -719,7 +723,7 @@ static void draw_beginner_classroom_view() {
             if (st >= 1) {
                 snprintf(nb, sizeof(nb), R"(\frac{181}{256} = 0.707031 \;\text{vs}\; \frac{1}{\sqrt{2}} = 0.707107 \Rightarrow \text{量化误差 } = -82.4\,\mathrm{dB})", 0);
                 draw_deriv_step_card(1, "ALL RAWCE 定点导频解扰：用 ×181 >> 8 替代浮点除法",
-                    "芯片里没有廉价的 1/√2 浮点乘法器，用整数 181 乘完右移 8 位，精度高达 -82.4 dB 且零除法器面积！",
+                    "【数字 IC 视角】DM-RS 导频是功率归一化的 QPSK 符号 r(p) = (±1 ± j)/√2。在基带芯片里如果直接做浮点除法 y(p)/r(p) 会消耗大量门电路面积。\n【推导逻辑】因为 |r(p)|²=1，除以 r(p) 等价于乘共轭 r*(p)，只需加减 I/Q 两路再乘 1/√2 ≈ 0.707107。硬件用定点数 181/256 = 0.707031（即乘 181 后算术右移 8 位）替代，相对误差低至 -82.4 dB，既省面积又无损精度！",
                     R"(H_{\mathrm{raw}}(p) = y(p)\cdot r^*(p), \quad \frac{1}{\sqrt{2}} \approx \frac{181}{256} \;\; (\times 181 \gg 8))", nb,
                     "基带 ASIC 设计常用“定点移位逼近”换取极低功耗。");
             }
@@ -728,7 +732,7 @@ static void draw_beginner_classroom_view() {
                 snprintf(nb, sizeof(nb), R"(d_0 = %+.2f, \; d_1 = %+.2f%+.2fj \Rightarrow \hat{H}_0 = %+.2f%+.2fj, \; \hat{H}_1 = %+.2f%+.2fj)",
                          d0.re, d1.re, d1.im, p0_e.re, p0_e.im, p1_e.re, p1_e.im);
                 draw_deriv_step_card(2, "FD-CDM2 正交覆盖码（OCC）分离 2 路共享导频",
-                    "端口 0 用码 [+1,+1]、端口 1 用码 [+1,-1] 同时发在相邻两个导频上；接收端左乘 Hadamard 逆矩阵即可无损分离！",
+                    "【多流导频如何共享资源】2×2 MIMO 需要同时测量两根发射天线的信道 H0 和 H1。5G NR 让端口 0 在相邻两导频上乘 [+1, +1]，端口 1 乘 [+1, -1]，于是接收端看到 d0 = H0 + H1，d1 = H0 - H1。\n【推导逻辑】两式相加除以 2 得 (d0+d1)/2 = H0（H1 正负抵消！）；两式相减除以 2 得 (d0-d1)/2 = H1（H0 正负抵消！）。写成矩阵就是乘以 2×2 Hadamard 逆矩阵 W_CDM2。",
                     R"(\begin{bmatrix}\hat{H}_0 \\ \hat{H}_1\end{bmatrix} = \frac{1}{2}\begin{bmatrix}1 & 1 \\ 1 & -1\end{bmatrix} \begin{bmatrix}d_0 \\ d_1\end{bmatrix})", nb,
                     "先保持左侧 STO=0，验证解出的 H0、H1 与真实值分毫不差！");
                 draw_math_mat2(R"(\mathbf{W}_{\mathrm{CDM2}} =)", a00, a01, a10, a11);
@@ -737,14 +741,14 @@ static void draw_beginner_classroom_view() {
                 snprintf(nb, sizeof(nb), R"(\Delta\phi_{\mathrm{pil}} = %.1f^\circ \Rightarrow \text{端口0误差} = %.3f, \; \text{端口1误差} = %.3f)",
                          dphi * 180.0f / 3.14159265f, hypotf(p0_e.re - g_sb_cdm_h0, p0_e.im), hypotf(p1_e.re - g_sb_cdm_h1, p1_e.im));
                 draw_deriv_step_card(3, "大 STO 破坏 CDM2 正交性的物理根因（为什么必须预去旋）",
-                    "当存在未补偿大时偏 STO 时，d1 相对 d0 额外旋转了 e^{jΔφ}，导致 [+1,+1] 与 [+1,-1] 不再正交，发生严重层间串扰！",
+                    "【为什么大 STO 会让整个 2×2 链路崩溃】上面无损分离的前提是“相邻两导频的信道几乎相同”。但如果存在 +6 samp 未补偿时偏，d1 相对 d0 会额外转过约 34°（e^{-j34°}），导致 (d0+d1)/2 中 H1 无法抵消，约 30% 的能量泄漏到 H0 里！\n【修复之道】因此真实基带架构必须在 CDM2 解正交之前，先用第 1 级 CP 粗 STO 做频域预去旋，把大相移压小后再解正交。",
                     R"(d_1 = (H_0 - H_1)\,e^{-j2\pi \frac{2\cdot\mathrm{STO}}{N_{\mathrm{fft}}}} \;\Rightarrow\; \text{解正交串扰 } \propto \sin(\Delta\phi/2))", nb,
                     "把左侧 STO 拖到 +6.0 samp，亲眼看 H0 和 H1 互相串扰偏离真实值！");
             }
             if (st >= 4) {
                 snprintf(nb, sizeof(nb), R"(\text{CP 窗长 } N_{\mathrm{cp}}=18 \ll N_{\mathrm{fft}}=256 \Rightarrow \text{时域截断降噪增益} \approx 10\log_{10}\left(\frac{256}{18}\right) = 11.5\,\mathrm{dB})");
                 draw_deriv_step_card(4, "DFT-CE 时延域加窗去噪（频域白噪 → 时域能量集中在 CP 内）",
-                    "真实多径能量全部集中在时延 0..N_cp 内，而白噪声均匀铺满整个 256 点；IFFT 后把窗外清零再 FFT 回去即大幅去噪。",
+                    "【时频对偶的威力】频域上导频的噪声是白噪声，和信道混在一起分不清；但做一次 IFFT 变换到“时延域”后，两者瞬间泾渭分明：真实物理多径全挤在前 18 个 CP 样点里，而白噪声均匀散落在全部 256 个样点上！\n【推导逻辑】直接把 18~255 点清零（乘以矩形窗 W_CP），瞬间扔掉了 (256-18)/256 ≈ 93% 的噪声能量（理论降噪增益 11.5 dB），再 FFT 变回频域就得到极其光滑的信道估计！",
                     R"(\mathbf{H}_{\mathrm{DFT}} = \FFT\left(\mathbf{W}_{\mathrm{CP}} \cdot \IFFT(\mathbf{H}_{\mathrm{LS}})\right))", nb,
                     "这是芯片里最常用的低复杂度近最优信道估计算法之一。");
                 vdiag_dft_window();
@@ -757,7 +761,7 @@ static void draw_beginner_classroom_view() {
             float w_opt = rm / (1.0f + g_sb_ce_rho + sig2);
             if (st >= 1) {
                 snprintf(nb, sizeof(nb), R"(\sigma_n^2 = 10^{-%.1f/10} = %.4f, \quad H_{\mathrm{raw}}[0] = %+.3f%+.3fj)", g_sb_ce_snr, sig2, g_nr.pil0_raw_re, g_nr.pil0_raw_im);
-                draw_deriv_step_card(1, "导频 LS 粗估计与噪声方差", "剥离导频后噪声完整保留，直接线性插值会放大噪声。",
+                draw_deriv_step_card(1, "导频 LS 粗估计与噪声方差", "【LS 的局限】在导频位置用 y(p)·r*(p) 只能得到含噪的 H_raw(p) = H(p) + n(p)。当信噪比 SNR 较低时，噪声方差 σ_n² = 10^{-SNR/10} 很大，如果直接用两点连直线（LS-Linear）去猜中间数据子载波，不仅无法去噪，在衰落波峰波谷处还会产生严重的折线失真。",
                     R"(H_{\mathrm{raw}}(p) = y(p)r^*(p) = H(p) + n(p)r^*(p))", nb, "拖低左侧 SNR 看 σ_n² 迅速变大。");
             }
             if (st >= 2) {
@@ -767,7 +771,7 @@ static void draw_beginner_classroom_view() {
                 snprintf(b10, 28, "%+.4f", inv_o); snprintf(b11, 28, "%.4f", inv_d);
                 snprintf(nb, sizeof(nb), R"(\det(\mathbf{R}_{pp} + \sigma_n^2\mathbf{I}) = (%.4f)^2 - (%.2f)^2 = %.4f)", 1.0f + sig2, g_sb_ce_rho, d_mat);
                 draw_deriv_step_card(2, "完整展开 2×2 相关加噪矩阵与它的逆矩阵",
-                    "下面直接展示 Wiener 方程里 (R_pp + σ²I) 及其逆矩阵的每一个元素，拖动 SNR 与 ρ_f 实时重算！",
+                    "【如何推导出最优线性滤波器】设我们用周围导频的加权和 Ĥ(k) = w^H h_raw 去估计目标子载波 H(k)，目标是让均方误差 J(w) = E[|H(k) - w^H h_raw|²] 最小。\n【求导步骤】把平方展开得 J(w) = 1 - w^H r_kp - r_kp^H w + w^H (R_pp + σ_n²I) w。对复向量 w* 求 Wirtinger 梯度并令其为 0，立刻得到 (R_pp + σ_n²I) w = r_kp！矩阵 M = R_pp + σ_n²I 同时编码了“信道自身相关性 ρ_f”与“噪声强度 σ_n²”。",
                     R"(\mathbf{M} = \mathbf{R}_{pp} + \sigma_n^2 \mathbf{I} \;\Rightarrow\; \mathbf{M}^{-1} = \frac{1}{\det(\mathbf{M})}\begin{bmatrix}1+\sigma_n^2 & -\rho_f \\ -\rho_f & 1+\sigma_n^2\end{bmatrix})", nb,
                     "注意逆矩阵对角为正、非对角为负，负责消除两导频间的冗余相关。");
                 draw_mat2_pair(R"(\mathbf{R}_{pp}+\sigma_n^2\mathbf{I}=)", a00, a01, a10, a11,
@@ -776,13 +780,13 @@ static void draw_beginner_classroom_view() {
             if (st >= 3) {
                 snprintf(nb, sizeof(nb), R"(w_0 = w_1 = (%.4f %+.4f) \cdot %.3f = %.4f \quad (\text{等价 } \frac{%.3f}{1+%.2f+%.4f}))", inv_d, inv_o, rm, w_opt, rm, g_sb_ce_rho, sig2);
                 draw_deriv_step_card(3, "乘以互相关向量 r_kp 得到最优 Wiener 权重",
-                    "将上一步的逆矩阵乘以目标子载波与两导频的互相关向量 [r_m, r_m]^T，即得最优权重！",
+                    "【物理直觉太美妙了】把 2×2 逆矩阵乘以互相关向量 [r_m, r_m]^T，由于对称性，上下两项化简为同一个极简公式 w0 = w1 = r_m / (1 + ρ_f + σ_n²)。\n【自适应行为】当信道噪声很大（SNR 低 → σ_n² 大）时，分母变大，权重自动收缩变小，相当于自动加大滤波强度把噪声压下去；当 SNR 很高（σ_n²→0）时，权重自动放大逼近精确无偏插值，这就是 Wiener/LMMSE 永远碾压 LS 的数学本质！",
                     R"(\mathbf{w}_f = (\mathbf{R}_{pp}+\sigma_n^2\mathbf{I})^{-1}\mathbf{r}_{kp} = \left[\frac{r_m}{1+\rho_f+\sigma_n^2},\; \frac{r_m}{1+\rho_f+\sigma_n^2}\right]^T)", nb,
                     "低 SNR 时权重自动收缩抑噪，高 SNR 时自动贴近真实插值曲线。");
             }
             if (st >= 4) {
                 snprintf(nb, sizeof(nb), R"(w_{t0}(6)=%.3f, \; w_{t1}(6)=%.3f \Rightarrow \text{全链路 12-tap NMSE} = %.2f\,\mathrm{dB})", g_nr.ce_wt_d0[6], g_nr.ce_wt_d1[6], g_nr.ce_mse_db);
-                draw_deriv_step_card(4, "时域 14 符号 Jakes-Wiener 内插", "由 l=2 和 l=11 两列导频按多普勒相关性内插出全部 14 个符号。",
+                draw_deriv_step_card(4, "时域 14 符号 Jakes-Wiener 内插", "【从 1D 扩展到 2D】一个 5G NR 时隙有 14 个 OFDM 符号，但导频只在 l=2 和 l=11 两列上。高速移动会产生多普勒频移 f_d，信道在时间上的自相关服从 0 阶贝塞尔函数 J_0(2πf_d·Δt)。\n【推导逻辑】用与频域完全相同的 Wiener 原理，在时间轴上对 2 列导频求解 2×2 方程，得到每个符号 l∈[0..13] 的最优时域权重 w_t0(l), w_t1(l)，加权合成完整的 14×N_sc 二维信道网格 H_2D(l,k)。",
                     R"(\mathbf{H}_{\mathrm{2D}}(l,k) = w_{t0}(l)\mathbf{H}^{(2)}(k) + w_{t1}(l)\mathbf{H}^{(11)}(k))", nb, "切换左侧 LS / DFT / 2D LMMSE 观察左图曲线差异。");
                 vdiag_2d_interp(w_opt);
             }
@@ -801,7 +805,7 @@ static void draw_beginner_classroom_view() {
                 snprintf(a10, 28, "%+.3f%+.3fj", g_nr.ne_rn01_re, -g_nr.ne_rn01_im); snprintf(a11, 28, "%.4f", r11);
                 snprintf(nb, sizeof(nb), R"(\text{RB0 实测: } R_{00}=%.4f, \; R_{11}=%.4f, \; |R_{01}|=%.4f)", r00, r11, r01_abs);
                 draw_deriv_step_card(1, "导频残差提取 2×2 空间噪声协方差矩阵 R_nn",
-                    "将含噪导频 H_raw 减去平滑信道 H_est 剥离信号，对外积平均并经 [1,2,2,1]/6 频域平滑与 MMSE 偏差补偿得完整 R_nn。",
+                    "【如何在没有静默期时测量噪声与干扰？】在导频位置上，H_raw = 真实信道 + 噪声干扰，而经过 Wiener 平滑后的 H_est ≈ 真实信道。两者一减 n_p = H_raw - H_est，就把有用的无线信道干净地剥离掉了，只剩下纯噪声+邻区干扰残差！\n【工程细节】对一个 RB 内所有导频残差求 2×2 外积平均，再做 [1,2,2,1]/6 频域滑窗降方差，并乘以 c_comp 补偿 MMSE 滤波带来的残差偏小效应，就得到精确的空间协方差矩阵 R_nn。",
                     R"(\mathbf{R}_{nn} = \frac{c_{\mathrm{comp}}}{N_{\mathrm{pil}}}\sum_p (\mathbf{H}_{\mathrm{raw}}-\mathbf{H}_{\mathrm{est}})(\mathbf{H}_{\mathrm{raw}}-\mathbf{H}_{\mathrm{est}})^H)", nb,
                     "拖动左侧 INR 观察下方 R_nn 非对角项急剧增大！");
                 vdiag_ne_residual();
@@ -809,7 +813,7 @@ static void draw_beginner_classroom_view() {
             }
             if (st >= 2) {
                 snprintf(nb, sizeof(nb), R"(\rho_{\mathrm{off}} = \frac{%.4f}{\sqrt{%.4f\cdot %.4f}} = %.3f \quad (%s))", r01_abs, r00, r11, rho, rho > 0.25f ? "\\text{色噪}" : "\\text{白噪}");
-                draw_deriv_step_card(2, "非对角相关度判据（识别受扰 RB）", "定向干扰在多天线间有确定到达相位差，使 ρ_off > 0.25。",
+                draw_deriv_step_card(2, "非对角相关度判据（识别受扰 RB）", "【白噪声 vs 色噪声的几何区别】手机自身电路产生的热噪声在两根天线上完全随机独立，所以协方差非对角项 R_01 ≈ 0（白噪声，误差轮廓是个正圆）。但邻区基站发来的同频干扰是从特定方向射来的，两根接收天线收到的干扰波形只差一个固定相位，高度相关，导致 |R_01| 急剧变大、空间相关度 ρ_off = |R_01|/√(R_00 R_11) 远超 0.25（误差轮廓被拉成倾斜的扁椭圆）！",
                     R"(\rho_{\mathrm{off}} = \frac{|R_{01}|}{\sqrt{R_{00}\cdot R_{11}}})", nb, "Fused NE 自动标记受扰 RB 并向邻域扩边。");
             }
             if (st >= 3) {
@@ -817,7 +821,7 @@ static void draw_beginner_classroom_view() {
                 snprintf(b00, 28, "%.3f", li00); snprintf(b01, 28, "0.000"); fmt_mc(b10, 28, li10); snprintf(b11, 28, "%.3f", li11);
                 snprintf(nb, sizeof(nb), R"(L_{00}=%.3f, \; L_{11}=%.3f \;\Rightarrow\; L^{-1}_{00}=%.2f, \; L^{-1}_{11}=%.2f)", l00, l11, li00, li11);
                 draw_deriv_step_card(3, "完整展开 Cholesky 下三角 L 与白化逆矩阵 L⁻¹",
-                    "下三角矩阵求逆无需高斯消元，直接按解析式算出全部 4 个元素！",
+                    "【为什么要做 Cholesky 分解】因为 R_nn 是厄米正定矩阵，可以唯一拆成下三角矩阵 L 乘以其共轭转置 L^H（R_nn = L·L^H）。\n【2×2 显式推导】把 L·L^H 逐项展开对比 R_nn：左上角 L_00² = R_00 ⇒ L_00 = √R_00；左下角 L_10·L_00 = R_10 ⇒ L_10 = R_10/L_00；右下角 |L_10|² + L_11² = R_11 ⇒ L_11 = √(R_11 - |L_10|²)。整个分解只需 2 次开方 + 1 次除法，硬件开销极小！",
                     R"(\mathbf{L} = \begin{bmatrix}\sqrt{R_{00}} & 0 \\ R_{10}/L_{00} & \sqrt{R_{11}-|L_{10}|^2}\end{bmatrix}, \quad \mathbf{L}^{-1} = \begin{bmatrix}1/L_{00} & 0 \\ -L_{10}/(L_{00}L_{11}) & 1/L_{11}\end{bmatrix})", nb,
                     "下方并排展示实测 L 与 L⁻¹ 完整元素。");
                 draw_mat2_pair(R"(\mathbf{L}=)", a00, a01, a10, a11, R"(\mathbf{L}^{-1}=)", b00, b01, b10, b11);
@@ -826,7 +830,7 @@ static void draw_beginner_classroom_view() {
                 snprintf(a00, 28, "1.000"); snprintf(a01, 28, "0.000"); snprintf(a10, 28, "0.000"); snprintf(a11, 28, "1.000");
                 snprintf(nb, sizeof(nb), R"(\mathbf{L}^{-1}\mathbf{R}_{nn}\mathbf{L}^{-H} = \mathbf{I} \;\Rightarrow\; \text{实测 SINR}=%.2f\,\mathrm{dB}, \; \mathrm{CRC}=\text{%s})", g_nr.post_sinr_db, g_nr.crc_ok ? "PASS" : "FAIL");
                 draw_deriv_step_card(4, "空间白化验算与进入下一关 MIMO 检测",
-                    "左乘 L⁻¹ 后色噪声彻底变成各向同性的单位阵 I，接下来即可送入第 7 关做 ZF / MMSE / QR / RML 多流检测！",
+                    "【空间白化的魔法】把接收方程 y = Hs + n 两边同时左乘 L⁻¹，得到白化模型 y_w = H_w s + n_w。我们来验算新噪声 n_w = L⁻¹ n 的协方差：E[n_w n_w^H] = L⁻¹ E[n n^H] L^{-H} = L⁻¹ (L L^H) L^{-H} = I！\n【物理直觉】在几何上，L⁻¹ 就像把倾斜拉扁的色噪椭圆反向挤压旋转，严丝合缝地变回各向同性的标准单位圆！在白化空间里做检测，就自动在强干扰方向形成了深零陷（IRC 干扰抑制合并）。",
                     R"(\mathbf{H}_w = \mathbf{L}^{-1}\mathbf{H}, \quad \mathbf{y}_w = \mathbf{L}^{-1}\mathbf{y}, \quad \mathbb{E}[\mathbf{n}_w\mathbf{n}_w^H] = \mathbf{I})", nb,
                     "点击顶部「7.MIMO检测全过程」继续追踪白化后的多流解耦！");
                 draw_math_mat2(R"(\mathbf{L}^{-1}\mathbf{R}_{nn}\mathbf{L}^{-H}=)", a00, a01, a10, a11);
@@ -846,17 +850,17 @@ static void draw_beginner_classroom_view() {
             float app_new = g_sb_q0 + m_c2v;
             if (st >= 1) {
                 snprintf(nb, sizeof(nb), R"(\mathrm{LLR} = %+.2f \iff P(b=0 \mid r) = \frac{1}{1+e^{-(%+.2f)}} = %.1f%%)", llr_exact, llr_exact, p0_prob * 100.0f);
-                draw_deriv_step_card(1, "软判决 LLR 定义", "正负判 0/1，绝对值表示确信度。",
+                draw_deriv_step_card(1, "软判决 LLR 定义", "【为什么硬判决会损失 2~3 dB？】如果解调器只输出硬比特 0 或 1，那么落在星座点正中心的“99.9% 把握”和落在判决边界旁边的“51% 勉强猜测”会被 LDPC 当成同等可信！\n【LLR 定义】对数似然比 LLR = ln(P(b=0|r) / P(b=1|r)) 用一个实数同时传递两件事：正号表示更可能是 0、负号表示更可能是 1；绝对值 |LLR| 越大说明越确信，|LLR|≈0 说明模棱两可，译码器可以放心让校验方程去修改它。",
                     R"(\mathrm{LLR}(b_k) = \ln\frac{P(b_k=0\mid r)}{P(b_k=1\mid r)})", nb, "拖动左图蓝点到边界处看 LLR→0。");
             }
             if (st >= 2) {
                 snprintf(nb, sizeof(nb), R"(\mathrm{LLR} = \frac{%.3f - %.3f}{2\cdot %.2f^2} = %+.2f)", q8_d1_sq, q8_d0_sq, g_sb_sigma, llr_exact);
-                draw_deriv_step_card(2, "Max-Log-MAP 最近邻平方距离差", "高斯概率密度取对数后化简为到最近 1 点与最近 0 点的距离差。",
+                draw_deriv_step_card(2, "Max-Log-MAP 最近邻平方距离差", "【从贝叶斯公式一步步推出来】加性高斯噪声下，已知发 s 收到 r 的概率密度正比于 exp(-|r-s|² / (2σ²))。\n【Max-Log 近似】把所有对应比特为 0 的星座点集合记为 S_0、比特为 1 的记为 S_1，总概率之和近似由距离最近的那 1 个点主导（log(Σ e^{-d}) ≈ -min d）。分子分母相除取对数，指数直接消掉，完美化简为：(到最近 1 点的平方距离 - 到最近 0 点的平方距离) / (2σ²)！",
                     R"(\mathrm{LLR}(b_k) \approx \frac{\min_{s\in S_1}|r-s|^2 - \min_{s\in S_0}|r-s|^2}{2\,\sigma_{\mathrm{axis}}^2})", nb, "对比左图绿线和红线的长短。");
             }
             if (st >= 3) {
                 snprintf(nb, sizeof(nb), R"(\lambda = %+.3f \Rightarrow \mathrm{LLR}_{\mathrm{fold}} = %+.2f \Rightarrow \mathrm{Sat}_{S(8,3)} = %+.3f)", lam_fold, llr_fold, llr_q);
-                draw_deriv_step_card(3, "Gray 映射折叠与 S(8,3) 硬件定点量化", "利用对称性反复取绝对值加门限，硬件零枚举。",
+                draw_deriv_step_card(3, "Gray 映射折叠与 S(8,3) 硬件定点量化", "【芯片里的“折叠”黑科技】256QAM 有 256 个星座点，每个子载波都要遍历 256 次算距离会耗光手机电量。\n【推导逻辑】3GPP 嵌套 Gray 映射中，最高位 b0 以原点 0 为界（LLR 正比于 r_I），次高位 b1 以 ±2/√10 为界且关于 0 轴完全对称（LLR 正比于 2/√10 - |r_I|）！高阶比特只需把上一级的软值反复取绝对值再减门限（像折纸一样对折），就能用极少数加减法算出与精确 Max-Log-MAP 数学完全等价的 LLR，最后截断量化到 S(8,3) 定点格式节省 HARQ SRAM。",
                     R"(\lambda_1 = \frac{2}{\sqrt{10}} - |r_I|, \quad \mathrm{LLR}_Q = \mathrm{Sat}_{S(8,3)}(\mathrm{LLR}))", nb, "调节 σ_axis 观察 LLR 信心随噪声按 1/σ² 缩放。");
             }
             if (st >= 4) {
@@ -870,21 +874,25 @@ static void draw_beginner_classroom_view() {
                     draw_deriv_step_card(4, "经典 LDPC · SPA 精确和积算法 (Belief Propagation)",
                         "严格按概率因子图推导出的最优校验更新公式，精度最高，但双曲正切 tanh/atanh 硬件开销极高。",
                         R"(m_{c	o v} = 2\,\mathrm{atanh}\left(\prod_{v'
-e v} 	anh\left(rac{q_{v'}}{2}ight)ight))", nb,
-                        "对比其余 3 种硬件近似: MSA=%+.2f, NMS=%+.2f, OMS=%+.2f（OMS 最逼近 SPA 且仅需减法器）！");
+e v} 	anh\left(rac{q_{v'}}{2}
+ight)
+ight))", nb,
+                        tk);
                 } else if (g_sb_ldpc_alg == 1) {
                     snprintf(nb, sizeof(nb), R"(m_{\mathrm{MSA}} = (%+.0f)\cdot\min(|%.1f|,|%.1f|) = %+.2f \;\;(	ext{精确SPA}=%+.2f))", sgn_prod, g_sb_q1, g_sb_q2, m_msa, m_spa);
                     draw_deriv_step_card(4, "经典 LDPC · MSA 标准最小和算法",
                         "用最小幅值近似 tanh 乘积，彻底消除非线性运算，但会系统性高估外信息幅值（需用 NMS/OMS 修正）。",
                         R"(m_{c	o v} = \left(\prod_{v'
-e v}\sgn(q_{v'})ight)\min_{v'
+e v}\sgn(q_{v'})
+ight)\min_{v'
 e v}|q_{v'}|)", nb, "看代入值: MSA 总是略大于精确 SPA。");
                 } else if (g_sb_ldpc_alg == 2) {
                     snprintf(nb, sizeof(nb), R"(m_{\mathrm{NMS}} = (%+.0f)\cdot 0.75\cdot %.1f = %+.2f \;\;(	ext{精确SPA}=%+.2f))", sgn_prod, min_abs, m_nms, m_spa);
                     draw_deriv_step_card(4, "经典 LDPC · NMS 归一化最小和 (α=0.75)",
                         "对最小和结果乘以衰减因子 α=0.75（硬件移位 1/2 + 1/4），有效消除幅值高估，逼近 SPA 性能。",
                         R"(m_{c	o v} = lpha\left(\prod_{v'
-e v}\sgn(q_{v'})ight)\min_{v'
+e v}\sgn(q_{v'})
+ight)\min_{v'
 e v}|q_{v'}|, \quad lpha=0.75)", nb, "NMS 与 OMS 是 5G NR 商用基带芯片的两大主力译码核。");
                 } else {
                     snprintf(nb, sizeof(nb), R"(m_{\mathrm{OMS}} = (%+.0f)\cdot\max(0, %.1f-0.5) = %+.2f \;\;(	ext{精确SPA}=%+.2f) \Rightarrow \mathrm{APP}'=%+.2f)", sgn_prod, min_abs, m_c2v, m_spa, app_sel);
@@ -892,7 +900,8 @@ e v}|q_{v'}|, \quad lpha=0.75)", nb, "NMS 与 OMS 是 5G NR 商用基带芯片�
                     draw_deriv_step_card(4, "经典 LDPC · 分层 OMS 偏置最小和 (β=0.5)",
                         "从最小幅值中减去固定偏置 β=0.5，硬件只需比较器与减法器，即可达到几乎与 SPA 相同的 BLER！",
                         R"(m_{c	o v} = \left(\prod_{v'
-e v}\sgn(q_{v'})ight)\max(0, \min_{v'
+e v}\sgn(q_{v'})
+ight)\max(0, \min_{v'
 e v}|q_{v'}|-eta), \quad \mathrm{APP}' = q_0 + m_{c	o v})", nb, tk);
                 }
                 vdiag_ldpc_tanner(g_sb_q0, g_sb_q1, g_sb_q2, m_sel, app_sel);
@@ -904,7 +913,7 @@ e v}|q_{v'}|-eta), \quad \mathrm{APP}' = q_0 + m_{c	o v})", nb, tk);
                 snprintf(nb, sizeof(nb), R"(\text{实测 HARQ-IR: } %d\text{次传输}, \; \text{均}|LLR|=[%.1f,\;%.1f,\;%.1f,\;%.1f])",
                          g_nr.tx_used, g_nr.harq_tx_llr_abs[0], g_nr.harq_tx_llr_abs[1], g_nr.harq_tx_llr_abs[2], g_nr.harq_tx_llr_abs[3]);
                 draw_deriv_step_card(1, "HARQ-IR 增量冗余软合并（环形缓冲 RV 0→2→3→1）",
-                    "每次重传发送新的校验位，并在同一码块软缓冲中把 LLR 直接相加，既提升能量又降低等效码率！",
+                    "【HARQ-CC vs HARQ-IR 的本质区别】当某次传输 CRC 校验失败时，接收端并不会丢弃这份含噪数据，而是把它的软 LLR 存进环形缓冲区，请求基站重传。\n【推导逻辑】追赶合并 (CC) 每次重发相同的 RV0 比特，软 LLR 相加只获得能量合并增益；而增量冗余 (IR) 按 RV 0→2→3→1 轮换发送全新的 LDPC 校验比特，叠加进环形缓冲后既提升了有效信噪比，又把等效码率越拉越低，额外赚取可观的编码增益！",
                     R"(\mathrm{LLR}_{\mathrm{cb}}[n] \leftarrow \mathrm{LLR}_{\mathrm{cb}}[n] + \mathrm{LLR}_{\mathrm{rx}}[n] \quad (\mathrm{RV} \in \{0,2,3,1\}))", nb,
                     "边缘低 SNR 单次失败时，IR 重传能靠软合并把码块救活。");
                 vdiag_harq_ring(g_nr.tx_used);
@@ -913,7 +922,7 @@ e v}|q_{v'}|-eta), \quad \mathrm{APP}' = q_0 + m_{c	o v})", nb, tk);
                 snprintf(nb, sizeof(nb), R"(\mathrm{RNTI}=%d \Rightarrow Y_p = %d, \; \text{唯一 CCE}=%d/48 \;(\text{去重省 }%d\text{次}), \; \mathrm{CR}_{\mathrm{eq}}=%.1f)",
                          g_pdcch_rnti, g_pdcch_yp, g_pdcch_uniq, g_pdcch_saved, g_nr.pdcch_et_cr_eq);
                 draw_deriv_step_card(2, "PDCCH 搜索空间哈希与 Candi-SNR 免除法早停",
-                    "手机按 RNTI 哈希定位控制信道候选 CCE，并做 Non-ovlp 去重和移位早停，大幅降低盲检功耗。",
+                    "【什么是 PDCCH 盲检】基站给手机发调度指令（DCI）时，不会提前告诉手机它放在哪几个 CCE 资源上，手机必须按 3GPP 哈希公式 Y_p = (39827·Y_{p-1}) mod 65537 算出若干候选位置逐个尝试译码。\n【芯片省电绝招】① Non-ovlp CCE 去重：不同聚合等级 AL 的候选常共享相同 CCE，缓存去重避免重复解调；② Candi-SNR 早停：用移位 K >> log2(AL) 免除法算出等效码率，若当前候选信噪比远低于译码门限，直接跳过 Polar 译码省电！",
                     R"(Y_p = (39827\cdot Y_{p-1})\bmod 65537, \quad \mathrm{CR}_{\mathrm{eq}} = \frac{K}{2^{\log_2 \mathrm{AL}}} = K \gg \mathrm{al\_type})", nb,
                     "极差候选直接跳过 Polar 译码，节省基带能耗。");
             }
@@ -922,7 +931,7 @@ e v}|q_{v'}|-eta), \quad \mathrm{APP}' = q_0 + m_{c	o v})", nb, tk);
                 snprintf(nb, sizeof(nb), R"(f = \sgn(%+.1f)\sgn(%+.1f)\min(|%.1f|,|%.1f|) = %+.2f, \quad g = %+.2f)",
                          g_sb_pol_l0, g_sb_pol_l1, g_sb_pol_l0, g_sb_pol_l1, f_val, g_val);
                 draw_deriv_step_card(3, "Polar 极化码 2×2 蝶形核 G₂ 与 SC 译码 f/g 递推",
-                    "通过 G₂ 矩阵把两个相同信道极化成“一个极差(f 放冻结比特)、一个极强(g 放信息比特)”！",
+                    "【信道极化的惊人直觉】Arıkan 发现，如果把两个独立比特 u0, u1 经 2×2 矩阵 G2 混合成 x0 = u0⊕u1, x1 = u1 再发出去：\n【推导逻辑】接收端先译 u0 时不知道 u1，只能把两路 LLR 串联做异或运算 f(L0,L1) ≈ sgn(L0L1)·min(|L0|,|L1|)，幅值被拉低（信道变差，专门放已知的“冻结比特 0”）；一旦 u0 确定，译 u1 时两路观测直接同相相加 g = (1-2û0)L0 + L1，信噪比翻倍（信道变强，专门传宝贵的信息比特）！递归做 N=256 次，好信道趋近无差错！",
                     R"(\mathbf{G}_2 = \begin{bmatrix}1 & 0 \\ 1 & 1\end{bmatrix}, \quad f(L_0,L_1) \approx \sgn(L_0L_1)\min(|L_0|,|L_1|), \quad g = (1-2\hat{u}_0)L_0 + L_1)", nb,
                     "拖动左侧 L0、L1，看 f 变弱而 g 叠加变强（这就是“信道极化”本质）！");
                 draw_math_mat2(R"(\mathbf{G}_2 =)", a00, a01, a10, a11);
@@ -941,9 +950,10 @@ e \mathrm{sign}(L_i) \end{cases})", nb,
                     (void)pm_pen;
                 } else {
                     draw_deriv_step_card(4, "CRC24C 校验与重编码 FA Checker 虚警剔除",
-                        "译码通过 CRC 后再重编码与原始接收 LLR 逐比特比对符号，若不一致比特数 IBC 过高则判为虚警！",
+                        "【为什么过了 CRC 还会是假的？】手机每次盲检要试几十个候选位置，即使当前位置根本没发给自己的指令（全是纯噪声），24-bit CRC 也有 2^{-24} 概率偶然蒙对（虚警），一旦误信虚假调度就会导致整帧数据错乱！\n【FA Checker 原理】把译出的信息位重新做一次 Polar 编码得到重建码字 x̂，逐比特检查它与原始接收 LLR 的符号是否一致。如果是真信号，不一致比特数 IBC 极小；如果是纯噪声蒙对的，约一半比特符号相反（IBC 极大），一眼即可剔除虚警！",
                         R"(\mathrm{IBC} = \sum_{n=0}^{N-1} \mathbb{I}\left(\mathrm{sign}(\mathrm{LLR}_n) 
-e (1 - 2\hat{x}_n)ight))", nb,
+e (1 - 2\hat{x}_n)
+ight))", nb,
                         "防止纯噪声盲检时因 CRC 偶然碰撞误解出虚假调度指令。");
                 }
             }
@@ -954,7 +964,7 @@ e (1 - 2\hat{x}_n)ight))", nb,
                 snprintf(a00, 28, "%.3f", s1); snprintf(a01, 28, "0.000"); snprintf(a10, 28, "0.000"); snprintf(a11, 28, "%.3f", s2);
                 snprintf(nb, sizeof(nb), R"(\sigma_1 = %.3f, \; \sigma_2 = %.3f \;\Rightarrow\; \kappa(\mathbf{H}) = \frac{\sigma_1}{\sigma_2} = %.2f)", s1, s2, kap);
                 draw_deriv_step_card(1, "MIMO 信道 SVD 奇异值分解与条件数 κ(H)",
-                    "任何 2×2 MIMO 信道经 SVD 均可看作两条正交空间子管道，增益分别为 σ1 和 σ2！",
+                    "【把抽象矩阵变成直观水管】对任意 2×2 复信道矩阵做奇异值分解 H = U Σ V^H：右乘 V 相当于发端对准特征方向，左乘 U^H 相当于收端解耦，中间的对角矩阵 Σ = diag(σ1, σ2) 说明复杂的空间耦合信道本质上等价于两条互不干扰的独立平行管道！\n【关键指标】σ1 ≥ σ2 是两条管道的振幅增益，条件数 κ(H) = σ1/σ2 衡量两条管道有多不均衡：κ≈1 代表两条都粗壮（适合发双流），κ≫1 代表第二条几乎堵死。",
                     R"(\mathbf{H} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^H, \quad \boldsymbol{\Sigma} = \begin{bmatrix}\sigma_1 & 0 \\ 0 & \sigma_2\end{bmatrix}, \quad \kappa(\mathbf{H}) = \frac{\sigma_1}{\sigma_2})", nb,
                     "下方展示当前 3D 实测信道的奇异值对角矩阵 Σ。");
                 draw_math_mat2(R"(\boldsymbol{\Sigma}_{\mathrm{SVD}} =)", a00, a01, a10, a11);
@@ -962,7 +972,7 @@ e (1 - 2\hat{x}_n)ight))", nb,
             if (st >= 2) {
                 snprintf(nb, sizeof(nb), R"(\kappa(\mathbf{H}) = %.2f \Rightarrow \text{建议秩 } \mathrm{RI} = %d \;(\text{当前 } \mathrm{CQI}=%d))", kap, g_nr.csi_ri, g_nr.csi_cqi);
                 draw_deriv_step_card(2, "秩指示 RI 判决准则（何时发 2 流、何时降秩发 1 流？）",
-                    "当第二特征管道 σ2 太弱（条件数过大）时，强行发 2 流会导致严重串扰，UE 反馈 RI=1 让基站集中功率发单流。",
+                    "【为什么有时少发一路反而更快？】发双流时发射总功率必须平分给两路，而且接收端为了拆开弱流会产生严重噪声放大。\n【判决逻辑】UE 分别估算发 Rank-1 与 Rank-2 的等效信道总容量（香农公式求和），当条件数 κ(H) 过大导致双流有效吞吐反而不如单流时，立刻上报秩指示 RI=1，通知基站把全部能量集中到最粗的 σ1 管道上！",
                     R"(\mathrm{RI} = \begin{cases} 2, & \text{if } \kappa(\mathbf{H}) \text{ 小且双流总容量更高} \\ 1, & \text{otherwise} \end{cases})", nb,
                     "双极化天线就是为了让 σ2 保持强劲，从而在纯 LOS 下也能稳定 RI=2。");
             }
@@ -972,7 +982,7 @@ e (1 - 2\hat{x}_n)ight))", nb,
                 snprintf(nb, sizeof(nb), R"(\text{4码字容量}= [%.2f,\;%.2f,\;%.2f,\;%.2f]\,\mathrm{bps/Hz} \Rightarrow \mathrm{PMI}^* = %d)",
                          q10_caps[0], q10_caps[1], q10_caps[2], q10_caps[3], q10_best);
                 draw_deriv_step_card(3, "3GPP TS 38.214 Type I 码本矩阵与波束遍历搜索",
-                    "UE 遍历全部 4 个预编码码字矩阵，找出让等效信道容量最大的 PMI 编号反馈给基站（所有码字严格酉归一化 W^H W = I）！",
+                    "【为什么不直接把整个信道矩阵 H 发回给基站？】FDD 系统中把每个子载波的复矩阵 H 传回基站开销太大。\n【Type I 码本原理】3GPP 预先规定了一本极小的公共密码本（2 端口仅 4 个酉矩阵 W0..W3，对应 0°/90°/180°/270° 四种相位对齐）。手机在本地逐个试乘 H·W_i，算出每个码字的互信息容量 log2 det(I + SNR·W^H H^H H W)，只用 2 个比特把最优编号 PMI 发回基站即可实现闭环波束赋形！",
                     R"(\mathbf{W}^* = \arg\max_{\mathbf{W} \in \mathcal{C}_{\mathrm{TypeI}}} \log_2\det\left(\mathbf{I} + \mathrm{SNR}\cdot\mathbf{W}^H\mathbf{H}^H\mathbf{H}\mathbf{W}\right))", nb,
                     "拖动左侧「天线相位差 φ」，看左图 4 个码字容量柱状图随相位自动切换最优 PMI！");
                 vdiag_pmi_beam_polar(g_sb_pmi_phi, q10_best);
@@ -983,7 +993,7 @@ e (1 - 2\hat{x}_n)ight))", nb,
                 snprintf(nb, sizeof(nb), R"(\text{全链路闭环反馈: PMI}=%d \;(%+.2f\,\mathrm{dB}), \; \mathrm{CQI}=%d, \; \text{推荐 MCS}=%d)",
                          g_nr.csi_pmi, g_nr.csi_pmi_gain_db, g_nr.csi_cqi, g_nr.csi_rec_mcs);
                 draw_deriv_step_card(4, "闭环反馈生效：发射端应用预编码与自适应 MCS",
-                    "下一时隙基站用反馈的 W_PMI 对齐波束（H_eff = H·W），并按 CQI 选择最高可靠 MCS，形成完整闭环！",
+                    "【完整闭环的形成】手机把测量结果压缩成三个核心反馈量发给基站：① RI（发几路流）、② PMI（用哪个预编码波束矩阵对齐发射相位）、③ CQI（0~15 级信道质量指示，对应目标 BLER≤10% 下的最高调制编码阶数 MCS）。下一时隙基站立刻按此调整发射参数，让整个无线链路时刻贴近香农容量极限运行！",
                     R"(\mathbf{H}_{\mathrm{eff}} = \mathbf{H}\cdot\mathbf{W}_{\mathrm{PMI}}, \quad \mathrm{MCS}_{\mathrm{next}} = f(\mathrm{CQI}))", nb,
                     "勾选左侧「全链路开启 Type I PMI 闭环预编码」，观察后均衡 SINR 直接抬升！");
             }

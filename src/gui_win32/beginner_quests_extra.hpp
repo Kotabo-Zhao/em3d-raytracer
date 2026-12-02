@@ -398,7 +398,7 @@ static void draw_deriv_q7_mimo(int st, const MimoTeachCalc &m) {
         snprintf(nb, sizeof(nb), R"(\mathbf{s} = [%+.2f%+.2fj,\; %+.2f%+.2fj]^T \;\Rightarrow\; \mathbf{y}_w = [%+.2f%+.2fj,\; %+.2f%+.2fj]^T)",
                  m.s[0].re, m.s[0].im, m.s[1].re, m.s[1].im, m.y[0].re, m.y[0].im, m.y[1].re, m.y[1].im);
         draw_deriv_step_card(1, "2×2 白化线性混合模型（两路信号如何混在一起）",
-            "两根发射天线同时发送 s0、s1，到达两根接收天线时按矩阵 H_w 线性叠加，外加白化噪声 n_w。",
+            "【为什么 MIMO 接收不能直接解调？】发射端两根天线在同一时间、同一频率同时发出符号 s0 和 s1。信号经过空间传播到达两根接收天线时发生线性混叠：y0 同时包含 h00·s0 + h01·s1，y1 同时包含 h10·s0 + h11·s1。\n【几何直觉】把 s0, s1 看作二维正交网格上的点，左乘矩阵 H_w 后，原本方正的网格被列向量 h0, h1 拉伸剪切成倾斜的平行四边形。两列夹角越小（相关性 ρ 越大），平行四边形越扁，两路信号越难分开！",
             R"(\mathbf{y}_w = \mathbf{H}_w \mathbf{s} + \mathbf{n}_w = \mathbf{h}_0 s_0 + \mathbf{h}_1 s_1 + \mathbf{n}_w)",
             nb, "下方完整展示当前 2×2 矩阵 H_w，拖动左侧「空间相关性 ρ」看两列趋近共线！");
         draw_math_mat2(R"(\mathbf{H}_w =)", a00, a01, a10, a11);
@@ -411,7 +411,7 @@ static void draw_deriv_q7_mimo(int st, const MimoTeachCalc &m) {
         snprintf(nb, sizeof(nb), R"(\det(\mathbf{G}) = %.4f, \; \|\mathbf{w}_{\mathrm{ZF},0}\|^2 = %.2f, \; \mathrm{SINR}_{\mathrm{ZF}} = %.2f\,\mathrm{dB})",
                  m.det_G, m.zf_amp[0], m.sinr_zf_db);
         draw_deriv_step_card(2, "ZF 迫零检测：彻底消干扰，但为什么病态信道会把噪声炸飞？",
-            "构造 Gram 矩阵 G = H^H H 并直接求逆，强行令 W_ZF·H = I。当 ρ→1 时 det(G)→0，逆矩阵元素暴涨把噪声放大几十倍！",
+            "【ZF 迫零的推导与致命伤】最直观的想法是直接乘以信道伪逆 W_ZF = (H^H H)^{-1} H^H，于是 W_ZF·y = s + W_ZF·n，流间干扰被彻底清零（Zero-Forcing）！\n【为什么病态信道会炸飞？】看下面的 2×2 矩阵求逆：G^{-1} 每个元素都要除以行列式 det(G)。当两列趋近共线时 det(G)→0，W_ZF 元素暴涨，原本微小的噪声 n 乘以 W_ZF 后能量被放大 ||w_i||² 倍，直接淹没星座点！",
             R"(\mathbf{G} = \mathbf{H}_w^H\mathbf{H}_w, \quad \mathbf{W}_{\mathrm{ZF}} = \mathbf{G}^{-1}\mathbf{H}_w^H, \quad \hat{\mathbf{s}}_{\mathrm{ZF}} = \mathbf{W}_{\mathrm{ZF}}\mathbf{y}_w)",
             nb, "把左侧「空间相关性 ρ」拖到 0.90，看 det(G) 骤降、G⁻¹ 暴涨、ZF SINR 暴跌！");
         draw_mat2_pair(R"(\mathbf{G}=\mathbf{H}^H\mathbf{H}=)", a00, a01, a10, a11,
@@ -431,7 +431,7 @@ static void draw_deriv_q7_mimo(int st, const MimoTeachCalc &m) {
         snprintf(tk, sizeof(tk), "MMSE 输出 s_hat=[%+.2f%+.2fj, %+.2f%+.2fj]，比 ZF 提升 %+.2f dB！",
                  m.s_mmse[0].re, m.s_mmse[0].im, m.s_mmse[1].re, m.s_mmse[1].im, m.sinr_mmse_db - m.sinr_zf_db);
         draw_deriv_step_card(3, "MMSE 均衡：对角加正则项 σ²I，在消干扰与抑噪声间取最优",
-            "在 Gram 矩阵对角线加上噪声方差 σ_n² I，防止矩阵接近奇异，使总误差（残余干扰 + 放大噪声）严格最小。",
+            "【MMSE 如何优雅地救场？】与其不惜代价把干扰清零导致噪声爆炸，不如允许保留一点点微小残余干扰，换取噪声大幅下降！\n【推导步骤】建立总均方误差目标函数 J(W) = E[||W·y - s||²]，对矩阵 W 求导并令其为 0，得到线性方程 W(H H^H + σ_n²I) = H^H，由矩阵求逆引理改写即得 W_MMSE = (H^H H + σ_n²I)^{-1} H^H。对角加上的 +σ_n²I 像一根“安全支柱”，保证即使信道接近奇异，行列式也绝不会归零！",
             R"(\mathbf{W}_{\mathrm{MMSE}} = \left(\mathbf{H}_w^H\mathbf{H}_w + \sigma_n^2 \mathbf{I}\right)^{-1}\mathbf{H}_w^H, \quad \hat{\mathbf{s}}_{\mathrm{MMSE}} = \mathbf{W}_{\mathrm{MMSE}}\mathbf{y}_w)",
             nb, tk);
         vdiag_zf_vs_mmse_sphere(m.cond_k);
@@ -446,7 +446,7 @@ static void draw_deriv_q7_mimo(int st, const MimoTeachCalc &m) {
         snprintf(nb, sizeof(nb), R"(\tilde{\mathbf{y}} = \mathbf{Q}^H\mathbf{y}_w = [%+.2f%+.2fj,\; %+.2f%+.2fj]^T, \quad R_{10} = 0)",
                  m.y_til[0].re, m.y_til[0].im, m.y_til[1].re, m.y_til[1].im);
         draw_deriv_step_card(4, "Givens QR 分解：旋转成上三角 R，彻底把底层 s1 独立出来",
-            "将 H_w 拆成酉矩阵 Q (不放大噪声！) 与上三角 R。左乘 Q^H 后，第 2 行 R_10 = 0，因此 ỹ1 只含 s1 不含 s0！",
+            "【为什么要做 Givens QR 分解？】线性检测（ZF/MMSE）没有利用“发送符号 s 只能取有限个离散星座点”这个超强先验信息！但直接联合搜索两层又耦合在一起。\n【几何魔法】通过一系列平面旋转（Givens 旋转）构造酉矩阵 Q（满足 Q^H Q = I，因此左乘 Q^H 绝不放大噪声也不改变噪声独立性！），把 H_w 旋转成上三角矩阵 R（左下角 R_10 = 0）。于是新方程 ỹ = R·s + ñ 的最后一行变成了单变量方程 ỹ1 = R_11·s1 + ñ1——彻底把 s0 的干扰消干净了！",
             R"(\mathbf{H}_w = \mathbf{Q}\mathbf{R} \;\Rightarrow\; \tilde{\mathbf{y}} = \mathbf{Q}^H\mathbf{y}_w = \mathbf{R}\mathbf{s} + \tilde{\mathbf{n}})",
             nb, "酉变换 Q^H 保持噪声统计特性完全不变，同时把耦合方程变成了逐层可解的三角方程！");
         draw_mat2_pair(R"(\mathbf{Q}=)", a00, a01, a10, a11,
@@ -459,7 +459,7 @@ static void draw_deriv_q7_mimo(int st, const MimoTeachCalc &m) {
         snprintf(tk, sizeof(tk), "RML 检出 s0=(%+.2f%+.2fj), s1=(%+.2f%+.2fj)，与真实发射符号完全比对！",
                  m.cand_s0[b].re, m.cand_s0[b].im, m.cand_s1[b].re, m.cand_s1[b].im);
         draw_deriv_step_card(5, "PDS-MIMO RML 2 层 QR 树搜索：逐分支 SIC 剥离求最大似然解",
-            "利用离散星座约束：先枚举底层全部 4 个候选 s1 算 d1，再从 ỹ0 中精确减去 R01·s1 后直接切片求最优 s0，取总欧氏距离最小者！",
+            "【PDS-MIMO RML / K-Best 树搜索全过程】有了上三角 R，2 维联合搜索就变成了 2 层树搜索：\n① 底层分支：依次代入 QPSK 的 4 个候选 s1，算出底层部分欧氏距离 d1 = |ỹ1 - R_11·s1|²；\n② 顶层串行抵消 (SIC)：对每个分支，假设该 s1 成立，从 ỹ0 中精确减去它的干扰 R_01·s1，再除以 R_00 直接就近切片得到该分支的最优 s0* 与距离 d0；\n③ 全局择优：把 d_tot = d1 + d0 最小的那条路径作为最终解，复杂度远低于穷举，性能几乎等同理论最优 MLD！",
             R"(\hat{\mathbf{s}}_{\mathrm{RML}} = \arg\min_{s_1 \in \mathcal{A}} \left( |\tilde{y}_1 - R_{11}s_1|^2 + \min_{s_0 \in \mathcal{A}} |\tilde{y}_0 - R_{01}s_1 - R_{00}s_0|^2 \right))",
             nb, tk);
         /* 列出全部 4 条分支的实时计算表 */
@@ -483,7 +483,7 @@ static void draw_deriv_q7_mimo(int st, const MimoTeachCalc &m) {
             snprintf(nb, sizeof(nb), R"(\mathbf{y}_{\mathrm{sic}} = \mathbf{y}_w - \mathbf{h}_1\hat{s}_1 = [%+.2f%+.2fj,\; %+.2f%+.2fj]^T \Rightarrow \mathrm{SINR}_{\mathrm{SIC},0} = %.2f\,\mathrm{dB})",
                      m.y_sic[0].re, m.y_sic[0].im, m.y_sic[1].re, m.y_sic[1].im, m.sic_sinr_db);
             draw_deriv_step_card(6, "经典算法扩展 · MMSE-SIC / V-BLAST 有序串行干扰抵消",
-                "先检出最强的第 1 层符号 ŝ1 并硬判决，再从接收向量中直接减去 h1·ŝ1 彻底消除流间干扰，第 0 层退化为单流满增益 MRC！",
+                "【MMSE-SIC (V-BLAST) 原理】相比普通线性 MMSE，SIC 多走了一步“逐层剥洋葱”：先挑后均衡 SINR 最高的那一层（最不容易判错）做 MMSE 检测并硬判决出 ŝ1；然后从原始接收向量 y_w 中把它的贡献 h1·ŝ1 直接减掉，得到纯净的单流信号 y_sic = h0·s0 + n_w！此时再对 s0 做单流最大比合并 (MRC)，完全没有了流间干扰，分集增益翻倍。",
                 R"(\mathbf{y}_{\mathrm{sic}} = \mathbf{y}_w - \mathbf{h}_1 \hat{s}_1, \quad \hat{s}_0 = rac{\mathbf{h}_0^H \mathbf{y}_{\mathrm{sic}}}{\|\mathbf{h}_0\|^2})",
                 nb, "优点: 复杂度低且大幅优于线性 MMSE；缺点: 若首层判错会引发误差传播。");
         } else if (g_sb_mimo_alg == 4) {

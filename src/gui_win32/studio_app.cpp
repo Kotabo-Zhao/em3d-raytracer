@@ -795,6 +795,7 @@ static void draw_formula_inspector_window() {
 
 static bool g_show_sc_probe = false;
 #include "teaching_panels.hpp"
+#include "beginner_classroom.hpp"
 static void fmt_c2(char *buf, size_t n, float re, float im) {
     snprintf(buf, n, "%+.4f%+.4fj", re, im);
 }
@@ -1143,8 +1144,17 @@ static void draw_studio_ui() {
     {
         ImGui::BeginChild("##TopBar", ImVec2(-1, S(42.0f)), true, ImGuiWindowFlags_NoScrollbar);
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.05f, 0.52f, 0.74f, 1.0f));
-        ImGui::Button("EM3D × NR-PHY", ImVec2(S(120.0f), S(26.0f)));
+        ImGui::Button("EM3D × NR-PHY", ImVec2(S(112.0f), S(26.0f)));
         ImGui::PopStyleColor();
+        ImGui::SameLine();
+
+        /* 双模式切换: 零基础教学模式 vs 专家工作台 */
+        ImGui::PushStyleColor(ImGuiCol_Button, g_beginner_mode ? ImVec4(0.12f, 0.62f, 0.36f, 1.0f) : ImVec4(0.22f, 0.28f, 0.42f, 1.0f));
+        if (ImGui::Button(g_beginner_mode ? "模式: 零基础教学" : "模式: 专家工作台", ImVec2(S(130.0f), S(26.0f)))) {
+            g_beginner_mode = !g_beginner_mode;
+        }
+        ImGui::PopStyleColor();
+        help_tip("点击在「零基础教学模式 (5大闯关 + 物理直觉微沙盒 + 4步互动推导 + 追踪1个比特的一生)」与「专家工作台」之间一键切换");
         ImGui::SameLine();
 
         /* 持续运行通信仿真主控按钮 */
@@ -1301,854 +1311,859 @@ static void draw_studio_ui() {
         }
     }
 
-    /* ---------- 2. 三栏一体化主舞台: 左控制栏 | 中 3D+信道 | 右 6 大基带算法环节 ---------- */
-    float avail_h = ImGui::GetContentRegionAvail().y;
-    float total_w = ImGui::GetContentRegionAvail().x;
-    float left_w  = S(286.0f);
-    float center_w = (total_w - left_w - 14.0f) * 0.51f;
+    if (g_beginner_mode) {
+        draw_beginner_classroom_view();
+    } else {
+        /* ---------- 2. 三栏一体化主舞台: 左控制栏 | 中 3D+信道 | 右 6 大基带算法环节 ---------- */
+        float avail_h = ImGui::GetContentRegionAvail().y;
+        float total_w = ImGui::GetContentRegionAvail().x;
+        float left_w  = S(286.0f);
+        float center_w = (total_w - left_w - 14.0f) * 0.51f;
 
-    /* ===== 左栏: 场景几何 + 6 传播组合 + 核心信道/基带参数 ===== */
-    ImGui::BeginChild("##LeftRail", ImVec2(left_w, avail_h), true);
-    bool busy = (g_busy != 0 || g_ib != 0);
+        /* ===== 左栏: 场景几何 + 6 传播组合 + 核心信道/基带参数 ===== */
+        ImGui::BeginChild("##LeftRail", ImVec2(left_w, avail_h), true);
+        bool busy = (g_busy != 0 || g_ib != 0);
 
-    if (ImGui::CollapsingHeader("1. 场景地图与任意几何体", ImGuiTreeNodeFlags_DefaultOpen)) {
-        const char *modes[] = { "CBD 都市", "随机建筑", "室内户型", "智慧校园", "曲面场景" };
-        int m = (int)g_sc.mode;
-        if (ImGui::Combo("模板", &m, modes, 5) && !busy) { g_sc.mode = (SceneMode)m; regen_scene(false); }
-        ImGui::SliderFloat("密度", &g_sc.density, 0.10f, 0.95f, "%.2f");
-        ImGui::SliderFloat("边长", &g_sc.size, 80.0f, 500.0f, "%.0f m");
-        if (ImGui::Button("生成地图", ImVec2(S(124), S(24))) && !busy) regen_scene(false);
-        ImGui::SameLine();
-        if (ImGui::Button("随机换图", ImVec2(-1, S(24))) && !busy) regen_scene(true);
-        if (ImGui::Button("保存配置JSON", ImVec2(S(124), S(24)))) save_config_json();
-        ImGui::SameLine();
-        if (ImGui::Button("加载配置JSON", ImVec2(-1, S(24))) && !busy) load_config_json();
+        if (ImGui::CollapsingHeader("1. 场景地图与任意几何体", ImGuiTreeNodeFlags_DefaultOpen)) {
+            const char *modes[] = { "CBD 都市", "随机建筑", "室内户型", "智慧校园", "曲面场景" };
+            int m = (int)g_sc.mode;
+            if (ImGui::Combo("模板", &m, modes, 5) && !busy) { g_sc.mode = (SceneMode)m; regen_scene(false); }
+            ImGui::SliderFloat("密度", &g_sc.density, 0.10f, 0.95f, "%.2f");
+            ImGui::SliderFloat("边长", &g_sc.size, 80.0f, 500.0f, "%.0f m");
+            if (ImGui::Button("生成地图", ImVec2(S(124), S(24))) && !busy) regen_scene(false);
+            ImGui::SameLine();
+            if (ImGui::Button("随机换图", ImVec2(-1, S(24))) && !busy) regen_scene(true);
+            if (ImGui::Button("保存配置JSON", ImVec2(S(124), S(24)))) save_config_json();
+            ImGui::SameLine();
+            if (ImGui::Button("加载配置JSON", ImVec2(-1, S(24))) && !busy) load_config_json();
 
-        if (ImGui::Button("+圆柱", ImVec2(60, 24)) && !busy) {
-            scene_add_cylinder(&g_sc, g_sc.size * 0.45f, g_sc.size * 0.44f, 9.0f, 28.0f, 24, M_GLASS);
-            render_upload(&g_sc); start_sim();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("+球体", ImVec2(60, 24)) && !busy) {
-            scene_add_sphere(&g_sc, g_sc.size * 0.58f, g_sc.size * 0.55f, 10.0f, 10.0f, 12, 18, M_METAL);
-            render_upload(&g_sc); start_sim();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("+棱锥", ImVec2(60, 24)) && !busy) {
-            scene_add_cone(&g_sc, g_sc.size * 0.35f, g_sc.size * 0.62f, 10.0f, 24.0f, 14, M_CONCRETE);
-            render_upload(&g_sc); start_sim();
-        }
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.48f, 0.65f, 1.0f));
-        if (ImGui::Button("OBJ", ImVec2(-1, 24)) && !busy) {
-            char fn[MAX_PATH] = {0};
-            OPENFILENAMEA ofn = {};
-            ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = g_hw;
-            ofn.lpstrFilter = "Wavefront OBJ (*.obj)\0*.obj\0All (*.*)\0*.*\0";
-            ofn.lpstrFile = fn; ofn.nMaxFile = MAX_PATH;
-            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
-            if (GetOpenFileNameA(&ofn)) {
-                int nt = scene_load_obj(&g_sc, fn, M_CONCRETE, 1.0f, v3(g_sc.size * 0.5f, g_sc.size * 0.5f, 0.0f));
-                if (nt > 0) { render_upload(&g_sc); start_sim(); }
+            if (ImGui::Button("+圆柱", ImVec2(60, 24)) && !busy) {
+                scene_add_cylinder(&g_sc, g_sc.size * 0.45f, g_sc.size * 0.44f, 9.0f, 28.0f, 24, M_GLASS);
+                render_upload(&g_sc); start_sim();
             }
+            ImGui::SameLine();
+            if (ImGui::Button("+球体", ImVec2(60, 24)) && !busy) {
+                scene_add_sphere(&g_sc, g_sc.size * 0.58f, g_sc.size * 0.55f, 10.0f, 10.0f, 12, 18, M_METAL);
+                render_upload(&g_sc); start_sim();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("+棱锥", ImVec2(60, 24)) && !busy) {
+                scene_add_cone(&g_sc, g_sc.size * 0.35f, g_sc.size * 0.62f, 10.0f, 24.0f, 14, M_CONCRETE);
+                render_upload(&g_sc); start_sim();
+            }
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.48f, 0.65f, 1.0f));
+            if (ImGui::Button("OBJ", ImVec2(-1, 24)) && !busy) {
+                char fn[MAX_PATH] = {0};
+                OPENFILENAMEA ofn = {};
+                ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = g_hw;
+                ofn.lpstrFilter = "Wavefront OBJ (*.obj)\0*.obj\0All (*.*)\0*.*\0";
+                ofn.lpstrFile = fn; ofn.nMaxFile = MAX_PATH;
+                ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+                if (GetOpenFileNameA(&ofn)) {
+                    int nt = scene_load_obj(&g_sc, fn, M_CONCRETE, 1.0f, v3(g_sc.size * 0.5f, g_sc.size * 0.5f, 0.0f));
+                    if (nt > 0) { render_upload(&g_sc); start_sim(); }
+                }
+            }
+            ImGui::PopStyleColor();
         }
-        ImGui::PopStyleColor();
-    }
 
-    if (ImGui::CollapsingHeader("2. 6 种传播机制任意组合", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ImGui::Columns(2, "##p6", false);
-        bool pChg = false;
-        pChg |= prop_toggle_pill("● LOS直达", &g_p_los,   ImVec4(0.06f, 0.78f, 0.52f, 1.0f)); ImGui::NextColumn();
-        pChg |= prop_toggle_pill("● 1阶反射", &g_p_ref1,  ImVec4(0.96f, 0.62f, 0.04f, 1.0f)); ImGui::NextColumn();
-        pChg |= prop_toggle_pill("● 2阶反射", &g_p_ref2,  ImVec4(0.98f, 0.50f, 0.15f, 1.0f)); ImGui::NextColumn();
-        pChg |= prop_toggle_pill("● 墙体穿透", &g_p_trans, ImVec4(0.22f, 0.74f, 0.97f, 1.0f)); ImGui::NextColumn();
-        pChg |= prop_toggle_pill("● 棱角绕射", &g_p_diff,  ImVec4(0.66f, 0.33f, 0.97f, 1.0f)); ImGui::NextColumn();
-        pChg |= prop_toggle_pill("● 表面散射", &g_p_scat,  ImVec4(0.93f, 0.28f, 0.60f, 1.0f));
-        ImGui::Columns(1);
-        if (pChg) {
-            sync_prop_mask();
-            run_probe_at(g_has_probe ? g_probe.rx : v3(g_sc.size * 0.68f, g_sc.size * 0.56f, g_cfg.rx_h));
-            start_sim();
+        if (ImGui::CollapsingHeader("2. 6 种传播机制任意组合", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::Columns(2, "##p6", false);
+            bool pChg = false;
+            pChg |= prop_toggle_pill("● LOS直达", &g_p_los,   ImVec4(0.06f, 0.78f, 0.52f, 1.0f)); ImGui::NextColumn();
+            pChg |= prop_toggle_pill("● 1阶反射", &g_p_ref1,  ImVec4(0.96f, 0.62f, 0.04f, 1.0f)); ImGui::NextColumn();
+            pChg |= prop_toggle_pill("● 2阶反射", &g_p_ref2,  ImVec4(0.98f, 0.50f, 0.15f, 1.0f)); ImGui::NextColumn();
+            pChg |= prop_toggle_pill("● 墙体穿透", &g_p_trans, ImVec4(0.22f, 0.74f, 0.97f, 1.0f)); ImGui::NextColumn();
+            pChg |= prop_toggle_pill("● 棱角绕射", &g_p_diff,  ImVec4(0.66f, 0.33f, 0.97f, 1.0f)); ImGui::NextColumn();
+            pChg |= prop_toggle_pill("● 表面散射", &g_p_scat,  ImVec4(0.93f, 0.28f, 0.60f, 1.0f));
+            ImGui::Columns(1);
+            if (pChg) {
+                sync_prop_mask();
+                run_probe_at(g_has_probe ? g_probe.rx : v3(g_sc.size * 0.68f, g_sc.size * 0.56f, g_cfg.rx_h));
+                start_sim();
+            }
+            ImGui::Separator();
+            bool tx_chg = false, rx_chg = false;
+            tx_chg |= ImGui::SliderFloat("TX X", &g_cfg.tx.x, 2.0f, g_sc.size - 2.0f, "%.1f m");
+            tx_chg |= ImGui::SliderFloat("TX Y", &g_cfg.tx.y, 2.0f, g_sc.size - 2.0f, "%.1f m");
+            tx_chg |= ImGui::SliderFloat("TX Z", &g_cfg.tx.z, 1.0f, 60.0f, "%.1f m");
+            if (tx_chg && !busy) {
+                run_probe_at(g_has_probe ? g_probe.rx : v3(g_sc.size * 0.68f, g_sc.size * 0.56f, g_cfg.rx_h));
+                start_sim();
+            }
+            float rxx = g_has_probe ? g_probe.rx.x : g_sc.size * 0.68f;
+            float rxy = g_has_probe ? g_probe.rx.y : g_sc.size * 0.56f;
+            rx_chg |= ImGui::SliderFloat("RX X", &rxx, 2.0f, g_sc.size - 2.0f, "%.1f m");
+            rx_chg |= ImGui::SliderFloat("RX Y", &rxy, 2.0f, g_sc.size - 2.0f, "%.1f m");
+            rx_chg |= ImGui::SliderFloat("RX Z", &g_cfg.rx_h, 0.5f, 25.0f, "%.1f m");
+            if (rx_chg) run_probe_at(v3(rxx, rxy, g_cfg.rx_h));
+            ImGui::Separator();
+            ImGui::SliderFloat("载频", &g_cfg.freq_ghz, 0.4f, 60.0f, "%.2f GHz");
+            ImGui::SliderInt("射线数", &g_cfg.nrays, 1000, 40000);
+            const char *pols[] = { "TE 垂直极化", "TM 水平极化" };
+            ImGui::Combo("极化", &g_cfg.pol, pols, 2);
+            bool sr = g_view.show_rays != 0, sh = g_view.show_heat != 0, ss = g_view.shadows != 0;
+            if (ImGui::Checkbox("射线", &sr)) g_view.show_rays = sr ? 1 : 0; ImGui::SameLine();
+            if (ImGui::Checkbox("热图", &sh)) g_view.show_heat = sh ? 1 : 0; ImGui::SameLine();
+            if (ImGui::Checkbox("阴影", &ss)) g_view.shadows = ss ? 1 : 0;
+            ImGui::Checkbox("仅TX→RX射线", &g_only_rx_rays); ImGui::SameLine();
+            ImGui::Checkbox("路径标注", &g_show_path_lbl);
         }
-        ImGui::Separator();
-        bool tx_chg = false, rx_chg = false;
-        tx_chg |= ImGui::SliderFloat("TX X", &g_cfg.tx.x, 2.0f, g_sc.size - 2.0f, "%.1f m");
-        tx_chg |= ImGui::SliderFloat("TX Y", &g_cfg.tx.y, 2.0f, g_sc.size - 2.0f, "%.1f m");
-        tx_chg |= ImGui::SliderFloat("TX Z", &g_cfg.tx.z, 1.0f, 60.0f, "%.1f m");
-        if (tx_chg && !busy) {
-            run_probe_at(g_has_probe ? g_probe.rx : v3(g_sc.size * 0.68f, g_sc.size * 0.56f, g_cfg.rx_h));
-            start_sim();
-        }
-        float rxx = g_has_probe ? g_probe.rx.x : g_sc.size * 0.68f;
-        float rxy = g_has_probe ? g_probe.rx.y : g_sc.size * 0.56f;
-        rx_chg |= ImGui::SliderFloat("RX X", &rxx, 2.0f, g_sc.size - 2.0f, "%.1f m");
-        rx_chg |= ImGui::SliderFloat("RX Y", &rxy, 2.0f, g_sc.size - 2.0f, "%.1f m");
-        rx_chg |= ImGui::SliderFloat("RX Z", &g_cfg.rx_h, 0.5f, 25.0f, "%.1f m");
-        if (rx_chg) run_probe_at(v3(rxx, rxy, g_cfg.rx_h));
-        ImGui::Separator();
-        ImGui::SliderFloat("载频", &g_cfg.freq_ghz, 0.4f, 60.0f, "%.2f GHz");
-        ImGui::SliderInt("射线数", &g_cfg.nrays, 1000, 40000);
-        const char *pols[] = { "TE 垂直极化", "TM 水平极化" };
-        ImGui::Combo("极化", &g_cfg.pol, pols, 2);
-        bool sr = g_view.show_rays != 0, sh = g_view.show_heat != 0, ss = g_view.shadows != 0;
-        if (ImGui::Checkbox("射线", &sr)) g_view.show_rays = sr ? 1 : 0; ImGui::SameLine();
-        if (ImGui::Checkbox("热图", &sh)) g_view.show_heat = sh ? 1 : 0; ImGui::SameLine();
-        if (ImGui::Checkbox("阴影", &ss)) g_view.shadows = ss ? 1 : 0;
-        ImGui::Checkbox("仅TX→RX射线", &g_only_rx_rays); ImGui::SameLine();
-        ImGui::Checkbox("路径标注", &g_show_path_lbl);
-    }
 
-    if (ImGui::CollapsingHeader("3. 无线信道与链路参数", ImGuiTreeNodeFlags_DefaultOpen)) {
-        bool nr_chg = false;
-        nr_chg |= ImGui::SliderInt("MCS", &g_nrcfg.mcs, 0, 27);
-        nr_chg |= ImGui::SliderInt("PRB", &g_nrcfg.n_prb, 4, 24);
-        float snr = (float)g_nrcfg.snr_db;
-        bool auto_snr = g_nrcfg.snr_from_rt3 != 0;
-        if (ImGui::Checkbox("按3D实测功率联动SNR (LOS>NLOS)", &auto_snr)) { g_nrcfg.snr_from_rt3 = auto_snr ? 1 : 0; nr_chg = true; }
-        help_tip("勾选后依据 3D 射线追踪实测接收功率 P_rx 与 3GPP 热噪声底噪自动计算链路 SNR，取消勾选则使用下方手动 SNR 滑块");
-        if (!auto_snr) {
-            if (ImGui::SliderFloat("手动SNR", &snr, -4.0f, 28.0f, "%.1f dB")) { g_nrcfg.snr_db = snr; nr_chg = true; }
+        if (ImGui::CollapsingHeader("3. 无线信道与链路参数", ImGuiTreeNodeFlags_DefaultOpen)) {
+            bool nr_chg = false;
+            nr_chg |= ImGui::SliderInt("MCS", &g_nrcfg.mcs, 0, 27);
+            nr_chg |= ImGui::SliderInt("PRB", &g_nrcfg.n_prb, 4, 24);
+            float snr = (float)g_nrcfg.snr_db;
+            bool auto_snr = g_nrcfg.snr_from_rt3 != 0;
+            if (ImGui::Checkbox("按3D实测功率联动SNR (LOS>NLOS)", &auto_snr)) { g_nrcfg.snr_from_rt3 = auto_snr ? 1 : 0; nr_chg = true; }
+            help_tip("勾选后依据 3D 射线追踪实测接收功率 P_rx 与 3GPP 热噪声底噪自动计算链路 SNR，取消勾选则使用下方手动 SNR 滑块");
+            if (!auto_snr) {
+                if (ImGui::SliderFloat("手动SNR", &snr, -4.0f, 28.0f, "%.1f dB")) { g_nrcfg.snr_db = snr; nr_chg = true; }
+            }
+            float inr = (g_nrcfg.interf_inr_db > -50.0) ? (float)g_nrcfg.interf_inr_db : 0.0f;
+            if (ImGui::SliderFloat("色噪INR", &inr, 0.0f, 16.0f, "%.1f dB")) {
+                g_nrcfg.interf_inr_db = (inr > 0.5f) ? (double)inr : -100.0;
+                nr_chg = true;
+            }
+            bool t0 = g_nrcfg.remove_tau0 != 0;
+            if (ImGui::Checkbox("首径同步 (remove_tau0)", &t0)) { g_nrcfg.remove_tau0 = t0 ? 1 : 0; rebuild_cfr(); nr_chg = true; }
+            bool lay2 = (g_nrcfg.n_layers == 2);
+            if (ImGui::Checkbox("2×2 双流空间复用", &lay2)) { g_nrcfg.n_layers = lay2 ? 2 : 1; g_nrcfg.n_rx = 2; nr_chg = true; }
+            bool pmi_en = g_nrcfg.pmi_precoding_en != 0;
+            if (ImGui::Checkbox("闭环 PMI 预编码 (3GPP Type I)", &pmi_en)) { g_nrcfg.pmi_precoding_en = pmi_en ? 1 : 0; if (pmi_en && g_nrcfg.n_rx < 2) g_nrcfg.n_rx = 2; nr_chg = true; }
+            help_tip("启用 3GPP TS 38.214 Table 5.2.2.2.1-1 2-Port Type I 码本搜索，实时将最优预编码矩阵 W 施加到发端信道 H_eff = H·W");
+            ImGui::Separator();
+            ImGui::TextDisabled("真实 RF/DFE 损伤与补偿");
+            float spd = (float)g_nrcfg.ue_speed_kmh;
+            if (ImGui::SliderFloat("UE速度", &spd, 0.0f, 300.0f, "%.0f km/h")) { g_nrcfg.ue_speed_kmh = spd; nr_chg = true; }
+            float cfo = (float)g_nrcfg.cfo_hz;
+            if (ImGui::SliderFloat("频偏CFO", &cfo, -800.0f, 800.0f, "%.0f Hz")) { g_nrcfg.cfo_hz = cfo; nr_chg = true; }
+            bool cfo_en = g_nrcfg.cfo_comp_en != 0;
+            if (ImGui::Checkbox("盲CFO估计与NCO补偿", &cfo_en)) { g_nrcfg.cfo_comp_en = cfo_en ? 1 : 0; nr_chg = true; }
+            float sto = (float)g_nrcfg.sto_samples;
+            if (ImGui::SliderFloat("时偏STO", &sto, -6.0f, 6.0f, "%+.2f samp")) { g_nrcfg.sto_samples = sto; nr_chg = true; }
+            bool sto_en = g_nrcfg.sto_comp_en != 0;
+            if (ImGui::Checkbox("盲STO估计与相位斜坡补偿", &sto_en)) { g_nrcfg.sto_comp_en = sto_en ? 1 : 0; nr_chg = true; }
+            const char *adc_it[] = { "Float", "12-bit", "10-bit", "8-bit", "6-bit" };
+            int ai = g_nrcfg.adc_bits == 0 ? 0 : g_nrcfg.adc_bits == 12 ? 1 : g_nrcfg.adc_bits == 10 ? 2 : g_nrcfg.adc_bits == 8 ? 3 : 4;
+            if (ImGui::Combo("ADC位宽", &ai, adc_it, 5)) { int am[5] = { 0, 12, 10, 8, 6 }; g_nrcfg.adc_bits = am[ai]; nr_chg = true; }
+            ImGui::SliderInt("平均TB数", &g_nr_ntb, 1, 16);
+            if (nr_chg) start_nr();
         }
-        float inr = (g_nrcfg.interf_inr_db > -50.0) ? (float)g_nrcfg.interf_inr_db : 0.0f;
-        if (ImGui::SliderFloat("色噪INR", &inr, 0.0f, 16.0f, "%.1f dB")) {
-            g_nrcfg.interf_inr_db = (inr > 0.5f) ? (double)inr : -100.0;
-            nr_chg = true;
-        }
-        bool t0 = g_nrcfg.remove_tau0 != 0;
-        if (ImGui::Checkbox("首径同步 (remove_tau0)", &t0)) { g_nrcfg.remove_tau0 = t0 ? 1 : 0; rebuild_cfr(); nr_chg = true; }
-        bool lay2 = (g_nrcfg.n_layers == 2);
-        if (ImGui::Checkbox("2×2 双流空间复用", &lay2)) { g_nrcfg.n_layers = lay2 ? 2 : 1; g_nrcfg.n_rx = 2; nr_chg = true; }
-        bool pmi_en = g_nrcfg.pmi_precoding_en != 0;
-        if (ImGui::Checkbox("闭环 PMI 预编码 (3GPP Type I)", &pmi_en)) { g_nrcfg.pmi_precoding_en = pmi_en ? 1 : 0; if (pmi_en && g_nrcfg.n_rx < 2) g_nrcfg.n_rx = 2; nr_chg = true; }
-        help_tip("启用 3GPP TS 38.214 Table 5.2.2.2.1-1 2-Port Type I 码本搜索，实时将最优预编码矩阵 W 施加到发端信道 H_eff = H·W");
-        ImGui::Separator();
-        ImGui::TextDisabled("真实 RF/DFE 损伤与补偿");
-        float spd = (float)g_nrcfg.ue_speed_kmh;
-        if (ImGui::SliderFloat("UE速度", &spd, 0.0f, 300.0f, "%.0f km/h")) { g_nrcfg.ue_speed_kmh = spd; nr_chg = true; }
-        float cfo = (float)g_nrcfg.cfo_hz;
-        if (ImGui::SliderFloat("频偏CFO", &cfo, -800.0f, 800.0f, "%.0f Hz")) { g_nrcfg.cfo_hz = cfo; nr_chg = true; }
-        bool cfo_en = g_nrcfg.cfo_comp_en != 0;
-        if (ImGui::Checkbox("盲CFO估计与NCO补偿", &cfo_en)) { g_nrcfg.cfo_comp_en = cfo_en ? 1 : 0; nr_chg = true; }
-        float sto = (float)g_nrcfg.sto_samples;
-        if (ImGui::SliderFloat("时偏STO", &sto, -6.0f, 6.0f, "%+.2f samp")) { g_nrcfg.sto_samples = sto; nr_chg = true; }
-        bool sto_en = g_nrcfg.sto_comp_en != 0;
-        if (ImGui::Checkbox("盲STO估计与相位斜坡补偿", &sto_en)) { g_nrcfg.sto_comp_en = sto_en ? 1 : 0; nr_chg = true; }
-        const char *adc_it[] = { "Float", "12-bit", "10-bit", "8-bit", "6-bit" };
-        int ai = g_nrcfg.adc_bits == 0 ? 0 : g_nrcfg.adc_bits == 12 ? 1 : g_nrcfg.adc_bits == 10 ? 2 : g_nrcfg.adc_bits == 8 ? 3 : 4;
-        if (ImGui::Combo("ADC位宽", &ai, adc_it, 5)) { int am[5] = { 0, 12, 10, 8, 6 }; g_nrcfg.adc_bits = am[ai]; nr_chg = true; }
-        ImGui::SliderInt("平均TB数", &g_nr_ntb, 1, 16);
-        if (nr_chg) start_nr();
-    }
-    ImGui::EndChild();
+        ImGui::EndChild();
 
-    ImGui::SameLine();
+        ImGui::SameLine();
 
-    /* ===== 中栏: 3D PBR 地图视口 (上) + 电磁多径与宽带信道环节 (下) ===== */
-    ImGui::BeginChild("##CenterCol", ImVec2(center_w, avail_h), false, ImGuiWindowFlags_NoScrollbar);
-    {
-        float vp_panel_h = avail_h * 0.58f;
-        ImGui::BeginChild("##3DPanel", ImVec2(-1, vp_panel_h), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        /* ===== 中栏: 3D PBR 地图视口 (上) + 电磁多径与宽带信道环节 (下) ===== */
+        ImGui::BeginChild("##CenterCol", ImVec2(center_w, avail_h), false, ImGuiWindowFlags_NoScrollbar);
         {
-            /* 3D 视口快捷栏 */
-            const char *mnames[5] = { "CBD", "随机", "室内", "校园", "曲面" };
-            for (int i = 0; i < 5; i++) {
-                if (i > 0) ImGui::SameLine();
-                bool cur = ((int)g_sc.mode == i);
-                if (cur) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.56f, 0.74f, 1.0f));
-                if (ImGui::Button(mnames[i], ImVec2(48, 22)) && !busy) { g_sc.mode = (SceneMode)i; regen_scene(false); }
-                if (cur) ImGui::PopStyleColor();
-            }
-            ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
-            const char *cmodes[3] = { "视角", "放TX", "放RX" };
-            for (int i = 0; i < 3; i++) {
-                if (i > 0) ImGui::SameLine();
-                bool on = (g_vp_click_mode == i);
-                if (on) ImGui::PushStyleColor(ImGuiCol_Button, i == 1 ? ImVec4(0.85f, 0.48f, 0.04f, 1.0f) : ImVec4(0.06f, 0.62f, 0.56f, 1.0f));
-                if (ImGui::Button(cmodes[i], ImVec2(44, 22))) g_vp_click_mode = i;
-                if (on) ImGui::PopStyleColor();
-            }
-            ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
-            if (ImGui::Button("3D", ImVec2(32, 22))) reset_cam();
-            ImGui::SameLine();
-            if (ImGui::Button("顶视", ImVec2(42, 22))) { g_cam.pitch = 1.48f; g_cam.yaw = 0.0f; g_cam.dist = g_sc.size * 1.18f; }
-            ImGui::SameLine();
-            if (ImGui::Button(g_ib ? "SINR中" : "多站SINR", ImVec2(S(68), S(22))) && !g_ib) { start_sinr(); g_sinr_heat = true; }
-            ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
-            ImGui::PushStyleColor(ImGuiCol_Button, g_only_rx_rays ? ImVec4(0.06f, 0.62f, 0.45f, 1.0f) : ImVec4(0.14f, 0.18f, 0.26f, 1.0f));
-            if (ImGui::Button(g_only_rx_rays ? "仅TX→RX" : "全场景射线", ImVec2(S(78), S(22)))) g_only_rx_rays = !g_only_rx_rays;
-            ImGui::PopStyleColor();
-            help_tip("切换「仅筛选发射机 TX 到接收机 RX 之间的真实到达多径」与「全场景所有发射射线」");
-            ImGui::SameLine();
-            ImGui::PushStyleColor(ImGuiCol_Button, g_show_path_lbl ? ImVec4(0.10f, 0.46f, 0.64f, 1.0f) : ImVec4(0.14f, 0.18f, 0.26f, 1.0f));
-            if (ImGui::Button("路径标注", ImVec2(S(64), S(22)))) g_show_path_lbl = !g_show_path_lbl;
-            ImGui::PopStyleColor();
+            float vp_panel_h = avail_h * 0.58f;
+            ImGui::BeginChild("##3DPanel", ImVec2(-1, vp_panel_h), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+            {
+                /* 3D 视口快捷栏 */
+                const char *mnames[5] = { "CBD", "随机", "室内", "校园", "曲面" };
+                for (int i = 0; i < 5; i++) {
+                    if (i > 0) ImGui::SameLine();
+                    bool cur = ((int)g_sc.mode == i);
+                    if (cur) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.56f, 0.74f, 1.0f));
+                    if (ImGui::Button(mnames[i], ImVec2(48, 22)) && !busy) { g_sc.mode = (SceneMode)i; regen_scene(false); }
+                    if (cur) ImGui::PopStyleColor();
+                }
+                ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
+                const char *cmodes[3] = { "视角", "放TX", "放RX" };
+                for (int i = 0; i < 3; i++) {
+                    if (i > 0) ImGui::SameLine();
+                    bool on = (g_vp_click_mode == i);
+                    if (on) ImGui::PushStyleColor(ImGuiCol_Button, i == 1 ? ImVec4(0.85f, 0.48f, 0.04f, 1.0f) : ImVec4(0.06f, 0.62f, 0.56f, 1.0f));
+                    if (ImGui::Button(cmodes[i], ImVec2(44, 22))) g_vp_click_mode = i;
+                    if (on) ImGui::PopStyleColor();
+                }
+                ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
+                if (ImGui::Button("3D", ImVec2(32, 22))) reset_cam();
+                ImGui::SameLine();
+                if (ImGui::Button("顶视", ImVec2(42, 22))) { g_cam.pitch = 1.48f; g_cam.yaw = 0.0f; g_cam.dist = g_sc.size * 1.18f; }
+                ImGui::SameLine();
+                if (ImGui::Button(g_ib ? "SINR中" : "多站SINR", ImVec2(S(68), S(22))) && !g_ib) { start_sinr(); g_sinr_heat = true; }
+                ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Button, g_only_rx_rays ? ImVec4(0.06f, 0.62f, 0.45f, 1.0f) : ImVec4(0.14f, 0.18f, 0.26f, 1.0f));
+                if (ImGui::Button(g_only_rx_rays ? "仅TX→RX" : "全场景射线", ImVec2(S(78), S(22)))) g_only_rx_rays = !g_only_rx_rays;
+                ImGui::PopStyleColor();
+                help_tip("切换「仅筛选发射机 TX 到接收机 RX 之间的真实到达多径」与「全场景所有发射射线」");
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Button, g_show_path_lbl ? ImVec4(0.10f, 0.46f, 0.64f, 1.0f) : ImVec4(0.14f, 0.18f, 0.26f, 1.0f));
+                if (ImGui::Button("路径标注", ImVec2(S(64), S(22)))) g_show_path_lbl = !g_show_path_lbl;
+                ImGui::PopStyleColor();
 
-            ImVec2 vpos = ImGui::GetCursorScreenPos();
-            ImVec2 vsz  = ImGui::GetContentRegionAvail();
-            int vw = std::max(64, (int)vsz.x), vh = std::max(64, (int)vsz.y);
-            int ssw = std::min(3840, (int)(vw * 1.5f));
-            int ssh = std::min(2160, (int)(vh * 1.5f));
+                ImVec2 vpos = ImGui::GetCursorScreenPos();
+                ImVec2 vsz  = ImGui::GetContentRegionAvail();
+                int vw = std::max(64, (int)vsz.x), vh = std::max(64, (int)vsz.y);
+                int ssw = std::min(3840, (int)(vw * 1.5f));
+                int ssh = std::min(2160, (int)(vh * 1.5f));
 
-            ensure_fbo(ssw, ssh);
-            glBindFramebuffer(GL_FRAMEBUFFER, g_fbo);
-            glViewport(0, 0, ssw, ssh);
-            glDisable(GL_SCISSOR_TEST);
-            glClearColor(0.02f, 0.04f, 0.08f, 1.0f);
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            const Viz3 *viz = g_sim ? rt3_viz(g_sim) : nullptr;
-            const Rx3  *rx  = g_sim ? rt3_rx(g_sim)  : nullptr;
-            V3 rx_mk = g_has_probe ? g_probe.rx : g_rb;
-            render_set_probe_paths(g_has_probe ? &g_probe : nullptr, g_only_rx_rays ? 1 : 0, g_sel_path_idx);
-            render_frame_rect(0, 0, ssw, ssh, &g_cam, &g_sc, viz, rx, g_rxmode, &g_view, &g_cfg.tx, 1, g_ra, rx_mk, g_time);
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glActiveTexture(GL_TEXTURE0);
+                ensure_fbo(ssw, ssh);
+                glBindFramebuffer(GL_FRAMEBUFFER, g_fbo);
+                glViewport(0, 0, ssw, ssh);
+                glDisable(GL_SCISSOR_TEST);
+                glClearColor(0.02f, 0.04f, 0.08f, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                const Viz3 *viz = g_sim ? rt3_viz(g_sim) : nullptr;
+                const Rx3  *rx  = g_sim ? rt3_rx(g_sim)  : nullptr;
+                V3 rx_mk = g_has_probe ? g_probe.rx : g_rb;
+                render_set_probe_paths(g_has_probe ? &g_probe : nullptr, g_only_rx_rays ? 1 : 0, g_sel_path_idx);
+                render_frame_rect(0, 0, ssw, ssh, &g_cam, &g_sc, viz, rx, g_rxmode, &g_view, &g_cfg.tx, 1, g_ra, rx_mk, g_time);
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glActiveTexture(GL_TEXTURE0);
 
-            ImGui::Image((ImTextureID)(intptr_t)g_fbo_tex, ImVec2((float)vw, (float)vh), ImVec2(0, 1), ImVec2(1, 0));
+                ImGui::Image((ImTextureID)(intptr_t)g_fbo_tex, ImVec2((float)vw, (float)vh), ImVec2(0, 1), ImVec2(1, 0));
 
-            if (ImGui::IsItemHovered()) {
-                ImGuiIO &io = ImGui::GetIO();
-                if (io.MouseWheel != 0.0f)
-                    g_cam.dist = clampf(g_cam.dist * (io.MouseWheel > 0 ? 0.88f : 1.13f), 15.0f, g_sc.size * 3.5f);
-                bool place_tx = (g_vp_click_mode == 1) || io.KeyCtrl;
-                bool place_rx = (g_vp_click_mode == 2) || io.KeyShift;
-                if (ImGui::IsMouseClicked(0) && (place_tx || place_rx)) {
-                    V3 ro, rd;
-                    render_screen_ray(&g_cam, vw, vh, (int)(io.MousePos.x - vpos.x), (int)(io.MousePos.y - vpos.y), &ro, &rd);
-                    if (fabsf(rd.z) > 1e-5f) {
-                        float plane_z = place_tx ? 0.0f : g_cfg.rx_h;
-                        float t = (plane_z - ro.z) / rd.z;
-                        if (t > 0.0f) {
-                            V3 hit = ad(ro, ml(rd, t));
-                            if (hit.x > 2 && hit.x < g_sc.size - 2 && hit.y > 2 && hit.y < g_sc.size - 2) {
-                                if (place_tx && !busy) {
-                                    g_cfg.tx.x = hit.x; g_cfg.tx.y = hit.y;
-                                    run_probe_at(g_has_probe ? g_probe.rx : v3(g_sc.size * 0.68f, g_sc.size * 0.56f, g_cfg.rx_h));
-                                    start_sim();
-                                    snprintf(g_status, sizeof(g_status), "发射机 TX 已移至 (%.1f, %.1f, %.1f)m", g_cfg.tx.x, g_cfg.tx.y, g_cfg.tx.z);
-                                } else if (place_rx) {
-                                    run_probe_at(v3(hit.x, hit.y, g_cfg.rx_h));
-                                    snprintf(g_status, sizeof(g_status), "接收机 RX 已移至 (%.1f, %.1f, %.1f)m", hit.x, hit.y, g_cfg.rx_h);
+                if (ImGui::IsItemHovered()) {
+                    ImGuiIO &io = ImGui::GetIO();
+                    if (io.MouseWheel != 0.0f)
+                        g_cam.dist = clampf(g_cam.dist * (io.MouseWheel > 0 ? 0.88f : 1.13f), 15.0f, g_sc.size * 3.5f);
+                    bool place_tx = (g_vp_click_mode == 1) || io.KeyCtrl;
+                    bool place_rx = (g_vp_click_mode == 2) || io.KeyShift;
+                    if (ImGui::IsMouseClicked(0) && (place_tx || place_rx)) {
+                        V3 ro, rd;
+                        render_screen_ray(&g_cam, vw, vh, (int)(io.MousePos.x - vpos.x), (int)(io.MousePos.y - vpos.y), &ro, &rd);
+                        if (fabsf(rd.z) > 1e-5f) {
+                            float plane_z = place_tx ? 0.0f : g_cfg.rx_h;
+                            float t = (plane_z - ro.z) / rd.z;
+                            if (t > 0.0f) {
+                                V3 hit = ad(ro, ml(rd, t));
+                                if (hit.x > 2 && hit.x < g_sc.size - 2 && hit.y > 2 && hit.y < g_sc.size - 2) {
+                                    if (place_tx && !busy) {
+                                        g_cfg.tx.x = hit.x; g_cfg.tx.y = hit.y;
+                                        run_probe_at(g_has_probe ? g_probe.rx : v3(g_sc.size * 0.68f, g_sc.size * 0.56f, g_cfg.rx_h));
+                                        start_sim();
+                                        snprintf(g_status, sizeof(g_status), "发射机 TX 已移至 (%.1f, %.1f, %.1f)m", g_cfg.tx.x, g_cfg.tx.y, g_cfg.tx.z);
+                                    } else if (place_rx) {
+                                        run_probe_at(v3(hit.x, hit.y, g_cfg.rx_h));
+                                        snprintf(g_status, sizeof(g_status), "接收机 RX 已移至 (%.1f, %.1f, %.1f)m", hit.x, hit.y, g_cfg.rx_h);
+                                    }
                                 }
                             }
                         }
-                    }
-                } else if (ImGui::IsMouseDragging(0) && !place_tx && !place_rx) {
-                    g_cam.yaw -= io.MouseDelta.x * 0.0065f;
-                    g_cam.pitch = clampf(g_cam.pitch + io.MouseDelta.y * 0.0065f, 0.08f, 1.48f);
-                } else if (ImGui::IsMouseReleased(0) && !place_tx && !place_rx && g_has_probe && g_probe.n > 0) {
-                    ImVec2 drag_d = ImGui::GetMouseDragDelta(0);
-                    if (hypotf(drag_d.x, drag_d.y) < 5.0f) {
-                        /* 3D 视口直接点击射线反向拾取: 计算鼠标到每条 TX->RX 投影线段的最近像素距离 */
-                        M4 vpm = render_viewproj(vw, vh, &g_cam);
-                        auto proj2 = [&](V3 pt, ImVec2 *o) -> bool {
-                            float cx = vpm.m[0]*pt.x + vpm.m[4]*pt.y + vpm.m[8]*pt.z  + vpm.m[12];
-                            float cy = vpm.m[1]*pt.x + vpm.m[5]*pt.y + vpm.m[9]*pt.z  + vpm.m[13];
-                            float cw = vpm.m[3]*pt.x + vpm.m[7]*pt.y + vpm.m[11]*pt.z + vpm.m[15];
-                            if (cw <= 0.1f) return false;
-                            o->x = vpos.x + (cx / cw * 0.5f + 0.5f) * (float)vw;
-                            o->y = vpos.y + (0.5f - cy / cw * 0.5f) * (float)vh;
-                            return true;
-                        };
-                        float best_d = S(15.0f);
-                        int best_i = -1;
-                        float mx = io.MousePos.x, my = io.MousePos.y;
-                        for (int i = 0; i < g_probe.n; i++) {
-                            const PathRec &pr = g_probe.p[i];
-                            for (int j = 0; j + 1 < pr.npts; j++) {
-                                ImVec2 a, b;
-                                if (!proj2(pr.pts[j], &a) || !proj2(pr.pts[j + 1], &b)) continue;
-                                float dx = b.x - a.x, dy = b.y - a.y;
-                                float l2 = dx * dx + dy * dy;
-                                float t = (l2 > 1e-4f) ? clampf(((mx - a.x) * dx + (my - a.y) * dy) / l2, 0.0f, 1.0f) : 0.0f;
-                                float px = a.x + t * dx, py = a.y + t * dy;
-                                float d = hypotf(mx - px, my - py);
-                                if (d < best_d) { best_d = d; best_i = i; }
+                    } else if (ImGui::IsMouseDragging(0) && !place_tx && !place_rx) {
+                        g_cam.yaw -= io.MouseDelta.x * 0.0065f;
+                        g_cam.pitch = clampf(g_cam.pitch + io.MouseDelta.y * 0.0065f, 0.08f, 1.48f);
+                    } else if (ImGui::IsMouseReleased(0) && !place_tx && !place_rx && g_has_probe && g_probe.n > 0) {
+                        ImVec2 drag_d = ImGui::GetMouseDragDelta(0);
+                        if (hypotf(drag_d.x, drag_d.y) < 5.0f) {
+                            /* 3D 视口直接点击射线反向拾取: 计算鼠标到每条 TX->RX 投影线段的最近像素距离 */
+                            M4 vpm = render_viewproj(vw, vh, &g_cam);
+                            auto proj2 = [&](V3 pt, ImVec2 *o) -> bool {
+                                float cx = vpm.m[0]*pt.x + vpm.m[4]*pt.y + vpm.m[8]*pt.z  + vpm.m[12];
+                                float cy = vpm.m[1]*pt.x + vpm.m[5]*pt.y + vpm.m[9]*pt.z  + vpm.m[13];
+                                float cw = vpm.m[3]*pt.x + vpm.m[7]*pt.y + vpm.m[11]*pt.z + vpm.m[15];
+                                if (cw <= 0.1f) return false;
+                                o->x = vpos.x + (cx / cw * 0.5f + 0.5f) * (float)vw;
+                                o->y = vpos.y + (0.5f - cy / cw * 0.5f) * (float)vh;
+                                return true;
+                            };
+                            float best_d = S(15.0f);
+                            int best_i = -1;
+                            float mx = io.MousePos.x, my = io.MousePos.y;
+                            for (int i = 0; i < g_probe.n; i++) {
+                                const PathRec &pr = g_probe.p[i];
+                                for (int j = 0; j + 1 < pr.npts; j++) {
+                                    ImVec2 a, b;
+                                    if (!proj2(pr.pts[j], &a) || !proj2(pr.pts[j + 1], &b)) continue;
+                                    float dx = b.x - a.x, dy = b.y - a.y;
+                                    float l2 = dx * dx + dy * dy;
+                                    float t = (l2 > 1e-4f) ? clampf(((mx - a.x) * dx + (my - a.y) * dy) / l2, 0.0f, 1.0f) : 0.0f;
+                                    float px = a.x + t * dx, py = a.y + t * dy;
+                                    float d = hypotf(mx - px, my - py);
+                                    if (d < best_d) { best_d = d; best_i = i; }
+                                }
+                            }
+                            if (best_i >= 0) {
+                                g_sel_path_idx = (g_sel_path_idx == best_i) ? -1 : best_i;
+                                if (g_sel_path_idx >= 0) {
+                                    const PathRec &pr = g_probe.p[g_sel_path_idx];
+                                    const char *mt = pr.ndiff > 0 ? "绕射" : pr.nscat > 0 ? "散射" : pr.ntrans > 0 ? "穿透" : pr.nref >= 2 ? "2阶反" : pr.nref == 1 ? "1阶反" : "LOS";
+                                    snprintf(g_status, sizeof(g_status), "3D拾取径#%d [%s] τ=%.1fns | %.1fdBm | AoA=%.0f° AoD=%.0f°",
+                                             g_sel_path_idx, mt, pr.delay_ns, g_probe.tx_dbm + pr.amp_db, pr.aoa_az * 57.2958f, pr.aod_az * 57.2958f);
+                                }
                             }
                         }
-                        if (best_i >= 0) {
-                            g_sel_path_idx = (g_sel_path_idx == best_i) ? -1 : best_i;
-                            if (g_sel_path_idx >= 0) {
-                                const PathRec &pr = g_probe.p[g_sel_path_idx];
-                                const char *mt = pr.ndiff > 0 ? "绕射" : pr.nscat > 0 ? "散射" : pr.ntrans > 0 ? "穿透" : pr.nref >= 2 ? "2阶反" : pr.nref == 1 ? "1阶反" : "LOS";
-                                snprintf(g_status, sizeof(g_status), "3D拾取径#%d [%s] τ=%.1fns | %.1fdBm | AoA=%.0f° AoD=%.0f°",
-                                         g_sel_path_idx, mt, pr.delay_ns, g_probe.tx_dbm + pr.amp_db, pr.aoa_az * 57.2958f, pr.aod_az * 57.2958f);
+                    } else if (ImGui::IsMouseDragging(1)) {
+                        float sc = g_cam.dist * 0.0014f, cy = cosf(g_cam.yaw), sy = sinf(g_cam.yaw);
+                        g_cam.target.x += (-sy * io.MouseDelta.x - cy * io.MouseDelta.y) * sc;
+                        g_cam.target.y += ( cy * io.MouseDelta.x - sy * io.MouseDelta.y) * sc;
+                    }
+                }
+
+                ImDrawList *dl = ImGui::GetWindowDrawList();
+                /* 将 3D TX 与 RX (UE) 世界坐标投影到视口平面，绘制高对比度悬浮标签 */
+                {
+                    M4 vp_mat = render_viewproj(vw, vh, &g_cam);
+                    auto project_3d = [&](V3 pt, ImVec2 *out_p) -> bool {
+                        float cx = vp_mat.m[0]*pt.x + vp_mat.m[4]*pt.y + vp_mat.m[8]*pt.z  + vp_mat.m[12];
+                        float cy = vp_mat.m[1]*pt.x + vp_mat.m[5]*pt.y + vp_mat.m[9]*pt.z  + vp_mat.m[13];
+                        float cw = vp_mat.m[3]*pt.x + vp_mat.m[7]*pt.y + vp_mat.m[11]*pt.z + vp_mat.m[15];
+                        if (cw <= 0.1f) return false;
+                        float ndcx = cx / cw, ndcy = cy / cw;
+                        if (ndcx < -1.05f || ndcx > 1.05f || ndcy < -1.05f || ndcy > 1.05f) return false;
+                        out_p->x = vpos.x + (ndcx * 0.5f + 0.5f) * (float)vw;
+                        out_p->y = vpos.y + (0.5f - ndcy * 0.5f) * (float)vh;
+                        return true;
+                    };
+                    ImVec2 ptx, prx;
+                    if (project_3d(g_cfg.tx, &ptx)) {
+                        char tlbl[64];
+                        snprintf(tlbl, sizeof(tlbl), "TX·gNB (%.0f,%.0f,%.0f)m", g_cfg.tx.x, g_cfg.tx.y, g_cfg.tx.z);
+                        ImVec2 ts = ImGui::CalcTextSize(tlbl);
+                        ImVec2 b0(ptx.x - ts.x * 0.5f - S(7), ptx.y - S(34) - ts.y);
+                        ImVec2 b1(ptx.x + ts.x * 0.5f + S(7), ptx.y - S(26));
+                        dl->AddLine(ptx, ImVec2(ptx.x, b1.y), IM_COL32(255, 165, 50, 220), 1.6f);
+                        dl->AddCircleFilled(ptx, S(4.5f), IM_COL32(255, 165, 50, 255));
+                        dl->AddRectFilled(b0, b1, IM_COL32(24, 14, 6, 225), S(5.0f));
+                        dl->AddRect(b0, b1, IM_COL32(255, 165, 50, 240), S(5.0f), 0, 1.4f);
+                        dl->AddText(ImVec2(b0.x + S(7), b0.y + S(3.5f)), IM_COL32(255, 205, 110, 255), tlbl);
+                    }
+                    if (project_3d(rx_mk, &prx)) {
+                        char rlbl[80];
+                        snprintf(rlbl, sizeof(rlbl), "RX·UE (%.0f,%.0f,%.1f)m | %.1fdBm %s",
+                                 rx_mk.x, rx_mk.y, rx_mk.z,
+                                 (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0,
+                                 (g_has_probe && g_cst.has_los) ? "LOS" : "NLOS");
+                        ImVec2 ts = ImGui::CalcTextSize(rlbl);
+                        ImVec2 b0(prx.x - ts.x * 0.5f - S(7), prx.y - S(36) - ts.y);
+                        ImVec2 b1(prx.x + ts.x * 0.5f + S(7), prx.y - S(28));
+                        float pulse = S(7.0f) + S(5.0f) * (0.5f + 0.5f * sinf(g_time * 4.5f));
+                        dl->AddCircle(prx, pulse, IM_COL32(30, 245, 185, 190), 24, 1.8f);
+                        dl->AddCircleFilled(prx, S(4.5f), IM_COL32(30, 245, 185, 255));
+                        dl->AddLine(prx, ImVec2(prx.x, b1.y), IM_COL32(30, 245, 185, 220), 1.6f);
+                        dl->AddRectFilled(b0, b1, IM_COL32(6, 24, 22, 230), S(5.0f));
+                        dl->AddRect(b0, b1, IM_COL32(30, 245, 185, 245), S(5.0f), 0, 1.5f);
+                        dl->AddText(ImVec2(b0.x + S(7), b0.y + S(3.5f)), IM_COL32(120, 255, 215, 255), rlbl);
+                    }
+                    /* 标注 TX->RX 关键多径路径 (前 6 条最强路径 + 当前选中路径) */
+                    if (g_show_path_lbl && g_has_probe && g_probe.n > 0) {
+                        int order[EM3D_MAX_PATHS];
+                        int np_all = g_probe.n;
+                        for (int i = 0; i < np_all; i++) order[i] = i;
+                        /* 按接收功率降序取最强的 6 条路径做标注 */
+                        int n_pick = std::min(np_all, 6);
+                        for (int i = 0; i < n_pick; i++) {
+                            int best = i;
+                            for (int j = i + 1; j < np_all; j++)
+                                if (g_probe.p[order[j]].amp_db > g_probe.p[order[best]].amp_db) best = j;
+                            std::swap(order[i], order[best]);
+                        }
+                        bool sel_included = false;
+                        for (int i = 0; i < n_pick; i++) if (order[i] == g_sel_path_idx) sel_included = true;
+                        if (!sel_included && g_sel_path_idx >= 0 && g_sel_path_idx < np_all && n_pick < EM3D_MAX_PATHS) {
+                            order[n_pick++] = g_sel_path_idx;
+                        }
+                        ImVec2 placed[16];
+                        int n_placed = 0;
+                        for (int k = 0; k < n_pick; k++) {
+                            int idx = order[k];
+                            const PathRec &pr = g_probe.p[idx];
+                            if (pr.npts < 2) continue;
+                            /* 选交互点(若有)或线段中点作为标注锚点 */
+                            V3 anchor = (pr.npts >= 3) ? pr.pts[pr.npts / 2]
+                                                       : ml(ad(pr.pts[0], pr.pts[1]), 0.5f);
+                            ImVec2 sp2;
+                            if (!project_3d(anchor, &sp2)) continue;
+                            /* 简单防重叠偏移 */
+                            for (int q = 0; q < n_placed; q++) {
+                                if (fabsf(sp2.x - placed[q].x) < S(95.0f) && fabsf(sp2.y - placed[q].y) < S(20.0f))
+                                    sp2.y -= S(21.0f);
                             }
+                            if (n_placed < 16) placed[n_placed++] = sp2;
+                            bool is_sel = (idx == g_sel_path_idx);
+                            const char *mtype = (pr.ndiff > 0) ? "绕射"
+                                              : (pr.nscat > 0) ? "散射"
+                                              : (pr.ntrans > 0) ? "透射"
+                                              : (pr.nref == 0) ? "LOS"
+                                              : (pr.nref == 1) ? "1反" : "2反";
+                            ImU32 pcol = is_sel ? IM_COL32(255, 240, 60, 255)
+                                       : (pr.ndiff > 0) ? IM_COL32(195, 110, 255, 245)
+                                       : (pr.nscat > 0) ? IM_COL32(245, 90, 170, 245)
+                                       : (pr.ntrans > 0) ? IM_COL32(60, 205, 255, 245)
+                                       : (pr.nref == 0) ? IM_COL32(30, 245, 150, 245)
+                                       : (pr.nref == 1) ? IM_COL32(255, 185, 35, 245)
+                                                        : IM_COL32(255, 100, 50, 245);
+                            char plbl[64];
+                            snprintf(plbl, sizeof(plbl), "#%d %s %.0fns %.0fdBm", idx, mtype, pr.delay_ns, g_probe.tx_dbm + pr.amp_db);
+                            ImVec2 ts = ImGui::CalcTextSize(plbl);
+                            ImVec2 r0(sp2.x - ts.x * 0.5f - S(5), sp2.y - ts.y * 0.5f - S(2.5f));
+                            ImVec2 r1(sp2.x + ts.x * 0.5f + S(5), sp2.y + ts.y * 0.5f + S(2.5f));
+                            dl->AddCircleFilled(sp2, S(3.0f), pcol);
+                            dl->AddRectFilled(r0, r1, is_sel ? IM_COL32(38, 34, 8, 238) : IM_COL32(10, 15, 26, 215), S(4.0f));
+                            dl->AddRect(r0, r1, pcol, S(4.0f), 0, is_sel ? 1.8f : 1.0f);
+                            dl->AddText(ImVec2(r0.x + S(5), r0.y + S(2.5f)), pcol, plbl);
                         }
                     }
-                } else if (ImGui::IsMouseDragging(1)) {
-                    float sc = g_cam.dist * 0.0014f, cy = cosf(g_cam.yaw), sy = sinf(g_cam.yaw);
-                    g_cam.target.x += (-sy * io.MouseDelta.x - cy * io.MouseDelta.y) * sc;
-                    g_cam.target.y += ( cy * io.MouseDelta.x - sy * io.MouseDelta.y) * sc;
+                }
+                /* 右下角多径颜色图例 */
+                if (g_view.show_rays) {
+                    const char *leg = "●LOS(绿)  ●1反(金)  ●2反(橙)  ●透射(青)  ●绕射(紫)  ●散射(粉)";
+                    ImVec2 lsz = ImGui::CalcTextSize(leg);
+                    ImVec2 lb0(vpos.x + (float)vw - lsz.x - S(22), vpos.y + (float)vh - S(16) - lsz.y);
+                    ImVec2 lb1(vpos.x + (float)vw - S(8), vpos.y + (float)vh - S(6));
+                    dl->AddRectFilled(lb0, lb1, IM_COL32(8, 13, 24, 210), S(5.0f));
+                    dl->AddText(ImVec2(lb0.x + S(7), lb0.y + S(2.5f)), IM_COL32(215, 230, 248, 245), leg);
+                }
+
+                char hud[192];
+                snprintf(hud, sizeof(hud), "● TX:(%.0f,%.0f,%.0f)m   ● RX:(%.0f,%.0f,%.1f)m   |   %d栋 %d面   |   %d径 %.1fdBm",
+                         g_cfg.tx.x, g_cfg.tx.y, g_cfg.tx.z,
+                         rx_mk.x, rx_mk.y, rx_mk.z,
+                         g_sc.nbld, g_sc.ntri, g_has_probe ? g_probe.n : 0,
+                         (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0);
+                ImVec2 hsz = ImGui::CalcTextSize(hud);
+                dl->AddRectFilled(ImVec2(vpos.x + S(8), vpos.y + S(8)), ImVec2(vpos.x + S(22) + hsz.x, vpos.y + S(16) + hsz.y), IM_COL32(8, 13, 24, 215), S(6.0f));
+                dl->AddRect(ImVec2(vpos.x + S(8), vpos.y + S(8)), ImVec2(vpos.x + S(22) + hsz.x, vpos.y + S(16) + hsz.y), IM_COL32(45, 85, 130, 170), S(6.0f));
+                dl->AddText(ImVec2(vpos.x + S(15), vpos.y + S(12)), IM_COL32(75, 225, 250, 255), hud);
+
+                const char *hint = "左键旋转 · 右键平移 · 滚轮缩放 · Ctrl+左键放TX(橙) · Shift+左键放RX(青)";
+                ImVec2 hnt = ImGui::CalcTextSize(hint);
+                dl->AddRectFilled(ImVec2(vpos.x + S(8), vpos.y + (float)vh - S(16) - hnt.y), ImVec2(vpos.x + S(22) + hnt.x, vpos.y + (float)vh - S(6)), IM_COL32(8, 13, 24, 205), S(5.0f));
+                dl->AddText(ImVec2(vpos.x + S(15), vpos.y + (float)vh - S(11) - hnt.y), IM_COL32(215, 232, 248, 255), hint);
+            }
+            ImGui::EndChild();
+
+            /* 底部: 环节 1 (电磁多径/PL/SINR) & 环节 2 (宽带 CFR / 路径明细) */
+            float rf_h = ImGui::GetContentRegionAvail().y;
+            ImGui::Columns(2, "##RFStages", false);
+
+            /* 环节 1 */
+            ImGui::BeginChild("##Stage1Card", ImVec2(-1, rf_h), true, ImGuiWindowFlags_NoScrollbar);
+            ImGui::TextColored(ImVec4(0.13f, 0.83f, 0.93f, 1.0f), "环节 1");
+            ImGui::SameLine();
+            const char *rf1m[] = { "多径 CIR (PDP)", "路径损耗 PL 对照", "多站 SINR CDF", "时域 OFDM I/Q 波形" };
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 46.0f);
+            ImGui::Combo("##rf1", &g_rf_left_mode, rf1m, 4);
+            ImGui::SameLine(); if (ImGui::SmallButton("公式##f1")) g_formula_stage = 1;
+            draw_formula_line(R"(\mathrm{PL} = 20\log_{10}\left(\frac{4\pi d}{\lambda}\right),\; B_c \approx \frac{1}{5\tau_{\mathrm{rms}}})");
+            float ph1 = ImGui::GetContentRegionAvail().y;
+            if (g_rf_left_mode == 0) {
+                if (ImPlot::BeginPlot("##CIR1", ImVec2(-1, ph1), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                    ImPlot::SetupAxes("时延(ns)", "dBm", ImPlotAxisFlags_AutoFit, 0);
+                    ImPlot::SetupAxisLimits(ImAxis_Y1, -130, -35, ImPlotCond_Once);
+                    if (g_cir_n > 0) {
+                        ImPlotSpec sp; sp.LineColor = ImVec4(0.13f, 0.83f, 0.93f, 0.95f); sp.LineWeight = 2.0f; sp.Marker = ImPlotMarker_Circle; sp.MarkerSize = 3.5f; sp.MarkerFillColor = sp.LineColor;
+                        ImPlot::PlotStems("PDP", g_cir_tau, g_cir_pdb, g_cir_n, -130.0, sp);
+                        if (g_sel_path_idx >= 0 && g_sel_path_idx < g_cir_n) {
+                            ImPlotSpec sh; sh.LineColor = ImVec4(1.0f, 0.85f, 0.15f, 1.0f); sh.LineWeight = 3.5f; sh.Marker = ImPlotMarker_Diamond; sh.MarkerSize = 6.0f; sh.MarkerFillColor = sh.LineColor;
+                            ImPlot::PlotStems("选中径", &g_cir_tau[g_sel_path_idx], &g_cir_pdb[g_sel_path_idx], 1, -130.0, sh);
+                        }
+                        if (ImPlot::IsPlotHovered() && ImGui::IsMouseClicked(0)) {
+                            double mx = ImPlot::GetPlotMousePos().x;
+                            int best = 0; double bd = 1e9;
+                            for (int i = 0; i < g_cir_n; i++) {
+                                double d = fabs((double)g_cir_tau[i] - mx);
+                                if (d < bd) { bd = d; best = i; }
+                            }
+                            g_sel_path_idx = best;
+                        }
+                    }
+                    ImPlot::EndPlot();
+                    if (g_sel_path_idx >= 0 && g_has_probe && g_sel_path_idx < g_probe.n) {
+                        const PathRec &pr = g_probe.p[g_sel_path_idx];
+                        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.25f, 1.0f),
+                                           "选中径#%d: τ=%.1fns | %.1fdB | 反%d/透%d/绕%d/散%d | AoA=%.0f°",
+                                           g_sel_path_idx, pr.delay_ns, pr.amp_db, pr.nref, pr.ntrans, pr.ndiff, pr.nscat, pr.aoa_az * 57.2958f);
+                    }
+                }
+            } else if (g_rf_left_mode == 1) {
+                if (ImPlot::BeginPlot("##PL1", ImVec2(-1, ph1), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                    ImPlot::SetupAxes("距离(m)", "PL(dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                    if (g_sim) {
+                        const Rx3 *rx = rt3_rx(g_sim);
+                        if (rx && rx->n > 0) {
+                            std::vector<float> dx, py;
+                            int step = std::max(1, rx->n / 400);
+                            for (int i = 0; i < rx->n; i += step)
+                                if (isfinite(rx->pl[i]) && rx->dist[i] > 1.0f) { dx.push_back(rx->dist[i]); py.push_back(rx->pl[i]); }
+                            if (!dx.empty()) {
+                                ImPlotSpec spl; spl.Marker = ImPlotMarker_Circle; spl.MarkerSize = 2.2f; spl.MarkerFillColor = ImVec4(0.13f, 0.83f, 0.93f, 0.7f);
+                                ImPlot::PlotScatter("实测", dx.data(), py.data(), (int)dx.size(), spl);
+                            }
+                        }
+                        float mx[48], my[48];
+                        ModelCtx mc = { g_cfg.freq_ghz, g_cfg.tx.z, g_cfg.rx_h, g_sc.mode };
+                        for (int i = 0; i < 48; i++) { mx[i] = 5.0f + g_sc.size * 1.15f * i / 47.0f; my[i] = model_eval((ModelId)g_model, &mc, mx[i], g_model_los ? 1 : 0); }
+                        ImPlotSpec sm; sm.LineColor = ImVec4(0.06f, 0.80f, 0.56f, 1.0f); sm.LineWeight = 2.0f;
+                        ImPlot::PlotLine("3GPP UMa", mx, my, 48, sm);
+                    }
+                    ImPlot::EndPlot();
+                }
+            } else if (g_rf_left_mode == 2) {
+                if (ImPlot::BeginPlot("##SINR1", ImVec2(-1, ph1), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                    ImPlot::SetupAxes("SINR(dB)", "CDF%", ImPlotAxisFlags_AutoFit, 0);
+                    ImPlot::SetupAxisLimits(ImAxis_Y1, 0, 100, ImPlotCond_Always);
+                    if (!g_sinr_sorted.empty()) {
+                        ImPlotSpec sc; sc.LineColor = ImVec4(0.13f, 0.83f, 0.93f, 1.0f); sc.LineWeight = 2.2f;
+                        ImPlot::PlotLine("SINR CDF", g_sinr_sorted.data(), g_sinr_cdf.data(), (int)g_sinr_sorted.size(), sc);
+                    }
+                    ImPlot::EndPlot();
+                }
+            } else {
+                if (ImPlot::BeginPlot("##TD1", ImVec2(-1, ph1), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                    ImPlot::SetupAxes("样点 n", "幅度", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                    if (g_nr_ok) {
+                        ImPlotSpec si; si.LineColor = ImVec4(0.13f, 0.83f, 0.93f, 0.95f); si.LineWeight = 1.6f;
+                        ImPlot::PlotLine("I(n)", g_nr.td_i, 128, 1.0, 0.0, si);
+                        ImPlotSpec sq; sq.LineColor = ImVec4(0.96f, 0.62f, 0.04f, 0.80f); sq.LineWeight = 1.4f;
+                        ImPlot::PlotLine("Q(n)", g_nr.td_q, 128, 1.0, 0.0, sq);
+                    }
+                    ImPlot::EndPlot();
                 }
             }
+            ImGui::EndChild();
+            ImGui::NextColumn();
 
+            /* 环节 2 */
+            ImGui::BeginChild("##Stage2Card", ImVec2(-1, rf_h), true, ImGuiWindowFlags_NoScrollbar);
+            ImGui::TextColored(ImVec4(0.13f, 0.83f, 0.93f, 1.0f), "环节 2");
+            ImGui::SameLine();
+            const char *rf2m[] = { "宽带 CFR 幅相", "CP 自相关定时峰", "接收功率谱 PSD", "实时多径明细表" };
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 46.0f);
+            ImGui::Combo("##rf2", &g_rf_right_mode, rf2m, 4);
+            ImGui::SameLine(); if (ImGui::SmallButton("公式##f2")) g_formula_stage = 2;
+            draw_formula_line(R"(H(f_k) = \sum_l \alpha_l \, e^{j\phi_l - j2\pi f_k(\tau_l - \tau_0)})");
+            float ph2 = ImGui::GetContentRegionAvail().y;
+            if (g_rf_right_mode == 0) {
+                if (ImPlot::BeginPlot("##CFR2", ImVec2(-1, ph2), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                    ImPlot::SetupAxes("频偏(MHz)", "dB / rad", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                    ImPlotSpec sc1; sc1.LineColor = ImVec4(0.13f, 0.83f, 0.93f, 1.0f); sc1.LineWeight = 2.0f;
+                    ImPlot::PlotLine("|H(f)|", g_cfr_x, g_cfr_mag, 64, sc1);
+                    ImPlotSpec sc2; sc2.LineColor = ImVec4(0.96f, 0.62f, 0.04f, 0.8f); sc2.LineWeight = 1.4f;
+                    ImPlot::PlotLine("∠H(f)", g_cfr_x, g_cfr_phase, 64, sc2);
+                    ImPlot::EndPlot();
+                }
+            } else if (g_rf_right_mode == 1) {
+                if (ImPlot::BeginPlot("##CP2", ImVec2(-1, ph2), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                    ImPlot::SetupAxes("定时偏移 d", "CP相关", ImPlotAxisFlags_AutoFit, 0);
+                    ImPlot::SetupAxisLimits(ImAxis_Y1, 0, 1.1, ImPlotCond_Always);
+                    if (g_nr_ok) {
+                        ImPlotSpec scp; scp.LineColor = ImVec4(0.06f, 0.80f, 0.56f, 1.0f); scp.LineWeight = 2.0f;
+                        ImPlot::PlotLine("CP-Corr", g_nr.cp_corr, 64, 1.0, 0.0, scp);
+                    }
+                    ImPlot::EndPlot();
+                }
+            } else if (g_rf_right_mode == 2) {
+                if (ImPlot::BeginPlot("##PSD2", ImVec2(-1, ph2), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                    ImPlot::SetupAxes("子载波", "PSD(dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                    if (g_nr_ok && g_nr.n_sc_vis > 0) {
+                        ImPlotSpec sps; sps.LineColor = ImVec4(0.66f, 0.33f, 0.97f, 0.95f); sps.LineWeight = 1.8f;
+                        ImPlot::PlotLine("Rx PSD", g_sc_x, g_nr.rx_psd_db, g_nr.n_sc_vis, sps);
+                    }
+                    ImPlot::EndPlot();
+                }
+            } else {
+                if (ImGui::BeginTable("##Ptbl2", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(-1, ph2))) {
+                    ImGui::TableSetupColumn("类型"); ImGui::TableSetupColumn("Δτ"); ImGui::TableSetupColumn("增益"); ImGui::TableSetupColumn("相位"); ImGui::TableSetupColumn("AoA");
+                    ImGui::TableHeadersRow();
+                    int ns = std::min(g_has_probe ? g_probe.n : 0, 32);
+                    for (int i = 0; i < ns; i++) {
+                        const PathRec &pr = g_probe.p[i];
+                        const char *tp = pr.ndiff > 0 ? "绕射" : pr.nscat > 0 ? "散射" : pr.ntrans > 0 ? "穿透" : pr.nref >= 2 ? "2阶反" : pr.nref == 1 ? "1阶反" : "LOS";
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0);
+                        char rlbl[32]; snprintf(rlbl, sizeof(rlbl), "#%d %s##p%d", i, tp, i);
+                        bool sel = (g_sel_path_idx == i);
+                        if (ImGui::Selectable(rlbl, sel, ImGuiSelectableFlags_SpanAllColumns)) {
+                            g_sel_path_idx = sel ? -1 : i;
+                        }
+                        ImGui::TableSetColumnIndex(1); ImGui::Text("+%.0fns", pr.delay_ns - g_probe.tau0_ns);
+                        ImGui::TableSetColumnIndex(2); ImGui::Text("%.1fdB", pr.amp_db);
+                        ImGui::TableSetColumnIndex(3); ImGui::Text("%.1f", pr.phase_rad);
+                        ImGui::TableSetColumnIndex(4); ImGui::Text("%.0f°", pr.aoa_az * 57.2958f);
+                    }
+                    ImGui::EndTable();
+                }
+            }
+            ImGui::EndChild();
+            ImGui::Columns(1);
+        }
+        ImGui::EndChild();
+
+        ImGui::SameLine();
+
+        /* ===== 右栏: 5G NR 融合基带 6 大算法环节实时可视化矩阵 (2列 × 3行) ===== */
+        ImGui::BeginChild("##BasebandMatrix", ImVec2(-1, avail_h), false, ImGuiWindowFlags_NoScrollbar);
+        {
+            float card_h = (avail_h - 10.0f) / 3.0f;
+            ImGui::Columns(2, "##BBGrid", false);
+
+            /* --- 环节 3: ALL RAWCE & 信道估计 --- */
+            ImGui::BeginChild("##Stg3", ImVec2(-1, card_h), true, ImGuiWindowFlags_NoScrollbar);
+            ImGui::TextColored(ImVec4(0.13f, 0.83f, 0.93f, 1.0f), "环节 3 · RAWCE/CE");
+            ImGui::SameLine();
+            const char *ce_it[] = { "Ideal", "LS", "DFT-RAWCE", "LMMSE" };
+            ImGui::SetNextItemWidth(96);
+            if (ImGui::Combo("##ce3", &g_nrcfg.ce_mode, ce_it, 4)) start_nr();
+            ImGui::SameLine();
+            ImGui::TextDisabled("%.1fdB", g_nr_ok ? g_nr.ce_mse_db : 0.0);
+            ImGui::SameLine(); if (ImGui::SmallButton("公式##f3")) g_formula_stage = 3;
+            draw_formula_line(R"(H_{\mathrm{raw}} = y\cdot r^*,\; \mathbf{H}_{\mathrm{DFT}} = \FFT(\mathbf{W}\cdot\IFFT(\mathbf{H}_{\mathrm{LS}})))");
+            ImGui::SameLine(); if (ImGui::SmallButton(g_stg3_view ? "频域|H|" : "时域CIR")) g_stg3_view = !g_stg3_view;
+            if (g_stg3_view == 0) {
+                if (ImPlot::BeginPlot("##P3", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                    ImPlot::SetupAxes("SC", "|H|", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                    if (g_nr_ok && g_nr.n_sc_vis > 0) {
+                        ImPlotSpec s1; s1.LineColor = ImVec4(0.06f, 0.78f, 0.52f, 0.95f); s1.LineWeight = 1.8f;
+                        ImPlot::PlotLine("真值", g_sc_x, g_nr.h_true_mag, g_nr.n_sc_vis, s1);
+                        float probe_x = (float)g_nrcfg.probe_sc;
+                        ImPlot::PlotInfLines("选中SC", &probe_x, 1);
+                        if (g_has_ghost) {
+                            ImPlotSpec sg; sg.LineColor = ImVec4(0.75f, 0.75f, 0.75f, 0.45f); sg.LineWeight = 1.2f;
+                            ImPlot::PlotLine("上帧虚影", g_sc_x, g_ghost_h_mag, g_nr.n_sc_vis, sg);
+                        }
+                        ImPlotSpec s2; s2.LineColor = ImVec4(0.13f, 0.83f, 0.93f, 0.95f); s2.LineWeight = 2.0f;
+                        ImPlot::PlotLine("估计", g_sc_x, g_nr.h_est_mag, g_nr.n_sc_vis, s2);
+                        if (ImPlot::IsPlotHovered() && ImGui::IsMouseClicked(0)) {
+                            int k = (int)round(ImPlot::GetPlotMousePos().x);
+                            int max_sc = std::max(1, g_nrcfg.n_prb * 12) - 1;
+                            g_nrcfg.probe_sc = std::max(0, std::min(max_sc, k));
+                            g_show_sc_probe = true;
+                            start_nr();
+                        }
+                    }
+                    ImPlot::EndPlot();
+                }
+            } else {
+                if (ImPlot::BeginPlot("##P3CIR", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                    ImPlot::SetupAxes("IFFT抽头", "dB", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                    if (g_nr_ok) {
+                        ImPlotSpec scir; scir.LineColor = ImVec4(0.96f, 0.62f, 0.04f, 0.95f); scir.LineWeight = 1.8f; scir.Marker = ImPlotMarker_Circle; scir.MarkerSize = 3.0f; scir.MarkerFillColor = scir.LineColor;
+                        ImPlot::PlotStems("DFT-CIR", g_nr.ce_cir_db, 32, -60.0, 1.0, 0.0, scir);
+                    }
+                    ImPlot::EndPlot();
+                }
+            }
+            ImGui::EndChild();
+            ImGui::NextColumn();
+
+            /* --- 环节 4: Fused NE 色噪声估计与 R_nn 白化 --- */
+            ImGui::BeginChild("##Stg4", ImVec2(-1, card_h), true, ImGuiWindowFlags_NoScrollbar);
+            ImGui::TextColored(ImVec4(0.96f, 0.62f, 0.04f, 1.0f), "环节 4 · Fused NE");
+            ImGui::SameLine();
+            const char *ne_it[] = { "Fused IRC", "传统 MRC" };
+            ImGui::SetNextItemWidth(88);
+            if (ImGui::Combo("##ne4", &g_nrcfg.mrc_en, ne_it, 2)) start_nr();
+            ImGui::SameLine();
+            ImGui::TextDisabled("ρ=%.2f", g_nr_ok ? g_nr.ne_rho_off : 0.0f);
+            ImGui::SameLine(); if (ImGui::SmallButton("公式##f4")) g_formula_stage = 4;
+            draw_formula_line(R"(\mathbf{R}_{nn} = \mathbb{E}[\mathbf{n}\mathbf{n}^H],\; \mathbf{L}\mathbf{L}^H = \mathbf{R}_{nn},\; \mathbf{H}_w = \mathbf{L}^{-1}\mathbf{H})");
+            ImGui::SameLine(); if (ImGui::SmallButton(g_stg4_view ? "RB噪声" : "资源栅格")) g_stg4_view = !g_stg4_view;
+            if (g_stg4_view == 1) {
+                ImVec2 gp0 = ImGui::GetCursorScreenPos();
+                ImVec2 gav = ImGui::GetContentRegionAvail();
+                ImDrawList *gdl = ImGui::GetWindowDrawList();
+                int nrb = std::max(4, std::min(24, g_nr_ok ? g_nr.n_rb_vis : 8));
+                float gw = std::max(4.0f, (gav.x - 13.0f) / 14.0f);
+                float gh = std::max(4.0f, (gav.y - 16.0f) / (float)nrb);
+                for (int s = 0; s < 14; s++) {
+                    for (int r = 0; r < nrb; r++) {
+                        float v = g_nr_ok ? g_nr.grid_pwr[s * 24 + r] : 3.0f;
+                        ImU32 col = (v > 3.5f) ? IM_COL32(244, 63, 94, 210) :
+                                    (v > 2.5f) ? IM_COL32(34, 211, 238, 125) :
+                                    (v > 1.5f) ? IM_COL32(245, 158, 11, 220) : IM_COL32(168, 85, 247, 200);
+                        float x0 = gp0.x + s * (gw + 1.0f), y0 = gp0.y + r * (gh + 1.0f);
+                        gdl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + gw, y0 + gh), col, 1.5f);
+                    }
+                }
+                ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 20.0f);
+                ImGui::TextDisabled("紫:PDCCH  橙:DM-RS  青:数据  红:色噪受扰");
+            } else if (ImPlot::BeginPlot("##P4", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                ImPlot::SetupAxes("RB", "噪声(dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                if (g_nr_ok && g_nr.n_rb_vis > 0) {
+                    std::vector<float> cx, cy, ix, iy;
+                    for (int r = 0; r < g_nr.n_rb_vis; r++) {
+                        if (g_nr.ne_rb_interf[r]) { ix.push_back((float)r); iy.push_back(g_nr.ne_rb_var[r]); }
+                        else                      { cx.push_back((float)r); cy.push_back(g_nr.ne_rb_var[r]); }
+                    }
+                    if (!cx.empty()) {
+                        ImPlotSpec sc; sc.FillColor = ImVec4(0.13f, 0.83f, 0.93f, 0.75f); sc.LineColor = sc.FillColor;
+                        ImPlot::PlotBars("洁净RB", cx.data(), cy.data(), (int)cx.size(), 0.65, sc);
+                    }
+                    if (!ix.empty()) {
+                        ImPlotSpec si; si.FillColor = ImVec4(0.96f, 0.25f, 0.37f, 0.85f); si.LineColor = si.FillColor;
+                        ImPlot::PlotBars("干扰RB", ix.data(), iy.data(), (int)ix.size(), 0.65, si);
+                    }
+                }
+                ImPlot::EndPlot();
+            }
+            ImGui::EndChild();
+            ImGui::NextColumn();
+
+            /* --- 环节 5: CTP / PDS-MIMO 均衡与实测星座 --- */
+            ImGui::BeginChild("##Stg5", ImVec2(-1, card_h), true, ImGuiWindowFlags_NoScrollbar);
+            ImGui::TextColored(ImVec4(0.06f, 0.80f, 0.56f, 1.0f), "环节 5 · MIMO均衡");
+            ImGui::SameLine();
+            const char *mm_it[] = { "ZF", "MMSE", "PDS-RML" };
+            ImGui::SetNextItemWidth(84);
+            if (ImGui::Combo("##mm5", &g_nrcfg.eq_mode, mm_it, 3)) start_nr();
+            ImGui::SameLine();
+            ImGui::TextDisabled("EVM%.0f%%", g_nr_ok ? g_nr.evm_pct : 0.0);
+            ImGui::SameLine(); if (ImGui::SmallButton("公式##f5")) g_formula_stage = 5;
+            draw_formula_line(R"(\mathbf{W} = \left(\mathbf{H}^H \mathbf{R}_{nn}^{-1} \mathbf{H} + \mathbf{I}\right)^{-1} \mathbf{H}^H \mathbf{R}_{nn}^{-1})");
+            ImGui::SameLine();
+            const char *s5b[3] = { "后均衡", "前均衡", "SC信噪" };
+            if (ImGui::SmallButton(s5b[g_stg5_view])) g_stg5_view = (g_stg5_view + 1) % 3;
+            if (g_stg5_view == 1) {
+                if (ImPlot::BeginPlot("##P5PRE", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_Equal | ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                    ImPlot::SetupAxes("I(前)", "Q(前)");
+                    ImPlot::SetupAxisLimits(ImAxis_X1, -2.5, 2.5, ImPlotCond_Once);
+                    ImPlot::SetupAxisLimits(ImAxis_Y1, -2.5, 2.5, ImPlotCond_Once);
+                    if (g_nr_ok) {
+                        ImPlotSpec sp_pre; sp_pre.Marker = ImPlotMarker_Circle; sp_pre.MarkerSize = 2.8f; sp_pre.MarkerFillColor = ImVec4(0.96f, 0.62f, 0.04f, 0.85f); sp_pre.MarkerLineColor = sp_pre.MarkerFillColor;
+                        ImPlot::PlotScatter("均衡前", g_nr.pre_eq_i, g_nr.pre_eq_q, 128, sp_pre);
+                    }
+                    ImPlot::EndPlot();
+                }
+            } else if (g_stg5_view == 2) {
+                if (ImPlot::BeginPlot("##P5SINR", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                    ImPlot::SetupAxes("SC", "SINR(dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                    if (g_nr_ok && g_nr.n_sc_vis > 0) {
+                        ImPlotSpec ssn; ssn.LineColor = ImVec4(0.06f, 0.80f, 0.56f, 1.0f); ssn.LineWeight = 2.0f;
+                        ImPlot::PlotLine("SC SINR", g_sc_x, g_nr.sc_sinr_db, g_nr.n_sc_vis, ssn);
+                    }
+                    ImPlot::EndPlot();
+                }
+            } else if (ImPlot::BeginPlot("##P5", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_Equal | ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                ImPlot::SetupAxes("I", "Q");
+                ImPlot::SetupAxisLimits(ImAxis_X1, -1.6, 1.6, ImPlotCond_Once);
+                ImPlot::SetupAxisLimits(ImAxis_Y1, -1.6, 1.6, ImPlotCond_Once);
+                if (g_nr_ok && g_nr.n_const > 0) {
+                    std::vector<float> ok_i, ok_q, er_i, er_q;
+                    for (int k = 0; k < g_nr.n_const; k++) {
+                        if (g_nr.const_err[k]) { er_i.push_back(g_nr.const_i[k]); er_q.push_back(g_nr.const_q[k]); }
+                        else                   { ok_i.push_back(g_nr.const_i[k]); ok_q.push_back(g_nr.const_q[k]); }
+                    }
+                    if (!ok_i.empty()) {
+                        ImPlotSpec sp_ok; sp_ok.Marker = ImPlotMarker_Circle; sp_ok.MarkerSize = 2.8f; sp_ok.MarkerFillColor = ImVec4(0.06f, 0.80f, 0.56f, 0.90f); sp_ok.MarkerLineColor = sp_ok.MarkerFillColor;
+                        ImPlot::PlotScatter("正确", ok_i.data(), ok_q.data(), (int)ok_i.size(), sp_ok);
+                    }
+                    if (!er_i.empty()) {
+                        ImPlotSpec sp_er; sp_er.Marker = ImPlotMarker_Circle; sp_er.MarkerSize = 3.2f; sp_er.MarkerFillColor = ImVec4(0.96f, 0.25f, 0.37f, 0.95f); sp_er.MarkerLineColor = sp_er.MarkerFillColor;
+                        ImPlot::PlotScatter("误码", er_i.data(), er_q.data(), (int)er_i.size(), sp_er);
+                    }
+                    if (g_show_const_grid) {
+                        float zero = 0.0f;
+                        ImPlot::PlotInfLines("##gx0", &zero, 1);
+                        ImPlotSpec hspec; hspec.Flags = ImPlotInfLinesFlags_Horizontal; ImPlot::PlotInfLines("##gy0", &zero, 1, hspec);
+                        if (g_nr.qm >= 4) {
+                            float b16[2] = { -0.6324555f, 0.6324555f };
+                            ImPlot::PlotInfLines("##gx16", b16, 2);
+                            ImPlot::PlotInfLines("##gy16", b16, 2, hspec);
+                        }
+                        if (g_nrcfg.eq_mode == MIMO_ALG_RML) {
+                            float rx[37], ry[37];
+                            for (int i = 0; i <= 36; i++) { float a = (float)i * 6.2831853f / 36.0f; rx[i] = 0.707f + 0.35f * cosf(a); ry[i] = 0.707f + 0.35f * sinf(a); }
+                            ImPlot::PlotLine("RML半径", rx, ry, 37);
+                        }
+                    }
+                }
+                ImPlot::EndPlot();
+            }
+            ImGui::EndChild();
+            ImGui::NextColumn();
+
+            /* --- 环节 6: 软解调与定点 LLR 量化分布 --- */
+            ImGui::BeginChild("##Stg6", ImVec2(-1, card_h), true, ImGuiWindowFlags_NoScrollbar);
+            ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.97f, 1.0f), "环节 6 · 定点LLR");
+            ImGui::SameLine();
+            const char *q_it[] = { "Float", "Q8", "Q6", "Q4" };
+            int qi = (g_nrcfg.ldpc_q_bits == 0) ? 0 : (g_nrcfg.ldpc_q_bits == 8 ? 1 : (g_nrcfg.ldpc_q_bits == 6 ? 2 : 3));
+            ImGui::SetNextItemWidth(72);
+            if (ImGui::Combo("##q6", &qi, q_it, 4)) { int qm[4] = { 0, 8, 6, 4 }; g_nrcfg.ldpc_q_bits = qm[qi]; start_nr(); }
+            ImGui::SameLine();
+            ImGui::TextDisabled("截%.0f%%", g_nr_ok ? g_nr.llr_clip_pct : 0.0f);
+            ImGui::SameLine(); if (ImGui::SmallButton("公式##f6")) g_formula_stage = 6;
+            draw_formula_line(R"(\mathrm{LLR}_Q = \clip\left(\round(\mathrm{LLR}\cdot 2^f),\; \pm(2^{B-1}-1)\right))");
+            if (ImPlot::BeginPlot("##P6", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                ImPlot::SetupAxes("LLR", "计数", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                if (g_nr_ok) {
+                    float ly[24]; for (int i = 0; i < 24; i++) ly[i] = (float)g_nr.llr_hist_y[i];
+                    ImPlotSpec sb; sb.FillColor = (g_nrcfg.ldpc_q_bits == 4) ? ImVec4(0.96f, 0.25f, 0.37f, 0.80f) : ImVec4(0.13f, 0.83f, 0.93f, 0.78f); sb.LineColor = sb.FillColor;
+                    ImPlot::PlotBars("LLR", g_nr.llr_hist_x, ly, 24, 1.15, sb);
+                }
+                ImPlot::EndPlot();
+            }
+            ImGui::EndChild();
+            ImGui::NextColumn();
+
+            /* --- 环节 7: HARQ-IR 合并与 LDPC 迭代收敛 --- */
+            ImGui::BeginChild("##Stg7", ImVec2(-1, card_h), true, ImGuiWindowFlags_NoScrollbar);
+            ImGui::TextColored(ImVec4(0.06f, 0.80f, 0.56f, 1.0f), "环节 7 · LDPC/HARQ");
+            ImGui::SameLine();
+            const char *hq_it[] = { "无", "CC", "IR" };
+            ImGui::SetNextItemWidth(58);
+            if (ImGui::Combo("##hq7", &g_nrcfg.harq_mode, hq_it, 3)) {
+                g_nrcfg.max_retx = (g_nrcfg.harq_mode == NR_HARQ_NONE) ? 1 : 4;
+                start_nr();
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("BG%d %d次", g_nr_ok ? g_nr.bg : 2, g_nr_ok ? g_nr.tx_used : 1);
+            ImGui::SameLine(); if (ImGui::SmallButton(g_ldpc_play ? "停##lp" : "步进##lp")) { g_ldpc_play = !g_ldpc_play; g_ldpc_step = 1; }
+            ImGui::SameLine(); if (ImGui::SmallButton("公式##f7")) g_formula_stage = 7;
+            if (g_ldpc_play && g_nr.conv_n > 0) {
+                g_ldpc_timer += ImGui::GetIO().DeltaTime;
+                if (g_ldpc_timer > 0.28f) { g_ldpc_timer = 0.0f; g_ldpc_step = (g_ldpc_step % g_nr.conv_n) + 1; }
+            }
+            draw_formula_line(R"(\mathrm{LLR} \leftarrow \mathrm{LLR} + \mathrm{LLR}_{\mathrm{rx}},\; m_{c\to v} = \sgn\cdot\max(0, \min|q|-\beta))");
+            if (ImPlot::BeginPlot("##P7", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
+                ImPlot::SetupAxes("迭代", "伴随式", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                if (g_nr_ok && g_nr.conv_n > 0) {
+                    int show_n = g_ldpc_play ? std::min(g_nr.conv_n, std::max(1, g_ldpc_step)) : g_nr.conv_n;
+                    float ix[32], iy[32];
+                    for (int i = 0; i < show_n; i++) { ix[i] = (float)(i + 1); iy[i] = (float)g_nr.conv_wts[i]; }
+                    ImVec4 col = g_nr.crc_ok ? ImVec4(0.06f, 0.80f, 0.56f, 1.0f) : ImVec4(0.96f, 0.25f, 0.37f, 1.0f);
+                    ImPlotSpec scv; scv.LineColor = col; scv.LineWeight = 2.0f; scv.Marker = ImPlotMarker_Circle; scv.MarkerSize = 3.5f; scv.MarkerFillColor = col;
+                    ImPlot::PlotLine(g_nr.crc_ok ? "CRC通" : "CRC败", ix, iy, show_n, scv);
+                }
+                ImPlot::EndPlot();
+            }
+            ImGui::EndChild();
+            ImGui::NextColumn();
+
+            /* --- 环节 8: PDCCH 盲检与 Non-ovlp CCE 去重可视化 --- */
+            ImGui::BeginChild("##Stg8", ImVec2(-1, card_h), true, ImGuiWindowFlags_NoScrollbar);
+            ImGui::TextColored(ImVec4(0.66f, 0.33f, 0.97f, 1.0f), "环节 8 · PDCCH盲检");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(76);
+            if (ImGui::DragInt("##rnti8", &g_pdcch_rnti, 1, 1, 4095, "RNTI:%d")) compute_pdcch_live();
+            ImGui::SameLine(); if (ImGui::SmallButton("公式##f8")) g_formula_stage = 8;
+            draw_formula_line(R"(Y_p = (39827\,Y_{p-1}) \bmod 65537,\; \mathrm{CR}_{\mathrm{eq}} = \frac{K}{2^{\log_2 \mathrm{AL}}})");
+            ImGui::Text("Yp=%d | 省%dCCE | ET:%s | CRC24C:%s | IBC=%d", g_pdcch_yp, g_pdcch_saved, g_nr.pdcch_et_triggered ? "早停" : "全译", g_nr.pdcch_crc_ok ? "OK" : "FAIL", g_nr.pdcch_fa_ibc);
+            ImGui::TextDisabled("CORESET 48-CCE (青:占用  绿:Non-ovlp复用命中)");
+
+            /* 绘制 48-CCE 物理资源占用矩阵 (12列 × 4行) */
+            ImVec2 p0 = ImGui::GetCursorScreenPos();
+            ImVec2 av = ImGui::GetContentRegionAvail();
             ImDrawList *dl = ImGui::GetWindowDrawList();
-            /* 将 3D TX 与 RX (UE) 世界坐标投影到视口平面，绘制高对比度悬浮标签 */
-            {
-                M4 vp_mat = render_viewproj(vw, vh, &g_cam);
-                auto project_3d = [&](V3 pt, ImVec2 *out_p) -> bool {
-                    float cx = vp_mat.m[0]*pt.x + vp_mat.m[4]*pt.y + vp_mat.m[8]*pt.z  + vp_mat.m[12];
-                    float cy = vp_mat.m[1]*pt.x + vp_mat.m[5]*pt.y + vp_mat.m[9]*pt.z  + vp_mat.m[13];
-                    float cw = vp_mat.m[3]*pt.x + vp_mat.m[7]*pt.y + vp_mat.m[11]*pt.z + vp_mat.m[15];
-                    if (cw <= 0.1f) return false;
-                    float ndcx = cx / cw, ndcy = cy / cw;
-                    if (ndcx < -1.05f || ndcx > 1.05f || ndcy < -1.05f || ndcy > 1.05f) return false;
-                    out_p->x = vpos.x + (ndcx * 0.5f + 0.5f) * (float)vw;
-                    out_p->y = vpos.y + (0.5f - ndcy * 0.5f) * (float)vh;
-                    return true;
-                };
-                ImVec2 ptx, prx;
-                if (project_3d(g_cfg.tx, &ptx)) {
-                    char tlbl[64];
-                    snprintf(tlbl, sizeof(tlbl), "TX·gNB (%.0f,%.0f,%.0f)m", g_cfg.tx.x, g_cfg.tx.y, g_cfg.tx.z);
-                    ImVec2 ts = ImGui::CalcTextSize(tlbl);
-                    ImVec2 b0(ptx.x - ts.x * 0.5f - S(7), ptx.y - S(34) - ts.y);
-                    ImVec2 b1(ptx.x + ts.x * 0.5f + S(7), ptx.y - S(26));
-                    dl->AddLine(ptx, ImVec2(ptx.x, b1.y), IM_COL32(255, 165, 50, 220), 1.6f);
-                    dl->AddCircleFilled(ptx, S(4.5f), IM_COL32(255, 165, 50, 255));
-                    dl->AddRectFilled(b0, b1, IM_COL32(24, 14, 6, 225), S(5.0f));
-                    dl->AddRect(b0, b1, IM_COL32(255, 165, 50, 240), S(5.0f), 0, 1.4f);
-                    dl->AddText(ImVec2(b0.x + S(7), b0.y + S(3.5f)), IM_COL32(255, 205, 110, 255), tlbl);
-                }
-                if (project_3d(rx_mk, &prx)) {
-                    char rlbl[80];
-                    snprintf(rlbl, sizeof(rlbl), "RX·UE (%.0f,%.0f,%.1f)m | %.1fdBm %s",
-                             rx_mk.x, rx_mk.y, rx_mk.z,
-                             (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0,
-                             (g_has_probe && g_cst.has_los) ? "LOS" : "NLOS");
-                    ImVec2 ts = ImGui::CalcTextSize(rlbl);
-                    ImVec2 b0(prx.x - ts.x * 0.5f - S(7), prx.y - S(36) - ts.y);
-                    ImVec2 b1(prx.x + ts.x * 0.5f + S(7), prx.y - S(28));
-                    float pulse = S(7.0f) + S(5.0f) * (0.5f + 0.5f * sinf(g_time * 4.5f));
-                    dl->AddCircle(prx, pulse, IM_COL32(30, 245, 185, 190), 24, 1.8f);
-                    dl->AddCircleFilled(prx, S(4.5f), IM_COL32(30, 245, 185, 255));
-                    dl->AddLine(prx, ImVec2(prx.x, b1.y), IM_COL32(30, 245, 185, 220), 1.6f);
-                    dl->AddRectFilled(b0, b1, IM_COL32(6, 24, 22, 230), S(5.0f));
-                    dl->AddRect(b0, b1, IM_COL32(30, 245, 185, 245), S(5.0f), 0, 1.5f);
-                    dl->AddText(ImVec2(b0.x + S(7), b0.y + S(3.5f)), IM_COL32(120, 255, 215, 255), rlbl);
-                }
-                /* 标注 TX->RX 关键多径路径 (前 6 条最强路径 + 当前选中路径) */
-                if (g_show_path_lbl && g_has_probe && g_probe.n > 0) {
-                    int order[EM3D_MAX_PATHS];
-                    int np_all = g_probe.n;
-                    for (int i = 0; i < np_all; i++) order[i] = i;
-                    /* 按接收功率降序取最强的 6 条路径做标注 */
-                    int n_pick = std::min(np_all, 6);
-                    for (int i = 0; i < n_pick; i++) {
-                        int best = i;
-                        for (int j = i + 1; j < np_all; j++)
-                            if (g_probe.p[order[j]].amp_db > g_probe.p[order[best]].amp_db) best = j;
-                        std::swap(order[i], order[best]);
-                    }
-                    bool sel_included = false;
-                    for (int i = 0; i < n_pick; i++) if (order[i] == g_sel_path_idx) sel_included = true;
-                    if (!sel_included && g_sel_path_idx >= 0 && g_sel_path_idx < np_all && n_pick < EM3D_MAX_PATHS) {
-                        order[n_pick++] = g_sel_path_idx;
-                    }
-                    ImVec2 placed[16];
-                    int n_placed = 0;
-                    for (int k = 0; k < n_pick; k++) {
-                        int idx = order[k];
-                        const PathRec &pr = g_probe.p[idx];
-                        if (pr.npts < 2) continue;
-                        /* 选交互点(若有)或线段中点作为标注锚点 */
-                        V3 anchor = (pr.npts >= 3) ? pr.pts[pr.npts / 2]
-                                                   : ml(ad(pr.pts[0], pr.pts[1]), 0.5f);
-                        ImVec2 sp2;
-                        if (!project_3d(anchor, &sp2)) continue;
-                        /* 简单防重叠偏移 */
-                        for (int q = 0; q < n_placed; q++) {
-                            if (fabsf(sp2.x - placed[q].x) < S(95.0f) && fabsf(sp2.y - placed[q].y) < S(20.0f))
-                                sp2.y -= S(21.0f);
-                        }
-                        if (n_placed < 16) placed[n_placed++] = sp2;
-                        bool is_sel = (idx == g_sel_path_idx);
-                        const char *mtype = (pr.ndiff > 0) ? "绕射"
-                                          : (pr.nscat > 0) ? "散射"
-                                          : (pr.ntrans > 0) ? "透射"
-                                          : (pr.nref == 0) ? "LOS"
-                                          : (pr.nref == 1) ? "1反" : "2反";
-                        ImU32 pcol = is_sel ? IM_COL32(255, 240, 60, 255)
-                                   : (pr.ndiff > 0) ? IM_COL32(195, 110, 255, 245)
-                                   : (pr.nscat > 0) ? IM_COL32(245, 90, 170, 245)
-                                   : (pr.ntrans > 0) ? IM_COL32(60, 205, 255, 245)
-                                   : (pr.nref == 0) ? IM_COL32(30, 245, 150, 245)
-                                   : (pr.nref == 1) ? IM_COL32(255, 185, 35, 245)
-                                                    : IM_COL32(255, 100, 50, 245);
-                        char plbl[64];
-                        snprintf(plbl, sizeof(plbl), "#%d %s %.0fns %.0fdBm", idx, mtype, pr.delay_ns, g_probe.tx_dbm + pr.amp_db);
-                        ImVec2 ts = ImGui::CalcTextSize(plbl);
-                        ImVec2 r0(sp2.x - ts.x * 0.5f - S(5), sp2.y - ts.y * 0.5f - S(2.5f));
-                        ImVec2 r1(sp2.x + ts.x * 0.5f + S(5), sp2.y + ts.y * 0.5f + S(2.5f));
-                        dl->AddCircleFilled(sp2, S(3.0f), pcol);
-                        dl->AddRectFilled(r0, r1, is_sel ? IM_COL32(38, 34, 8, 238) : IM_COL32(10, 15, 26, 215), S(4.0f));
-                        dl->AddRect(r0, r1, pcol, S(4.0f), 0, is_sel ? 1.8f : 1.0f);
-                        dl->AddText(ImVec2(r0.x + S(5), r0.y + S(2.5f)), pcol, plbl);
-                    }
-                }
+            float cw = std::max(12.0f, (av.x - 11.0f * 3.0f) / 12.0f);
+            float ch = std::max(14.0f, (av.y - 3.0f * 3.0f - 4.0f) / 4.0f);
+            for (int i = 0; i < 48; i++) {
+                int col = i % 12, row = i / 12;
+                float x0 = p0.x + col * (cw + 3.0f), y0 = p0.y + row * (ch + 3.0f);
+                int hits = g_pdcch_cce_hits[i];
+                ImU32 fill = hits > 1 ? IM_COL32(16, 185, 129, 175) :
+                             hits == 1 ? IM_COL32(34, 211, 238, 130) : IM_COL32(28, 38, 56, 200);
+                ImU32 bord = hits > 1 ? IM_COL32(52, 211, 153, 255) :
+                             hits == 1 ? IM_COL32(56, 224, 248, 220) : IM_COL32(52, 66, 92, 180);
+                dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + cw, y0 + ch), fill, 3.0f);
+                dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + cw, y0 + ch), bord, 3.0f);
+                char lbl[8];
+                snprintf(lbl, sizeof(lbl), hits > 1 ? "%d*" : "%d", i);
+                dl->AddText(ImVec2(x0 + 3, y0 + 2), IM_COL32(238, 244, 252, 235), lbl);
             }
-            /* 右下角多径颜色图例 */
-            if (g_view.show_rays) {
-                const char *leg = "●LOS(绿)  ●1反(金)  ●2反(橙)  ●透射(青)  ●绕射(紫)  ●散射(粉)";
-                ImVec2 lsz = ImGui::CalcTextSize(leg);
-                ImVec2 lb0(vpos.x + (float)vw - lsz.x - S(22), vpos.y + (float)vh - S(16) - lsz.y);
-                ImVec2 lb1(vpos.x + (float)vw - S(8), vpos.y + (float)vh - S(6));
-                dl->AddRectFilled(lb0, lb1, IM_COL32(8, 13, 24, 210), S(5.0f));
-                dl->AddText(ImVec2(lb0.x + S(7), lb0.y + S(2.5f)), IM_COL32(215, 230, 248, 245), leg);
-            }
+            ImGui::EndChild();
 
-            char hud[192];
-            snprintf(hud, sizeof(hud), "● TX:(%.0f,%.0f,%.0f)m   ● RX:(%.0f,%.0f,%.1f)m   |   %d栋 %d面   |   %d径 %.1fdBm",
-                     g_cfg.tx.x, g_cfg.tx.y, g_cfg.tx.z,
-                     rx_mk.x, rx_mk.y, rx_mk.z,
-                     g_sc.nbld, g_sc.ntri, g_has_probe ? g_probe.n : 0,
-                     (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0);
-            ImVec2 hsz = ImGui::CalcTextSize(hud);
-            dl->AddRectFilled(ImVec2(vpos.x + S(8), vpos.y + S(8)), ImVec2(vpos.x + S(22) + hsz.x, vpos.y + S(16) + hsz.y), IM_COL32(8, 13, 24, 215), S(6.0f));
-            dl->AddRect(ImVec2(vpos.x + S(8), vpos.y + S(8)), ImVec2(vpos.x + S(22) + hsz.x, vpos.y + S(16) + hsz.y), IM_COL32(45, 85, 130, 170), S(6.0f));
-            dl->AddText(ImVec2(vpos.x + S(15), vpos.y + S(12)), IM_COL32(75, 225, 250, 255), hud);
-
-            const char *hint = "左键旋转 · 右键平移 · 滚轮缩放 · Ctrl+左键放TX(橙) · Shift+左键放RX(青)";
-            ImVec2 hnt = ImGui::CalcTextSize(hint);
-            dl->AddRectFilled(ImVec2(vpos.x + S(8), vpos.y + (float)vh - S(16) - hnt.y), ImVec2(vpos.x + S(22) + hnt.x, vpos.y + (float)vh - S(6)), IM_COL32(8, 13, 24, 205), S(5.0f));
-            dl->AddText(ImVec2(vpos.x + S(15), vpos.y + (float)vh - S(11) - hnt.y), IM_COL32(215, 232, 248, 255), hint);
+            ImGui::Columns(1);
         }
         ImGui::EndChild();
 
-        /* 底部: 环节 1 (电磁多径/PL/SINR) & 环节 2 (宽带 CFR / 路径明细) */
-        float rf_h = ImGui::GetContentRegionAvail().y;
-        ImGui::Columns(2, "##RFStages", false);
-
-        /* 环节 1 */
-        ImGui::BeginChild("##Stage1Card", ImVec2(-1, rf_h), true, ImGuiWindowFlags_NoScrollbar);
-        ImGui::TextColored(ImVec4(0.13f, 0.83f, 0.93f, 1.0f), "环节 1");
-        ImGui::SameLine();
-        const char *rf1m[] = { "多径 CIR (PDP)", "路径损耗 PL 对照", "多站 SINR CDF", "时域 OFDM I/Q 波形" };
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 46.0f);
-        ImGui::Combo("##rf1", &g_rf_left_mode, rf1m, 4);
-        ImGui::SameLine(); if (ImGui::SmallButton("公式##f1")) g_formula_stage = 1;
-        draw_formula_line(R"(\mathrm{PL} = 20\log_{10}\left(\frac{4\pi d}{\lambda}\right),\; B_c \approx \frac{1}{5\tau_{\mathrm{rms}}})");
-        float ph1 = ImGui::GetContentRegionAvail().y;
-        if (g_rf_left_mode == 0) {
-            if (ImPlot::BeginPlot("##CIR1", ImVec2(-1, ph1), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-                ImPlot::SetupAxes("时延(ns)", "dBm", ImPlotAxisFlags_AutoFit, 0);
-                ImPlot::SetupAxisLimits(ImAxis_Y1, -130, -35, ImPlotCond_Once);
-                if (g_cir_n > 0) {
-                    ImPlotSpec sp; sp.LineColor = ImVec4(0.13f, 0.83f, 0.93f, 0.95f); sp.LineWeight = 2.0f; sp.Marker = ImPlotMarker_Circle; sp.MarkerSize = 3.5f; sp.MarkerFillColor = sp.LineColor;
-                    ImPlot::PlotStems("PDP", g_cir_tau, g_cir_pdb, g_cir_n, -130.0, sp);
-                    if (g_sel_path_idx >= 0 && g_sel_path_idx < g_cir_n) {
-                        ImPlotSpec sh; sh.LineColor = ImVec4(1.0f, 0.85f, 0.15f, 1.0f); sh.LineWeight = 3.5f; sh.Marker = ImPlotMarker_Diamond; sh.MarkerSize = 6.0f; sh.MarkerFillColor = sh.LineColor;
-                        ImPlot::PlotStems("选中径", &g_cir_tau[g_sel_path_idx], &g_cir_pdb[g_sel_path_idx], 1, -130.0, sh);
-                    }
-                    if (ImPlot::IsPlotHovered() && ImGui::IsMouseClicked(0)) {
-                        double mx = ImPlot::GetPlotMousePos().x;
-                        int best = 0; double bd = 1e9;
-                        for (int i = 0; i < g_cir_n; i++) {
-                            double d = fabs((double)g_cir_tau[i] - mx);
-                            if (d < bd) { bd = d; best = i; }
-                        }
-                        g_sel_path_idx = best;
-                    }
-                }
-                ImPlot::EndPlot();
-                if (g_sel_path_idx >= 0 && g_has_probe && g_sel_path_idx < g_probe.n) {
-                    const PathRec &pr = g_probe.p[g_sel_path_idx];
-                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.25f, 1.0f),
-                                       "选中径#%d: τ=%.1fns | %.1fdB | 反%d/透%d/绕%d/散%d | AoA=%.0f°",
-                                       g_sel_path_idx, pr.delay_ns, pr.amp_db, pr.nref, pr.ntrans, pr.ndiff, pr.nscat, pr.aoa_az * 57.2958f);
-                }
-            }
-        } else if (g_rf_left_mode == 1) {
-            if (ImPlot::BeginPlot("##PL1", ImVec2(-1, ph1), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-                ImPlot::SetupAxes("距离(m)", "PL(dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-                if (g_sim) {
-                    const Rx3 *rx = rt3_rx(g_sim);
-                    if (rx && rx->n > 0) {
-                        std::vector<float> dx, py;
-                        int step = std::max(1, rx->n / 400);
-                        for (int i = 0; i < rx->n; i += step)
-                            if (isfinite(rx->pl[i]) && rx->dist[i] > 1.0f) { dx.push_back(rx->dist[i]); py.push_back(rx->pl[i]); }
-                        if (!dx.empty()) {
-                            ImPlotSpec spl; spl.Marker = ImPlotMarker_Circle; spl.MarkerSize = 2.2f; spl.MarkerFillColor = ImVec4(0.13f, 0.83f, 0.93f, 0.7f);
-                            ImPlot::PlotScatter("实测", dx.data(), py.data(), (int)dx.size(), spl);
-                        }
-                    }
-                    float mx[48], my[48];
-                    ModelCtx mc = { g_cfg.freq_ghz, g_cfg.tx.z, g_cfg.rx_h, g_sc.mode };
-                    for (int i = 0; i < 48; i++) { mx[i] = 5.0f + g_sc.size * 1.15f * i / 47.0f; my[i] = model_eval((ModelId)g_model, &mc, mx[i], g_model_los ? 1 : 0); }
-                    ImPlotSpec sm; sm.LineColor = ImVec4(0.06f, 0.80f, 0.56f, 1.0f); sm.LineWeight = 2.0f;
-                    ImPlot::PlotLine("3GPP UMa", mx, my, 48, sm);
-                }
-                ImPlot::EndPlot();
-            }
-        } else if (g_rf_left_mode == 2) {
-            if (ImPlot::BeginPlot("##SINR1", ImVec2(-1, ph1), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-                ImPlot::SetupAxes("SINR(dB)", "CDF%", ImPlotAxisFlags_AutoFit, 0);
-                ImPlot::SetupAxisLimits(ImAxis_Y1, 0, 100, ImPlotCond_Always);
-                if (!g_sinr_sorted.empty()) {
-                    ImPlotSpec sc; sc.LineColor = ImVec4(0.13f, 0.83f, 0.93f, 1.0f); sc.LineWeight = 2.2f;
-                    ImPlot::PlotLine("SINR CDF", g_sinr_sorted.data(), g_sinr_cdf.data(), (int)g_sinr_sorted.size(), sc);
-                }
-                ImPlot::EndPlot();
-            }
-        } else {
-            if (ImPlot::BeginPlot("##TD1", ImVec2(-1, ph1), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-                ImPlot::SetupAxes("样点 n", "幅度", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-                if (g_nr_ok) {
-                    ImPlotSpec si; si.LineColor = ImVec4(0.13f, 0.83f, 0.93f, 0.95f); si.LineWeight = 1.6f;
-                    ImPlot::PlotLine("I(n)", g_nr.td_i, 128, 1.0, 0.0, si);
-                    ImPlotSpec sq; sq.LineColor = ImVec4(0.96f, 0.62f, 0.04f, 0.80f); sq.LineWeight = 1.4f;
-                    ImPlot::PlotLine("Q(n)", g_nr.td_q, 128, 1.0, 0.0, sq);
-                }
-                ImPlot::EndPlot();
-            }
-        }
-        ImGui::EndChild();
-        ImGui::NextColumn();
-
-        /* 环节 2 */
-        ImGui::BeginChild("##Stage2Card", ImVec2(-1, rf_h), true, ImGuiWindowFlags_NoScrollbar);
-        ImGui::TextColored(ImVec4(0.13f, 0.83f, 0.93f, 1.0f), "环节 2");
-        ImGui::SameLine();
-        const char *rf2m[] = { "宽带 CFR 幅相", "CP 自相关定时峰", "接收功率谱 PSD", "实时多径明细表" };
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 46.0f);
-        ImGui::Combo("##rf2", &g_rf_right_mode, rf2m, 4);
-        ImGui::SameLine(); if (ImGui::SmallButton("公式##f2")) g_formula_stage = 2;
-        draw_formula_line(R"(H(f_k) = \sum_l \alpha_l \, e^{j\phi_l - j2\pi f_k(\tau_l - \tau_0)})");
-        float ph2 = ImGui::GetContentRegionAvail().y;
-        if (g_rf_right_mode == 0) {
-            if (ImPlot::BeginPlot("##CFR2", ImVec2(-1, ph2), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-                ImPlot::SetupAxes("频偏(MHz)", "dB / rad", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-                ImPlotSpec sc1; sc1.LineColor = ImVec4(0.13f, 0.83f, 0.93f, 1.0f); sc1.LineWeight = 2.0f;
-                ImPlot::PlotLine("|H(f)|", g_cfr_x, g_cfr_mag, 64, sc1);
-                ImPlotSpec sc2; sc2.LineColor = ImVec4(0.96f, 0.62f, 0.04f, 0.8f); sc2.LineWeight = 1.4f;
-                ImPlot::PlotLine("∠H(f)", g_cfr_x, g_cfr_phase, 64, sc2);
-                ImPlot::EndPlot();
-            }
-        } else if (g_rf_right_mode == 1) {
-            if (ImPlot::BeginPlot("##CP2", ImVec2(-1, ph2), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-                ImPlot::SetupAxes("定时偏移 d", "CP相关", ImPlotAxisFlags_AutoFit, 0);
-                ImPlot::SetupAxisLimits(ImAxis_Y1, 0, 1.1, ImPlotCond_Always);
-                if (g_nr_ok) {
-                    ImPlotSpec scp; scp.LineColor = ImVec4(0.06f, 0.80f, 0.56f, 1.0f); scp.LineWeight = 2.0f;
-                    ImPlot::PlotLine("CP-Corr", g_nr.cp_corr, 64, 1.0, 0.0, scp);
-                }
-                ImPlot::EndPlot();
-            }
-        } else if (g_rf_right_mode == 2) {
-            if (ImPlot::BeginPlot("##PSD2", ImVec2(-1, ph2), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-                ImPlot::SetupAxes("子载波", "PSD(dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-                if (g_nr_ok && g_nr.n_sc_vis > 0) {
-                    ImPlotSpec sps; sps.LineColor = ImVec4(0.66f, 0.33f, 0.97f, 0.95f); sps.LineWeight = 1.8f;
-                    ImPlot::PlotLine("Rx PSD", g_sc_x, g_nr.rx_psd_db, g_nr.n_sc_vis, sps);
-                }
-                ImPlot::EndPlot();
-            }
-        } else {
-            if (ImGui::BeginTable("##Ptbl2", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(-1, ph2))) {
-                ImGui::TableSetupColumn("类型"); ImGui::TableSetupColumn("Δτ"); ImGui::TableSetupColumn("增益"); ImGui::TableSetupColumn("相位"); ImGui::TableSetupColumn("AoA");
-                ImGui::TableHeadersRow();
-                int ns = std::min(g_has_probe ? g_probe.n : 0, 32);
-                for (int i = 0; i < ns; i++) {
-                    const PathRec &pr = g_probe.p[i];
-                    const char *tp = pr.ndiff > 0 ? "绕射" : pr.nscat > 0 ? "散射" : pr.ntrans > 0 ? "穿透" : pr.nref >= 2 ? "2阶反" : pr.nref == 1 ? "1阶反" : "LOS";
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    char rlbl[32]; snprintf(rlbl, sizeof(rlbl), "#%d %s##p%d", i, tp, i);
-                    bool sel = (g_sel_path_idx == i);
-                    if (ImGui::Selectable(rlbl, sel, ImGuiSelectableFlags_SpanAllColumns)) {
-                        g_sel_path_idx = sel ? -1 : i;
-                    }
-                    ImGui::TableSetColumnIndex(1); ImGui::Text("+%.0fns", pr.delay_ns - g_probe.tau0_ns);
-                    ImGui::TableSetColumnIndex(2); ImGui::Text("%.1fdB", pr.amp_db);
-                    ImGui::TableSetColumnIndex(3); ImGui::Text("%.1f", pr.phase_rad);
-                    ImGui::TableSetColumnIndex(4); ImGui::Text("%.0f°", pr.aoa_az * 57.2958f);
-                }
-                ImGui::EndTable();
-            }
-        }
-        ImGui::EndChild();
-        ImGui::Columns(1);
     }
-    ImGui::EndChild();
-
-    ImGui::SameLine();
-
-    /* ===== 右栏: 5G NR 融合基带 6 大算法环节实时可视化矩阵 (2列 × 3行) ===== */
-    ImGui::BeginChild("##BasebandMatrix", ImVec2(-1, avail_h), false, ImGuiWindowFlags_NoScrollbar);
-    {
-        float card_h = (avail_h - 10.0f) / 3.0f;
-        ImGui::Columns(2, "##BBGrid", false);
-
-        /* --- 环节 3: ALL RAWCE & 信道估计 --- */
-        ImGui::BeginChild("##Stg3", ImVec2(-1, card_h), true, ImGuiWindowFlags_NoScrollbar);
-        ImGui::TextColored(ImVec4(0.13f, 0.83f, 0.93f, 1.0f), "环节 3 · RAWCE/CE");
-        ImGui::SameLine();
-        const char *ce_it[] = { "Ideal", "LS", "DFT-RAWCE", "LMMSE" };
-        ImGui::SetNextItemWidth(96);
-        if (ImGui::Combo("##ce3", &g_nrcfg.ce_mode, ce_it, 4)) start_nr();
-        ImGui::SameLine();
-        ImGui::TextDisabled("%.1fdB", g_nr_ok ? g_nr.ce_mse_db : 0.0);
-        ImGui::SameLine(); if (ImGui::SmallButton("公式##f3")) g_formula_stage = 3;
-        draw_formula_line(R"(H_{\mathrm{raw}} = y\cdot r^*,\; \mathbf{H}_{\mathrm{DFT}} = \FFT(\mathbf{W}\cdot\IFFT(\mathbf{H}_{\mathrm{LS}})))");
-        ImGui::SameLine(); if (ImGui::SmallButton(g_stg3_view ? "频域|H|" : "时域CIR")) g_stg3_view = !g_stg3_view;
-        if (g_stg3_view == 0) {
-            if (ImPlot::BeginPlot("##P3", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-                ImPlot::SetupAxes("SC", "|H|", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-                if (g_nr_ok && g_nr.n_sc_vis > 0) {
-                    ImPlotSpec s1; s1.LineColor = ImVec4(0.06f, 0.78f, 0.52f, 0.95f); s1.LineWeight = 1.8f;
-                    ImPlot::PlotLine("真值", g_sc_x, g_nr.h_true_mag, g_nr.n_sc_vis, s1);
-                    float probe_x = (float)g_nrcfg.probe_sc;
-                    ImPlot::PlotInfLines("选中SC", &probe_x, 1);
-                    if (g_has_ghost) {
-                        ImPlotSpec sg; sg.LineColor = ImVec4(0.75f, 0.75f, 0.75f, 0.45f); sg.LineWeight = 1.2f;
-                        ImPlot::PlotLine("上帧虚影", g_sc_x, g_ghost_h_mag, g_nr.n_sc_vis, sg);
-                    }
-                    ImPlotSpec s2; s2.LineColor = ImVec4(0.13f, 0.83f, 0.93f, 0.95f); s2.LineWeight = 2.0f;
-                    ImPlot::PlotLine("估计", g_sc_x, g_nr.h_est_mag, g_nr.n_sc_vis, s2);
-                    if (ImPlot::IsPlotHovered() && ImGui::IsMouseClicked(0)) {
-                        int k = (int)round(ImPlot::GetPlotMousePos().x);
-                        int max_sc = std::max(1, g_nrcfg.n_prb * 12) - 1;
-                        g_nrcfg.probe_sc = std::max(0, std::min(max_sc, k));
-                        g_show_sc_probe = true;
-                        start_nr();
-                    }
-                }
-                ImPlot::EndPlot();
-            }
-        } else {
-            if (ImPlot::BeginPlot("##P3CIR", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-                ImPlot::SetupAxes("IFFT抽头", "dB", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-                if (g_nr_ok) {
-                    ImPlotSpec scir; scir.LineColor = ImVec4(0.96f, 0.62f, 0.04f, 0.95f); scir.LineWeight = 1.8f; scir.Marker = ImPlotMarker_Circle; scir.MarkerSize = 3.0f; scir.MarkerFillColor = scir.LineColor;
-                    ImPlot::PlotStems("DFT-CIR", g_nr.ce_cir_db, 32, -60.0, 1.0, 0.0, scir);
-                }
-                ImPlot::EndPlot();
-            }
-        }
-        ImGui::EndChild();
-        ImGui::NextColumn();
-
-        /* --- 环节 4: Fused NE 色噪声估计与 R_nn 白化 --- */
-        ImGui::BeginChild("##Stg4", ImVec2(-1, card_h), true, ImGuiWindowFlags_NoScrollbar);
-        ImGui::TextColored(ImVec4(0.96f, 0.62f, 0.04f, 1.0f), "环节 4 · Fused NE");
-        ImGui::SameLine();
-        const char *ne_it[] = { "Fused IRC", "传统 MRC" };
-        ImGui::SetNextItemWidth(88);
-        if (ImGui::Combo("##ne4", &g_nrcfg.mrc_en, ne_it, 2)) start_nr();
-        ImGui::SameLine();
-        ImGui::TextDisabled("ρ=%.2f", g_nr_ok ? g_nr.ne_rho_off : 0.0f);
-        ImGui::SameLine(); if (ImGui::SmallButton("公式##f4")) g_formula_stage = 4;
-        draw_formula_line(R"(\mathbf{R}_{nn} = \mathbb{E}[\mathbf{n}\mathbf{n}^H],\; \mathbf{L}\mathbf{L}^H = \mathbf{R}_{nn},\; \mathbf{H}_w = \mathbf{L}^{-1}\mathbf{H})");
-        ImGui::SameLine(); if (ImGui::SmallButton(g_stg4_view ? "RB噪声" : "资源栅格")) g_stg4_view = !g_stg4_view;
-        if (g_stg4_view == 1) {
-            ImVec2 gp0 = ImGui::GetCursorScreenPos();
-            ImVec2 gav = ImGui::GetContentRegionAvail();
-            ImDrawList *gdl = ImGui::GetWindowDrawList();
-            int nrb = std::max(4, std::min(24, g_nr_ok ? g_nr.n_rb_vis : 8));
-            float gw = std::max(4.0f, (gav.x - 13.0f) / 14.0f);
-            float gh = std::max(4.0f, (gav.y - 16.0f) / (float)nrb);
-            for (int s = 0; s < 14; s++) {
-                for (int r = 0; r < nrb; r++) {
-                    float v = g_nr_ok ? g_nr.grid_pwr[s * 24 + r] : 3.0f;
-                    ImU32 col = (v > 3.5f) ? IM_COL32(244, 63, 94, 210) :
-                                (v > 2.5f) ? IM_COL32(34, 211, 238, 125) :
-                                (v > 1.5f) ? IM_COL32(245, 158, 11, 220) : IM_COL32(168, 85, 247, 200);
-                    float x0 = gp0.x + s * (gw + 1.0f), y0 = gp0.y + r * (gh + 1.0f);
-                    gdl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + gw, y0 + gh), col, 1.5f);
-                }
-            }
-            ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 20.0f);
-            ImGui::TextDisabled("紫:PDCCH  橙:DM-RS  青:数据  红:色噪受扰");
-        } else if (ImPlot::BeginPlot("##P4", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-            ImPlot::SetupAxes("RB", "噪声(dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-            if (g_nr_ok && g_nr.n_rb_vis > 0) {
-                std::vector<float> cx, cy, ix, iy;
-                for (int r = 0; r < g_nr.n_rb_vis; r++) {
-                    if (g_nr.ne_rb_interf[r]) { ix.push_back((float)r); iy.push_back(g_nr.ne_rb_var[r]); }
-                    else                      { cx.push_back((float)r); cy.push_back(g_nr.ne_rb_var[r]); }
-                }
-                if (!cx.empty()) {
-                    ImPlotSpec sc; sc.FillColor = ImVec4(0.13f, 0.83f, 0.93f, 0.75f); sc.LineColor = sc.FillColor;
-                    ImPlot::PlotBars("洁净RB", cx.data(), cy.data(), (int)cx.size(), 0.65, sc);
-                }
-                if (!ix.empty()) {
-                    ImPlotSpec si; si.FillColor = ImVec4(0.96f, 0.25f, 0.37f, 0.85f); si.LineColor = si.FillColor;
-                    ImPlot::PlotBars("干扰RB", ix.data(), iy.data(), (int)ix.size(), 0.65, si);
-                }
-            }
-            ImPlot::EndPlot();
-        }
-        ImGui::EndChild();
-        ImGui::NextColumn();
-
-        /* --- 环节 5: CTP / PDS-MIMO 均衡与实测星座 --- */
-        ImGui::BeginChild("##Stg5", ImVec2(-1, card_h), true, ImGuiWindowFlags_NoScrollbar);
-        ImGui::TextColored(ImVec4(0.06f, 0.80f, 0.56f, 1.0f), "环节 5 · MIMO均衡");
-        ImGui::SameLine();
-        const char *mm_it[] = { "ZF", "MMSE", "PDS-RML" };
-        ImGui::SetNextItemWidth(84);
-        if (ImGui::Combo("##mm5", &g_nrcfg.eq_mode, mm_it, 3)) start_nr();
-        ImGui::SameLine();
-        ImGui::TextDisabled("EVM%.0f%%", g_nr_ok ? g_nr.evm_pct : 0.0);
-        ImGui::SameLine(); if (ImGui::SmallButton("公式##f5")) g_formula_stage = 5;
-        draw_formula_line(R"(\mathbf{W} = \left(\mathbf{H}^H \mathbf{R}_{nn}^{-1} \mathbf{H} + \mathbf{I}\right)^{-1} \mathbf{H}^H \mathbf{R}_{nn}^{-1})");
-        ImGui::SameLine();
-        const char *s5b[3] = { "后均衡", "前均衡", "SC信噪" };
-        if (ImGui::SmallButton(s5b[g_stg5_view])) g_stg5_view = (g_stg5_view + 1) % 3;
-        if (g_stg5_view == 1) {
-            if (ImPlot::BeginPlot("##P5PRE", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_Equal | ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-                ImPlot::SetupAxes("I(前)", "Q(前)");
-                ImPlot::SetupAxisLimits(ImAxis_X1, -2.5, 2.5, ImPlotCond_Once);
-                ImPlot::SetupAxisLimits(ImAxis_Y1, -2.5, 2.5, ImPlotCond_Once);
-                if (g_nr_ok) {
-                    ImPlotSpec sp_pre; sp_pre.Marker = ImPlotMarker_Circle; sp_pre.MarkerSize = 2.8f; sp_pre.MarkerFillColor = ImVec4(0.96f, 0.62f, 0.04f, 0.85f); sp_pre.MarkerLineColor = sp_pre.MarkerFillColor;
-                    ImPlot::PlotScatter("均衡前", g_nr.pre_eq_i, g_nr.pre_eq_q, 128, sp_pre);
-                }
-                ImPlot::EndPlot();
-            }
-        } else if (g_stg5_view == 2) {
-            if (ImPlot::BeginPlot("##P5SINR", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-                ImPlot::SetupAxes("SC", "SINR(dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-                if (g_nr_ok && g_nr.n_sc_vis > 0) {
-                    ImPlotSpec ssn; ssn.LineColor = ImVec4(0.06f, 0.80f, 0.56f, 1.0f); ssn.LineWeight = 2.0f;
-                    ImPlot::PlotLine("SC SINR", g_sc_x, g_nr.sc_sinr_db, g_nr.n_sc_vis, ssn);
-                }
-                ImPlot::EndPlot();
-            }
-        } else if (ImPlot::BeginPlot("##P5", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_Equal | ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-            ImPlot::SetupAxes("I", "Q");
-            ImPlot::SetupAxisLimits(ImAxis_X1, -1.6, 1.6, ImPlotCond_Once);
-            ImPlot::SetupAxisLimits(ImAxis_Y1, -1.6, 1.6, ImPlotCond_Once);
-            if (g_nr_ok && g_nr.n_const > 0) {
-                std::vector<float> ok_i, ok_q, er_i, er_q;
-                for (int k = 0; k < g_nr.n_const; k++) {
-                    if (g_nr.const_err[k]) { er_i.push_back(g_nr.const_i[k]); er_q.push_back(g_nr.const_q[k]); }
-                    else                   { ok_i.push_back(g_nr.const_i[k]); ok_q.push_back(g_nr.const_q[k]); }
-                }
-                if (!ok_i.empty()) {
-                    ImPlotSpec sp_ok; sp_ok.Marker = ImPlotMarker_Circle; sp_ok.MarkerSize = 2.8f; sp_ok.MarkerFillColor = ImVec4(0.06f, 0.80f, 0.56f, 0.90f); sp_ok.MarkerLineColor = sp_ok.MarkerFillColor;
-                    ImPlot::PlotScatter("正确", ok_i.data(), ok_q.data(), (int)ok_i.size(), sp_ok);
-                }
-                if (!er_i.empty()) {
-                    ImPlotSpec sp_er; sp_er.Marker = ImPlotMarker_Circle; sp_er.MarkerSize = 3.2f; sp_er.MarkerFillColor = ImVec4(0.96f, 0.25f, 0.37f, 0.95f); sp_er.MarkerLineColor = sp_er.MarkerFillColor;
-                    ImPlot::PlotScatter("误码", er_i.data(), er_q.data(), (int)er_i.size(), sp_er);
-                }
-                if (g_show_const_grid) {
-                    float zero = 0.0f;
-                    ImPlot::PlotInfLines("##gx0", &zero, 1);
-                    ImPlotSpec hspec; hspec.Flags = ImPlotInfLinesFlags_Horizontal; ImPlot::PlotInfLines("##gy0", &zero, 1, hspec);
-                    if (g_nr.qm >= 4) {
-                        float b16[2] = { -0.6324555f, 0.6324555f };
-                        ImPlot::PlotInfLines("##gx16", b16, 2);
-                        ImPlot::PlotInfLines("##gy16", b16, 2, hspec);
-                    }
-                    if (g_nrcfg.eq_mode == MIMO_ALG_RML) {
-                        float rx[37], ry[37];
-                        for (int i = 0; i <= 36; i++) { float a = (float)i * 6.2831853f / 36.0f; rx[i] = 0.707f + 0.35f * cosf(a); ry[i] = 0.707f + 0.35f * sinf(a); }
-                        ImPlot::PlotLine("RML半径", rx, ry, 37);
-                    }
-                }
-            }
-            ImPlot::EndPlot();
-        }
-        ImGui::EndChild();
-        ImGui::NextColumn();
-
-        /* --- 环节 6: 软解调与定点 LLR 量化分布 --- */
-        ImGui::BeginChild("##Stg6", ImVec2(-1, card_h), true, ImGuiWindowFlags_NoScrollbar);
-        ImGui::TextColored(ImVec4(0.22f, 0.74f, 0.97f, 1.0f), "环节 6 · 定点LLR");
-        ImGui::SameLine();
-        const char *q_it[] = { "Float", "Q8", "Q6", "Q4" };
-        int qi = (g_nrcfg.ldpc_q_bits == 0) ? 0 : (g_nrcfg.ldpc_q_bits == 8 ? 1 : (g_nrcfg.ldpc_q_bits == 6 ? 2 : 3));
-        ImGui::SetNextItemWidth(72);
-        if (ImGui::Combo("##q6", &qi, q_it, 4)) { int qm[4] = { 0, 8, 6, 4 }; g_nrcfg.ldpc_q_bits = qm[qi]; start_nr(); }
-        ImGui::SameLine();
-        ImGui::TextDisabled("截%.0f%%", g_nr_ok ? g_nr.llr_clip_pct : 0.0f);
-        ImGui::SameLine(); if (ImGui::SmallButton("公式##f6")) g_formula_stage = 6;
-        draw_formula_line(R"(\mathrm{LLR}_Q = \clip\left(\round(\mathrm{LLR}\cdot 2^f),\; \pm(2^{B-1}-1)\right))");
-        if (ImPlot::BeginPlot("##P6", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-            ImPlot::SetupAxes("LLR", "计数", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-            if (g_nr_ok) {
-                float ly[24]; for (int i = 0; i < 24; i++) ly[i] = (float)g_nr.llr_hist_y[i];
-                ImPlotSpec sb; sb.FillColor = (g_nrcfg.ldpc_q_bits == 4) ? ImVec4(0.96f, 0.25f, 0.37f, 0.80f) : ImVec4(0.13f, 0.83f, 0.93f, 0.78f); sb.LineColor = sb.FillColor;
-                ImPlot::PlotBars("LLR", g_nr.llr_hist_x, ly, 24, 1.15, sb);
-            }
-            ImPlot::EndPlot();
-        }
-        ImGui::EndChild();
-        ImGui::NextColumn();
-
-        /* --- 环节 7: HARQ-IR 合并与 LDPC 迭代收敛 --- */
-        ImGui::BeginChild("##Stg7", ImVec2(-1, card_h), true, ImGuiWindowFlags_NoScrollbar);
-        ImGui::TextColored(ImVec4(0.06f, 0.80f, 0.56f, 1.0f), "环节 7 · LDPC/HARQ");
-        ImGui::SameLine();
-        const char *hq_it[] = { "无", "CC", "IR" };
-        ImGui::SetNextItemWidth(58);
-        if (ImGui::Combo("##hq7", &g_nrcfg.harq_mode, hq_it, 3)) {
-            g_nrcfg.max_retx = (g_nrcfg.harq_mode == NR_HARQ_NONE) ? 1 : 4;
-            start_nr();
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("BG%d %d次", g_nr_ok ? g_nr.bg : 2, g_nr_ok ? g_nr.tx_used : 1);
-        ImGui::SameLine(); if (ImGui::SmallButton(g_ldpc_play ? "停##lp" : "步进##lp")) { g_ldpc_play = !g_ldpc_play; g_ldpc_step = 1; }
-        ImGui::SameLine(); if (ImGui::SmallButton("公式##f7")) g_formula_stage = 7;
-        if (g_ldpc_play && g_nr.conv_n > 0) {
-            g_ldpc_timer += ImGui::GetIO().DeltaTime;
-            if (g_ldpc_timer > 0.28f) { g_ldpc_timer = 0.0f; g_ldpc_step = (g_ldpc_step % g_nr.conv_n) + 1; }
-        }
-        draw_formula_line(R"(\mathrm{LLR} \leftarrow \mathrm{LLR} + \mathrm{LLR}_{\mathrm{rx}},\; m_{c\to v} = \sgn\cdot\max(0, \min|q|-\beta))");
-        if (ImPlot::BeginPlot("##P7", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
-            ImPlot::SetupAxes("迭代", "伴随式", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-            if (g_nr_ok && g_nr.conv_n > 0) {
-                int show_n = g_ldpc_play ? std::min(g_nr.conv_n, std::max(1, g_ldpc_step)) : g_nr.conv_n;
-                float ix[32], iy[32];
-                for (int i = 0; i < show_n; i++) { ix[i] = (float)(i + 1); iy[i] = (float)g_nr.conv_wts[i]; }
-                ImVec4 col = g_nr.crc_ok ? ImVec4(0.06f, 0.80f, 0.56f, 1.0f) : ImVec4(0.96f, 0.25f, 0.37f, 1.0f);
-                ImPlotSpec scv; scv.LineColor = col; scv.LineWeight = 2.0f; scv.Marker = ImPlotMarker_Circle; scv.MarkerSize = 3.5f; scv.MarkerFillColor = col;
-                ImPlot::PlotLine(g_nr.crc_ok ? "CRC通" : "CRC败", ix, iy, show_n, scv);
-            }
-            ImPlot::EndPlot();
-        }
-        ImGui::EndChild();
-        ImGui::NextColumn();
-
-        /* --- 环节 8: PDCCH 盲检与 Non-ovlp CCE 去重可视化 --- */
-        ImGui::BeginChild("##Stg8", ImVec2(-1, card_h), true, ImGuiWindowFlags_NoScrollbar);
-        ImGui::TextColored(ImVec4(0.66f, 0.33f, 0.97f, 1.0f), "环节 8 · PDCCH盲检");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(76);
-        if (ImGui::DragInt("##rnti8", &g_pdcch_rnti, 1, 1, 4095, "RNTI:%d")) compute_pdcch_live();
-        ImGui::SameLine(); if (ImGui::SmallButton("公式##f8")) g_formula_stage = 8;
-        draw_formula_line(R"(Y_p = (39827\,Y_{p-1}) \bmod 65537,\; \mathrm{CR}_{\mathrm{eq}} = \frac{K}{2^{\log_2 \mathrm{AL}}})");
-        ImGui::Text("Yp=%d | 省%dCCE | ET:%s | CRC24C:%s | IBC=%d", g_pdcch_yp, g_pdcch_saved, g_nr.pdcch_et_triggered ? "早停" : "全译", g_nr.pdcch_crc_ok ? "OK" : "FAIL", g_nr.pdcch_fa_ibc);
-        ImGui::TextDisabled("CORESET 48-CCE (青:占用  绿:Non-ovlp复用命中)");
-
-        /* 绘制 48-CCE 物理资源占用矩阵 (12列 × 4行) */
-        ImVec2 p0 = ImGui::GetCursorScreenPos();
-        ImVec2 av = ImGui::GetContentRegionAvail();
-        ImDrawList *dl = ImGui::GetWindowDrawList();
-        float cw = std::max(12.0f, (av.x - 11.0f * 3.0f) / 12.0f);
-        float ch = std::max(14.0f, (av.y - 3.0f * 3.0f - 4.0f) / 4.0f);
-        for (int i = 0; i < 48; i++) {
-            int col = i % 12, row = i / 12;
-            float x0 = p0.x + col * (cw + 3.0f), y0 = p0.y + row * (ch + 3.0f);
-            int hits = g_pdcch_cce_hits[i];
-            ImU32 fill = hits > 1 ? IM_COL32(16, 185, 129, 175) :
-                         hits == 1 ? IM_COL32(34, 211, 238, 130) : IM_COL32(28, 38, 56, 200);
-            ImU32 bord = hits > 1 ? IM_COL32(52, 211, 153, 255) :
-                         hits == 1 ? IM_COL32(56, 224, 248, 220) : IM_COL32(52, 66, 92, 180);
-            dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + cw, y0 + ch), fill, 3.0f);
-            dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + cw, y0 + ch), bord, 3.0f);
-            char lbl[8];
-            snprintf(lbl, sizeof(lbl), hits > 1 ? "%d*" : "%d", i);
-            dl->AddText(ImVec2(x0 + 3, y0 + 2), IM_COL32(238, 244, 252, 235), lbl);
-        }
-        ImGui::EndChild();
-
-        ImGui::Columns(1);
-    }
-    ImGui::EndChild();
 
     ImGui::End();
     draw_formula_inspector_window();

@@ -19,6 +19,9 @@ static bool          g_show_teach_lab  = false;  /* 综合教学实验抽屉 (#5
 static bool          g_has_snap_a      = false;  /* #18: 快照 A/B 锁定对比 */
 static NrResult      g_snap_a          = {};
 static bool          g_has_fx_diff     = false;  /* #12: 浮点 vs 定点并行差分 */
+static bool          g_fx_auto_sync    = true;   /* 随主仿真变化自动同步浮点vs定点差分 */
+static uint32_t      g_fx_sync_gen     = 0;
+static uint32_t      g_sweep_sync_gen  = 0;
 static NrResult      g_fx_ref_float    = {};
 static NrResult      g_fx_ref_fixed    = {};
 static bool          g_ldpc_play       = false;  /* #14: LDPC 逐次迭代单步播放 */
@@ -46,6 +49,7 @@ static DWORD WINAPI sweep_worker(LPVOID p) {
     NrSweepResult tmp;
     nr_sweep_snr(&j->cfg, j->pl.n > 0 ? &j->pl : nullptr, &tmp);
     g_sweep = tmp;
+    g_sweep_sync_gen = g_nr_gen;
     g_sweep_busy = 0;
     free(j);
     return 0;
@@ -92,6 +96,7 @@ static void run_float_vs_fixed_diff() {
     cq.rawce_fixed = 1; cq.llr_s8_3 = 1; cq.ldpc_q_bits = 6; cq.ldpc_q_frac = 2;
     nr_run_avg(&cq, (g_has_probe && g_probe.n > 0) ? &g_probe : nullptr, 2, &g_fx_ref_fixed);
     g_has_fx_diff = true;
+    g_fx_sync_gen = g_nr_gen;
 }
 
 /* #19: 6 大经典教学场景预设 */
@@ -282,6 +287,15 @@ static void handle_term_search() {
 static void draw_teaching_lab_workspace() {
     ImGui::BeginChild("##LabWorkspaceRoot", ImVec2(-1, -1), true);
     {
+        const char *ce_nm[4] = { "Ideal", "LS-Linear", "DFT-CE", "2D-LMMSE" };
+        const char *eq_nm[3] = { "ZF", "MMSE", "RML-QR" };
+        ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f),
+            "● 已与主仿真实时同步 (帧 #%u) | 3D: %d径(%s, %.1fdBm) | CE=%s | EQ=%s(%s) | HARQ=%s | SINR=%.1fdB | BLER=%.2f",
+            g_nr_gen, g_has_probe ? g_probe.n : 0, (g_has_probe && g_cst.has_los) ? "LOS" : "NLOS",
+            (g_has_probe && isfinite(g_probe.total_dbm)) ? g_probe.total_dbm : -140.0,
+            ce_nm[g_nrcfg.ce_mode & 3], eq_nm[g_nrcfg.eq_mode % 3], g_nrcfg.mrc_en ? "MRC" : "IRC",
+            g_nrcfg.harq_mode == NR_HARQ_IR ? "IR" : "CC", g_nr.post_sinr_db, g_nr.bler);
+        ImGui::Separator();
         if (ImGui::BeginTabBar("##TeachTabs")) {
             /* Tab 0: 实时持续通信仿真监控 (Live Slot Stream) */
             if (ImGui::BeginTabItem("实时持续仿真监控 (Live)")) {
@@ -381,7 +395,11 @@ static void draw_teaching_lab_workspace() {
 
             /* Tab 3: 数字 IC 浮点 vs 定点 & 块浮点 (#12/#13/#16) */
             if (ImGui::BeginTabItem("数字IC定点与硬件权衡 (#12/#13/#16)")) {
-                if (ImGui::Button("运行同信道 浮点 vs 定点(RAWCE_FX+S8.3+Q6) 并行差分 (#12)")) run_float_vs_fixed_diff();
+                ImGui::Checkbox("随主仿真自动同步对比", &g_fx_auto_sync);
+                ImGui::SameLine();
+                if (ImGui::Button("立即重算浮点 vs 定点差分") || (g_fx_auto_sync && g_nr_ok && g_fx_sync_gen != g_nr_gen && !g_nr_busy)) {
+                    run_float_vs_fixed_diff();
+                }
                 if (g_has_fx_diff) {
                     if (ImGui::BeginTable("##FxDiffTbl", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
                         ImGui::TableSetupColumn("指标"); ImGui::TableSetupColumn("浮点基准");
@@ -526,7 +544,11 @@ static void draw_teaching_lab_workspace() {
                 if (g_sweep_busy) {
                     ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "正在后台运行 7 点 SNR 扫频 (MRC vs IRC vs Q6-LDPC vs LS/LMMSE)...");
                 } else {
-                    if (ImGui::Button("开始后台 SNR 扫频 (-2 ~ +22 dB)")) start_sweep_async();
+                    if (ImGui::Button("按当前3D实测信道开始 SNR 扫频 (-2 ~ +22 dB)")) start_sweep_async();
+                    if (g_sweep.valid && g_sweep_sync_gen != g_nr_gen) {
+                        ImGui::SameLine();
+                        ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.28f, 1.0f), "(主仿真场景/参数已更新，点击重扫同步)");
+                    }
                 }
                 if (g_sweep.valid) {
                     if (ImPlot::BeginPlot("##SweepBLER", ImVec2(-1, 220))) {

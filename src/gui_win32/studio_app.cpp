@@ -108,6 +108,7 @@ static float     g_sinr_lo = -10.0f, g_sinr_hi = 30.0f;
 static NrCfg    g_nrcfg;
 static NrResult g_nr;
 static bool     g_nr_ok = false;
+static uint32_t g_nr_gen = 0; /* 主仿真结果版本号，用于实验室与教学模式自动实时同步 */
 static int      g_nr_ntb = 4;
 static volatile LONG g_nr_busy = 0;
 static int      g_pdcch_rnti = 1;
@@ -2187,6 +2188,7 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             if (j && j->ok) {
                 g_nr = j->res;
                 g_nr_ok = true;
+                g_nr_gen++;
                 for (int i = 0; i < 128; i++) g_sc_x[i] = (float)i;
                 if (g_live_sim) push_live_sample(g_nr);
             }

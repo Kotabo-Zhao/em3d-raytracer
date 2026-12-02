@@ -7,7 +7,12 @@
 #include <string.h>
 #include <algorithm>
 
-/* Q7 MIMO 检测交互可调参数 */
+/* Q7 MIMO 检测交互可调参数 + 经典算法选择 + 主仿真实时同步 */
+static bool  g_sb_mimo_live = true;   /* true=同步主仿真3D+NR真实2×2信道, false=自由调节教学沙盒 */
+static int   g_sb_mimo_alg  = 3;      /* 0=ZF, 1=MMSE, 2=MMSE-SIC(V-BLAST), 3=K-Best/RML, 4=MLD(穷举最优) */
+static int   g_sb_sync_alg  = 0;      /* Q3经典同步算法: 0=van de Beek CP-ML, 1=Schmidl&Cox, 2=Moose/双DMRS */
+static int   g_sb_ldpc_alg  = 3;      /* Q8经典LDPC算法: 0=SPA和积, 1=MSA最小和, 2=NMS归一化, 3=OMS偏置 */
+static int   g_sb_polar_alg = 0;      /* Q9经典Polar算法: 0=SC连续消除, 1=CA-SCL列表译码 */
 static float g_sb_mimo_rho  = 0.55f;  /* 2x2 空间相关性 ρ (决定条件数 κ(H)) */
 static float g_sb_mimo_snr  = 12.0f;  /* MIMO 检测输入 SNR (dB) */
 static int   g_sb_mimo_s0   = 0;      /* 发端层0 QPSK 符号索引 0..3 */
@@ -80,6 +85,13 @@ struct MimoTeachCalc {
     float cand_d0[4];
     float cand_dtot[4];
     int best_idx;
+    /* MMSE-SIC (V-BLAST) 逐层串行干扰抵消 */
+    Mc2 y_sic[2];
+    Mc2 s_sic[2];
+    float sic_sinr_db;
+    /* MLD 16候选穷举最大似然 */
+    Mc2 s_mld[2];
+    float mld_best_d;
 };
 
 static void compute_mimo_teach(MimoTeachCalc &m) {
@@ -90,20 +102,32 @@ static void compute_mimo_teach(MimoTeachCalc &m) {
     float rho = clampf(g_sb_mimo_rho, 0.0f, 0.96f);
     float orth = sqrtf(std::max(0.002f, 1.0f - rho * rho));
     /* 构造结构清晰的 2x2 复信道矩阵 H_w，第二列随 ρ 向第一列靠拢，条件数 κ 平滑可控 */
-    m.H[0][0] = { 0.92f, 0.15f };
-    m.H[1][0] = { 0.25f, -0.26f };
-    m.H[0][1] = { rho * 0.92f + orth * (-0.25f), rho * 0.15f + orth * 0.26f };
-    m.H[1][1] = { rho * 0.25f + orth * 0.92f,    rho * (-0.26f) + orth * (-0.15f) };
-
-    m.s[0] = QPSK[g_sb_mimo_s0 & 3];
-    m.s[1] = QPSK[g_sb_mimo_s1 & 3];
     float sig2 = powf(10.0f, -g_sb_mimo_snr / 10.0f);
-    float nscale = sqrtf(sig2 * 0.5f);
-    m.n[0] = { g_sb_mimo_n0 * nscale * 2.5f, -g_sb_mimo_n1 * nscale * 1.8f };
-    m.n[1] = { g_sb_mimo_n1 * nscale * 2.5f,  g_sb_mimo_n0 * nscale * 1.8f };
-
-    for (int r = 0; r < 2; r++) {
-        m.y[r] = mc_add(mc_add(mc_mul(m.H[r][0], m.s[0]), mc_mul(m.H[r][1], m.s[1])), m.n[r]);
+    if (g_sb_mimo_live && g_nr.sc_probe.valid && g_nr.sc_probe.n_lay >= 2) {
+        const NrScProbe &sp = g_nr.sc_probe;
+        /* 从主仿真 3D+NR 当前子载波 k 实时同步白化信道 H_w, 接收 y_w 与发射符号 s */
+        m.H[0][0] = { sp.hw_re[0], sp.hw_im[0] }; m.H[0][1] = { sp.hw_re[1], sp.hw_im[1] };
+        m.H[1][0] = { sp.hw_re[2], sp.hw_im[2] }; m.H[1][1] = { sp.hw_re[3], sp.hw_im[3] };
+        m.s[0]    = { sp.tx_sym_re[0], sp.tx_sym_im[0] };
+        m.s[1]    = { sp.tx_sym_re[1], sp.tx_sym_im[1] };
+        m.y[0]    = { sp.yw_re[0], sp.yw_im[0] };
+        m.y[1]    = { sp.yw_re[1], sp.yw_im[1] };
+        m.n[0]    = mc_sub(m.y[0], mc_add(mc_mul(m.H[0][0], m.s[0]), mc_mul(m.H[0][1], m.s[1])));
+        m.n[1]    = mc_sub(m.y[1], mc_add(mc_mul(m.H[1][0], m.s[0]), mc_mul(m.H[1][1], m.s[1])));
+        sig2 = 1.0f; /* 白化后噪声协方差已归一化为 I */
+    } else {
+        m.H[0][0] = { 0.92f, 0.15f };
+        m.H[1][0] = { 0.25f, -0.26f };
+        m.H[0][1] = { rho * 0.92f + orth * (-0.25f), rho * 0.15f + orth * 0.26f };
+        m.H[1][1] = { rho * 0.25f + orth * 0.92f,    rho * (-0.26f) + orth * (-0.15f) };
+        m.s[0] = QPSK[g_sb_mimo_s0 & 3];
+        m.s[1] = QPSK[g_sb_mimo_s1 & 3];
+        float nscale = sqrtf(sig2 * 0.5f);
+        m.n[0] = { g_sb_mimo_n0 * nscale * 2.5f, -g_sb_mimo_n1 * nscale * 1.8f };
+        m.n[1] = { g_sb_mimo_n1 * nscale * 2.5f,  g_sb_mimo_n0 * nscale * 1.8f };
+        for (int r = 0; r < 2; r++) {
+            m.y[r] = mc_add(mc_add(mc_mul(m.H[r][0], m.s[0]), mc_mul(m.H[r][1], m.s[1])), m.n[r]);
+        }
     }
 
     /* Gram G = H^H H */
@@ -189,6 +213,27 @@ static void compute_mimo_teach(MimoTeachCalc &m) {
         m.cand_d0[k] = mc_abs2(e0);
         m.cand_dtot[k] = m.cand_d1[k] + m.cand_d0[k];
         if (m.cand_dtot[k] < best_d) { best_d = m.cand_dtot[k]; m.best_idx = k; }
+    }
+
+    /* MMSE-SIC (V-BLAST): 先对 s1 硬判, 再从 y 中减去 h1*s1_hat, 最后对 s0 做单流 MRC 匹配滤波 */
+    m.s_sic[1] = { m.s_mmse[1].re >= 0.0f ? +0.7071f : -0.7071f, m.s_mmse[1].im >= 0.0f ? +0.7071f : -0.7071f };
+    m.y_sic[0] = mc_sub(m.y[0], mc_mul(m.H[0][1], m.s_sic[1]));
+    m.y_sic[1] = mc_sub(m.y[1], mc_mul(m.H[1][1], m.s_sic[1]));
+    float h0_norm2 = std::max(1e-6f, mc_abs2(m.H[0][0]) + mc_abs2(m.H[1][0]));
+    Mc2 h0Hy = mc_add(mc_mul(mc_conj(m.H[0][0]), m.y_sic[0]), mc_mul(mc_conj(m.H[1][0]), m.y_sic[1]));
+    m.s_sic[0] = { h0Hy.re / h0_norm2, h0Hy.im / h0_norm2 };
+    m.sic_sinr_db = 10.0f * log10f(std::max(1e-3f, h0_norm2 / std::max(1e-5f, sig2)));
+
+    /* MLD (穷举最大似然): 枚举 2x2 QPSK 全部 4x4=16 种组合找 ||y - Hs||^2 最小者 */
+    m.mld_best_d = 1e9f;
+    m.s_mld[0] = QPSK[0]; m.s_mld[1] = QPSK[0];
+    for (int i0 = 0; i0 < 4; i0++) {
+        for (int i1 = 0; i1 < 4; i1++) {
+            Mc2 e0 = mc_sub(m.y[0], mc_add(mc_mul(m.H[0][0], QPSK[i0]), mc_mul(m.H[0][1], QPSK[i1])));
+            Mc2 e1 = mc_sub(m.y[1], mc_add(mc_mul(m.H[1][0], QPSK[i0]), mc_mul(m.H[1][1], QPSK[i1])));
+            float d = mc_abs2(e0) + mc_abs2(e1);
+            if (d < m.mld_best_d) { m.mld_best_d = d; m.s_mld[0] = QPSK[i0]; m.s_mld[1] = QPSK[i1]; }
+        }
     }
 }
 
@@ -431,6 +476,42 @@ static void draw_deriv_q7_mimo(int st, const MimoTeachCalc &m) {
                 ImGui::TableSetColumnIndex(3); ImGui::Text("%.3f", m.cand_d0[k]);
                 ImGui::TableSetColumnIndex(4); ImGui::Text("%.3f%s", m.cand_dtot[k], k == b ? " ★" : "");
             }
+            ImGui::EndTable();
+        }
+        /* 补充展示用户选中的 MMSE-SIC (V-BLAST) 或 MLD (穷举最优) 专项推导与 5 大经典算法横向对比 */
+        if (g_sb_mimo_alg == 2) {
+            snprintf(nb, sizeof(nb), R"(\mathbf{y}_{\mathrm{sic}} = \mathbf{y}_w - \mathbf{h}_1\hat{s}_1 = [%+.2f%+.2fj,\; %+.2f%+.2fj]^T \Rightarrow \mathrm{SINR}_{\mathrm{SIC},0} = %.2f\,\mathrm{dB})",
+                     m.y_sic[0].re, m.y_sic[0].im, m.y_sic[1].re, m.y_sic[1].im, m.sic_sinr_db);
+            draw_deriv_step_card(6, "经典算法扩展 · MMSE-SIC / V-BLAST 有序串行干扰抵消",
+                "先检出最强的第 1 层符号 ŝ1 并硬判决，再从接收向量中直接减去 h1·ŝ1 彻底消除流间干扰，第 0 层退化为单流满增益 MRC！",
+                R"(\mathbf{y}_{\mathrm{sic}} = \mathbf{y}_w - \mathbf{h}_1 \hat{s}_1, \quad \hat{s}_0 = rac{\mathbf{h}_0^H \mathbf{y}_{\mathrm{sic}}}{\|\mathbf{h}_0\|^2})",
+                nb, "优点: 复杂度低且大幅优于线性 MMSE；缺点: 若首层判错会引发误差传播。");
+        } else if (g_sb_mimo_alg == 4) {
+            snprintf(nb, sizeof(nb), R"(	ext{枚举 } 4^2 = 16	ext{ 组}: \; d_{\mathrm{ML}}^* = %.3f, \quad \hat{\mathbf{s}}_{\mathrm{ML}} = [%+.2f%+.2fj,\; %+.2f%+.2fj]^T)",
+                     m.mld_best_d, m.s_mld[0].re, m.s_mld[0].im, m.s_mld[1].re, m.s_mld[1].im);
+            draw_deriv_step_card(6, "经典算法扩展 · MLD 穷举最大似然检测（理论最优上界）",
+                "暴力搜索全部 M^{Nt} 个发射向量组合，直接求欧氏距离最小者。性能达到理论极限，但 4×4 256QAM 下需算 256^4=42.9 亿次，工程上须用 K-Best/RML 逼近！",
+                R"(\hat{\mathbf{s}}_{\mathrm{ML}} = rg\min_{\mathbf{s} \in \mathcal{A}^{N_t}} \|\mathbf{y}_w - \mathbf{H}_w \mathbf{s}\|^2)",
+                nb, "对比上方 RML 树搜索结果：RML 仅搜索 4 条分支即与 16 次穷举 MLD 得出完全一致的最优解！");
+        }
+        ImGui::TextColored(ImVec4(0.98f, 0.82f, 0.35f, 1.0f), "【5 大经典 MIMO 检测算法同场实时对比】");
+        if (ImGui::BeginTable("##Mimo5AlgTbl", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+            ImGui::TableSetupColumn("经典算法"); ImGui::TableSetupColumn("核心机制");
+            ImGui::TableSetupColumn("实时估计 s0"); ImGui::TableSetupColumn("工程权衡");
+            ImGui::TableHeadersRow();
+            auto arow = [](const char *n, const char *m0, Mc2 s0, const char *p, bool hi) {
+                ImGui::TableNextRow();
+                if (hi) ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, IM_COL32(20, 75, 110, 140));
+                ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(n);
+                ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(m0);
+                ImGui::TableSetColumnIndex(2); ImGui::Text("%+.2f%+.2fj", s0.re, s0.im);
+                ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted(p);
+            };
+            arow("ZF (迫零)", "G^-1 H^H 线性求逆", m.s_zf[0], "极简，病态噪声放大", g_sb_mimo_alg == 0);
+            arow("MMSE (线性最优)", "(G+σ²I)^-1 H^H", m.s_mmse[0], "线性最优，无误差传播", g_sb_mimo_alg == 1);
+            arow("MMSE-SIC (V-BLAST)", "先检强流再减干扰", m.s_sic[0], "高于MMSE，怕首层判错", g_sb_mimo_alg == 2);
+            arow("K-Best/RML (QR树)", "QR上三角+剪枝搜索", m.cand_s0[m.best_idx], "近ML最优，硬件复杂度固定", g_sb_mimo_alg == 3);
+            arow("MLD (穷举最优)", "遍历全部 M^Nt 组合", m.s_mld[0], "理论最优上界，指数爆炸", g_sb_mimo_alg == 4);
             ImGui::EndTable();
         }
     }

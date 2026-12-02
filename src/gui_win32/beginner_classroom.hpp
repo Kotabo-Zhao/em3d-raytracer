@@ -486,6 +486,8 @@ static void draw_beginner_classroom_view() {
             ImGui::SliderFloat("观察频点 f_k (MHz)", &g_sb_fk_mhz, 0.0f, 24.0f, "%.2f MHz");
             draw_sandbox_q2_multipath(ImGui::GetContentRegionAvail().x, std::max(S(200.0f), ImGui::GetContentRegionAvail().y - S(6.0f)));
         } else if (g_quest_idx == 2) {
+            const char *salgs[3] = { "van de Beek (CP盲ML)", "Schmidl & Cox (重复前导)", "Moose / 双DM-RS相位差" };
+            ImGui::Combo("经典同步算法##sa", &g_sb_sync_alg, salgs, 3);
             float cfo = (float)g_nrcfg.cfo_hz, sto = (float)g_nrcfg.sto_samples;
             bool ch = false;
             ch |= ImGui::SliderFloat("注入频偏 Δf (Hz)", &cfo, -600.0f, 600.0f, "%+.0f Hz");
@@ -519,14 +521,30 @@ static void draw_beginner_classroom_view() {
             ImGui::SliderFloat("白化进度 t", &g_sb_morph_t, 0.0f, 1.0f, "%.2f");
             draw_sandbox_q6_chol(ImGui::GetContentRegionAvail().x, std::max(S(220.0f), ImGui::GetContentRegionAvail().y - S(6.0f)));
         } else if (g_quest_idx == 6) {
-            ImGui::SliderFloat("空间相关性 ρ (控制条件数 κ)", &g_sb_mimo_rho, 0.0f, 0.94f, "%.2f");
-            ImGui::SliderFloat("输入 SNR (dB)", &g_sb_mimo_snr, 2.0f, 24.0f, "%.1f dB");
+            ImGui::Checkbox("同步主仿真真实 2×2 信道 (SC k)", &g_sb_mimo_live);
+            const char *malgs[5] = { "ZF (迫零线性)", "MMSE (最小均方误差)", "MMSE-SIC (V-BLAST串行抵消)", "K-Best / RML (QR树搜索)", "MLD (穷举最大似然)" };
+            if (ImGui::Combo("经典MIMO算法##ma", &g_sb_mimo_alg, malgs, 5)) {
+                if (g_sb_mimo_alg == 0) { g_nrcfg.eq_mode = MIMO_ALG_ZF; start_nr(); }
+                else if (g_sb_mimo_alg == 1 || g_sb_mimo_alg == 2) { g_nrcfg.eq_mode = MIMO_ALG_MMSE; start_nr(); }
+                else { g_nrcfg.eq_mode = MIMO_ALG_RML; start_nr(); }
+            }
+            if (!g_sb_mimo_live) {
+                ImGui::SliderFloat("空间相关性 ρ (控制条件数 κ)", &g_sb_mimo_rho, 0.0f, 0.94f, "%.2f");
+                ImGui::SliderFloat("输入 SNR (dB)", &g_sb_mimo_snr, 2.0f, 24.0f, "%.1f dB");
+            } else {
+                ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f), "● 已实时同步主仿真 SC k=%d 的 H_w 与 y_w (帧 #%u)", g_nr.sc_probe.sc, g_nr_gen);
+            }
             ImGui::Columns(2, nullptr, false);
             ImGui::SliderInt("发送符号 s0 (0..3)", &g_sb_mimo_s0, 0, 3); ImGui::NextColumn();
             ImGui::SliderInt("发送符号 s1 (0..3)", &g_sb_mimo_s1, 0, 3);
             ImGui::Columns(1);
             draw_sandbox_q7_mimo(ImGui::GetContentRegionAvail().x, std::max(S(260.0f), ImGui::GetContentRegionAvail().y - S(6.0f)), mimo_c);
         } else if (g_quest_idx == 7) {
+            const char *lalgs[4] = { "SPA (精确和积 tanh)", "MSA (标准最小和)", "NMS (归一化最小和 α=0.75)", "OMS (偏置最小和 β=0.5)" };
+            if (ImGui::Combo("经典LDPC算法##la", &g_sb_ldpc_alg, lalgs, 4)) {
+                g_nrcfg.ldpc_offset = (g_sb_ldpc_alg == 1) ? 0.0f : 0.5f;
+                start_nr();
+            }
             ImGui::SliderFloat("接收点 Re(r)", &g_sb_pt_x, -1.30f, 1.30f, "%+.2f");
             ImGui::SliderFloat("噪声标准差 σ_axis", &g_sb_sigma, 0.08f, 0.60f, "%.2f");
             ImGui::RadioButton("b0 符号位", &g_sb_bit_sel, 0); ImGui::SameLine(); ImGui::RadioButton("b1 折叠位", &g_sb_bit_sel, 1);
@@ -537,6 +555,12 @@ static void draw_beginner_classroom_view() {
             ImGui::Columns(1);
             draw_sandbox_q8_llr(ImGui::GetContentRegionAvail().x, std::max(S(210.0f), ImGui::GetContentRegionAvail().y - S(6.0f)), &q8_d0_sq, &q8_d1_sq);
         } else if (g_quest_idx == 8) {
+            int hm = g_nrcfg.harq_mode;
+            if (ImGui::RadioButton("HARQ-CC (追赶合并)", &hm, NR_HARQ_CC) | (ImGui::SameLine(), ImGui::RadioButton("HARQ-IR (增量冗余)", &hm, NR_HARQ_IR))) {
+                g_nrcfg.harq_mode = hm; start_nr();
+            }
+            const char *palgs[2] = { "SC (连续消除译码)", "CA-SCL (CRC辅助列表译码 L=8)" };
+            ImGui::Combo("经典Polar算法##pa", &g_sb_polar_alg, palgs, 2);
             ImGui::SliderFloat("Polar 输入 L0", &g_sb_pol_l0, -6.0f, 6.0f, "%+.2f");
             ImGui::SliderFloat("Polar 输入 L1", &g_sb_pol_l1, -6.0f, 6.0f, "%+.2f");
             ImGui::RadioButton("u0 = 0", &g_sb_pol_u0, 0); ImGui::SameLine(); ImGui::RadioButton("u0 = 1", &g_sb_pol_u0, 1);
@@ -663,8 +687,16 @@ static void draw_beginner_classroom_view() {
             if (st >= 2) {
                 int pk = (g_nr.sto_cp_peak_idx >= 0 && g_nr.sto_cp_peak_idx < 64) ? g_nr.sto_cp_peak_idx : 28;
                 snprintf(nb, sizeof(nb), R"(\Lambda(%d) = %.3f \Rightarrow \hat{\tau}_{\mathrm{coarse}} = %+.1f, \; \hat{f}_{\mathrm{coarse}} = %+.1f\,\mathrm{Hz})", pk, g_nr.cp_corr[pk], g_nr.sto_coarse_samp, g_nr.cfo_coarse_hz);
-                draw_deriv_step_card(2, "第 1 级：CP 循环前缀自相关粗同步", "利用 CP 与符号尾部的重复性捕获边界和粗频偏。",
-                    R"(\Lambda(d) = \frac{\left|\sum_m r[d+m]\,r^*[d+m+N_{\mathrm{fft}}]\right|}{\frac{1}{2}\sum_m(|r[d+m]|^2 + |r[d+m+N_{\mathrm{fft}}]|^2)})", nb, "捕获范围宽，负责把大偏差压入 DM-RS 无模糊区间。");
+                if (g_sb_sync_alg == 1) {
+                    snprintf(nb, sizeof(nb), R"(L = N_{\mathrm{fft}}/2 = 128 \Rightarrow M(d^*) = \frac{|P(d^*)|^2}{R^2(d^*)} \approx %.3f, \; \hat{f} = \frac{\arg P(d^*)}{\pi T})", g_nr.cp_corr[pk] * g_nr.cp_corr[pk]);
+                    draw_deriv_step_card(2, "经典算法 · Schmidl & Cox 重复前导同步",
+                        "发射端构造前后两半完全相同的训练符号 [A, A]（长度各 L），接收端滑窗计算自相关 P(d) 与能量 R(d)，无需信道先验但峰值存在 CP 平台。",
+                        R"(P(d) = \sum_{m=0}^{L-1} r^*[d+m]\,r[d+m+L], \quad M(d) = \frac{|P(d)|^2}{R^2(d)})", nb,
+                        "递推形式 P(d+1)=P(d)+r*[d+L]r[d+2L]-r*[d]r[d+L] 仅需 2 次复乘，极适合硬件流水线！");
+                } else {
+                    draw_deriv_step_card(2, "经典算法 · van de Beek CP 最大似然粗同步", "利用 CP 与符号尾部的重复性盲捕获边界和粗频偏，完全不占用额外前导开销。",
+                        R"(\Lambda(d) = \frac{\left|\sum_m r[d+m]\,r^*[d+m+N_{\mathrm{fft}}]\right|}{\frac{1}{2}\sum_m(|r[d+m]|^2 + |r[d+m+N_{\mathrm{fft}}]|^2)})", nb, "捕获范围宽 (±0.5 SCS)，负责把大偏差压入 DM-RS 无模糊区间。");
+                }
             }
             if (st >= 3) {
                 snprintf(nb, sizeof(nb), R"(\hat{f}_{\mathrm{fine}} = \frac{%+.3f}{2\pi\cdot %.1f\,\mu\mathrm{s}} = %+.1f\,\mathrm{Hz} \quad (\text{残余 } %+.1f\,\mathrm{Hz}))", dphi_dmrs, dt_dmrs_us, g_nr.cfo_fine_hz, g_nr.cfo_res_hz);
@@ -828,11 +860,42 @@ static void draw_beginner_classroom_view() {
                     R"(\lambda_1 = \frac{2}{\sqrt{10}} - |r_I|, \quad \mathrm{LLR}_Q = \mathrm{Sat}_{S(8,3)}(\mathrm{LLR}))", nb, "调节 σ_axis 观察 LLR 信心随噪声按 1/σ² 缩放。");
             }
             if (st >= 4) {
-                snprintf(nb, sizeof(nb), R"(m_{c\to v} = (%+.0f)\cdot\max(0, %.1f-0.5) = %+.1f \Rightarrow \mathrm{APP}' = (%+.1f)+(%+.1f) = %+.1f)", sgn_prod, min_abs, m_c2v, g_sb_q0, m_c2v, app_new);
-                snprintf(tk, sizeof(tk), "噪翻比特 q0=%+.1f 经校验节点投票更新为 %+.1f（%s）！", g_sb_q0, app_new, app_new >= 0 ? "成功翻正!" : "仍为负");
-                draw_deriv_step_card(4, "LDPC 分层 OMS 校验节点投票纠错", "可靠邻居把符号积与次小幅值投给受污染比特，将其翻正。",
-                    R"(m_{c\to v} = \left(\prod_{v'\ne v}\sgn(q_{v'})\right)\max(0, \min_{v'\ne v}|q_{v'}|-\beta), \quad \mathrm{APP}' = q_0 + m_{c\to v})", nb, tk);
-                vdiag_ldpc_tanner(g_sb_q0, g_sb_q1, g_sb_q2, m_c2v, app_new);
+                float m_spa = 2.0f * atanhf(clampf(tanhf(0.5f * g_sb_q1) * tanhf(0.5f * g_sb_q2), -0.9999f, 0.9999f));
+                float m_msa = sgn_prod * min_abs;
+                float m_nms = sgn_prod * (0.75f * min_abs);
+                float m_sel = (g_sb_ldpc_alg == 0) ? m_spa : ((g_sb_ldpc_alg == 1) ? m_msa : ((g_sb_ldpc_alg == 2) ? m_nms : m_c2v));
+                float app_sel = g_sb_q0 + m_sel;
+                if (g_sb_ldpc_alg == 0) {
+                    snprintf(nb, sizeof(nb), R"(m_{\mathrm{SPA}} = 2\,\mathrm{atanh}(	anh(%.1f)	anh(%.1f)) = %+.2f \Rightarrow \mathrm{APP}' = %+.2f)", 0.5f*g_sb_q1, 0.5f*g_sb_q2, m_spa, app_sel);
+                    draw_deriv_step_card(4, "经典 LDPC · SPA 精确和积算法 (Belief Propagation)",
+                        "严格按概率因子图推导出的最优校验更新公式，精度最高，但双曲正切 tanh/atanh 硬件开销极高。",
+                        R"(m_{c	o v} = 2\,\mathrm{atanh}\left(\prod_{v'
+e v} 	anh\left(rac{q_{v'}}{2}ight)ight))", nb,
+                        "对比其余 3 种硬件近似: MSA=%+.2f, NMS=%+.2f, OMS=%+.2f（OMS 最逼近 SPA 且仅需减法器）！");
+                } else if (g_sb_ldpc_alg == 1) {
+                    snprintf(nb, sizeof(nb), R"(m_{\mathrm{MSA}} = (%+.0f)\cdot\min(|%.1f|,|%.1f|) = %+.2f \;\;(	ext{精确SPA}=%+.2f))", sgn_prod, g_sb_q1, g_sb_q2, m_msa, m_spa);
+                    draw_deriv_step_card(4, "经典 LDPC · MSA 标准最小和算法",
+                        "用最小幅值近似 tanh 乘积，彻底消除非线性运算，但会系统性高估外信息幅值（需用 NMS/OMS 修正）。",
+                        R"(m_{c	o v} = \left(\prod_{v'
+e v}\sgn(q_{v'})ight)\min_{v'
+e v}|q_{v'}|)", nb, "看代入值: MSA 总是略大于精确 SPA。");
+                } else if (g_sb_ldpc_alg == 2) {
+                    snprintf(nb, sizeof(nb), R"(m_{\mathrm{NMS}} = (%+.0f)\cdot 0.75\cdot %.1f = %+.2f \;\;(	ext{精确SPA}=%+.2f))", sgn_prod, min_abs, m_nms, m_spa);
+                    draw_deriv_step_card(4, "经典 LDPC · NMS 归一化最小和 (α=0.75)",
+                        "对最小和结果乘以衰减因子 α=0.75（硬件移位 1/2 + 1/4），有效消除幅值高估，逼近 SPA 性能。",
+                        R"(m_{c	o v} = lpha\left(\prod_{v'
+e v}\sgn(q_{v'})ight)\min_{v'
+e v}|q_{v'}|, \quad lpha=0.75)", nb, "NMS 与 OMS 是 5G NR 商用基带芯片的两大主力译码核。");
+                } else {
+                    snprintf(nb, sizeof(nb), R"(m_{\mathrm{OMS}} = (%+.0f)\cdot\max(0, %.1f-0.5) = %+.2f \;\;(	ext{精确SPA}=%+.2f) \Rightarrow \mathrm{APP}'=%+.2f)", sgn_prod, min_abs, m_c2v, m_spa, app_sel);
+                    snprintf(tk, sizeof(tk), "噪翻比特 q0=%+.1f 经 OMS 投票更新为 %+.2f（%s）！对比 SPA=%+.2f。", g_sb_q0, app_sel, app_sel >= 0 ? "成功翻正!" : "仍为负", m_spa);
+                    draw_deriv_step_card(4, "经典 LDPC · 分层 OMS 偏置最小和 (β=0.5)",
+                        "从最小幅值中减去固定偏置 β=0.5，硬件只需比较器与减法器，即可达到几乎与 SPA 相同的 BLER！",
+                        R"(m_{c	o v} = \left(\prod_{v'
+e v}\sgn(q_{v'})ight)\max(0, \min_{v'
+e v}|q_{v'}|-eta), \quad \mathrm{APP}' = q_0 + m_{c	o v})", nb, tk);
+                }
+                vdiag_ldpc_tanner(g_sb_q0, g_sb_q1, g_sb_q2, m_sel, app_sel);
             }
         } else if (g_quest_idx == 8) {
             float f_val = ((g_sb_pol_l0 >= 0 ? 1.0f : -1.0f) * (g_sb_pol_l1 >= 0 ? 1.0f : -1.0f)) * std::min(fabsf(g_sb_pol_l0), fabsf(g_sb_pol_l1));
@@ -867,10 +930,22 @@ static void draw_beginner_classroom_view() {
             if (st >= 4) {
                 snprintf(nb, sizeof(nb), R"(\text{Polar } N=%d, \; \mathrm{CRC24C}=\text{%s}, \; \text{FA 不一致比特 } \mathrm{IBC}=%d)",
                          g_nr.pdcch_polar_N, g_nr.pdcch_crc_ok ? "PASS" : "FAIL", g_nr.pdcch_fa_ibc);
-                draw_deriv_step_card(4, "CRC24C 校验与重编码 FA Checker 虚警剔除",
-                    "译码通过 CRC 后再重编码与原始接收 LLR 逐比特比对符号，若不一致比特数 IBC 过高则判为虚警！",
-                    R"(\mathrm{IBC} = \sum_{n=0}^{N-1} \mathbb{I}\left(\mathrm{sign}(\mathrm{LLR}_n) \ne (1 - 2\hat{x}_n)\right))", nb,
-                    "防止纯噪声盲检时因 CRC 偶然碰撞误解出虚假调度指令。");
+                if (g_sb_polar_alg == 1) {
+                    float pm_pen = (f_val >= 0.0f) ? fabsf(f_val) : 0.0f;
+                    snprintf(nb, sizeof(nb), R"(	ext{保留 } L=8	ext{ 条最优路径: 若硬判与 } f=%+.2f	ext{ 相反则惩罚 } \Delta\mathrm{PM} = |f| = %.2f)", f_val, fabsf(f_val));
+                    draw_deriv_step_card(4, "经典算法 · CA-SCL (CRC 辅助列表译码) 与 FA Checker",
+                        "SC 单路径一旦某位判错就会一路错到底；CA-SCL 同时保留 L=8 条路径并按路径度量 PM 剪枝，最后用 CRC24C 挑出唯一正确路径！",
+                        R"(\mathrm{PM}_i^{(l)} = \mathrm{PM}_{i-1}^{(l)} + egin{cases} 0, & \hat{u}_i = \mathrm{sign}(L_i) \ |L_i|, & \hat{u}_i 
+e \mathrm{sign}(L_i) \end{cases})", nb,
+                        "5G NR 控制信道普遍采用 CA-SCL (L=8)，比 SC 获得约 1.5~2.5 dB 编码增益！");
+                    (void)pm_pen;
+                } else {
+                    draw_deriv_step_card(4, "CRC24C 校验与重编码 FA Checker 虚警剔除",
+                        "译码通过 CRC 后再重编码与原始接收 LLR 逐比特比对符号，若不一致比特数 IBC 过高则判为虚警！",
+                        R"(\mathrm{IBC} = \sum_{n=0}^{N-1} \mathbb{I}\left(\mathrm{sign}(\mathrm{LLR}_n) 
+e (1 - 2\hat{x}_n)ight))", nb,
+                        "防止纯噪声盲检时因 CRC 偶然碰撞误解出虚假调度指令。");
+                }
             }
         } else {
             float s1 = std::max(0.01f, g_nr.singular_s1), s2 = std::max(0.001f, g_nr.singular_s2);

@@ -125,8 +125,10 @@ static BaselineSnap g_baseA;
 /* ==================== 窗口自适应缩放、持续通信仿真与全链路公式数据流状态 ==================== */
 static float g_ui_scale = 1.0f;
 static float g_applied_scale = -1.0f;
-ImFont *g_math_font = nullptr;        /* LaTeX 风格正体衬线数学字体 (Cambria / Times) */
-ImFont *g_math_italic_font = nullptr; /* LaTeX 风格斜体衬线数学字体 (Cambria Italic / Times Italic / Georgia Italic) */
+ImFont *g_math_font = nullptr;           /* 20px 高清正体衬线数学字体 */
+ImFont *g_math_italic_font = nullptr;    /* 20px 高清斜体衬线数学字体 */
+ImFont *g_math_font_sm = nullptr;        /* 14px 高清小号正体数学字体 (上下标专用) */
+ImFont *g_math_italic_font_sm = nullptr; /* 14px 高清小号斜体数学字体 */
 static inline float S(float px) { return px * g_ui_scale; }
 
 static bool   g_show_flow_map   = false; /* 全链路公式与数据流向串联图独立视窗 */
@@ -568,7 +570,7 @@ static int g_formula_stage = 0; /* 0=关闭, 1..8=实时公式与中间变量透
 static void draw_formula_line(const char *tex) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float sz = S(15.0f);
+    float sz = S(16.5f);
     ImU32 col = g_dark_theme ? IM_COL32(115, 226, 252, 255) : IM_COL32(12, 95, 165, 255);
     latex_math::Metrics m = latex_math::measure_tex(tex, sz, true);
     float h = std::max(S(20.0f), m.asc + m.desc + S(4.0f));
@@ -618,7 +620,7 @@ static void draw_latex_eq_box(const char *eq_no, const char *tex, const char *li
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     float box_w = std::max(S(240.0f), ImGui::GetContentRegionAvail().x);
-    float fsz = S(18.0f);
+    float fsz = S(20.0f);
     latex_math::Metrics m = latex_math::measure_tex(tex, fsz, false);
 
     float eq_no_w = (eq_no && eq_no[0]) ? (ImGui::CalcTextSize(eq_no).x + S(18.0f)) : S(12.0f);
@@ -642,7 +644,7 @@ static void draw_latex_eq_box(const char *eq_no, const char *tex, const char *li
     ImU32 bg     = g_dark_theme ? IM_COL32(10, 17, 31, 245)  : IM_COL32(246, 249, 254, 255);
     ImU32 bd     = g_dark_theme ? IM_COL32(42, 72, 114, 210) : IM_COL32(190, 206, 226, 255);
     ImU32 accent = IM_COL32(56, 218, 245, 235);
-    ImU32 c_math = g_dark_theme ? IM_COL32(230, 242, 255, 255) : IM_COL32(16, 36, 68, 255);
+    ImU32 c_math = g_dark_theme ? IM_COL32(246, 250, 255, 255) : IM_COL32(12, 28, 56, 255);
 
     dl->AddRectFilled(p0, ImVec2(p0.x + box_w, p0.y + box_h), bg, S(6.0f));
     dl->AddRect(p0, ImVec2(p0.x + box_w, p0.y + box_h), bd, S(6.0f));
@@ -2341,19 +2343,29 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     mb.AddRanges(io.Fonts->GetGlyphRangesDefault());
     mb.AddRanges(math_ranges);
     mb.BuildRanges(&math_only_ranges);
+    ImFontConfig mcfg;
+    mcfg.OversampleH = 4;
+    mcfg.OversampleV = 3;
+    mcfg.PixelSnapH  = true;
+    mcfg.RasterizerMultiply = 1.22f;
+    ImFontConfig mcfg_sm = mcfg;
+    mcfg_sm.RasterizerMultiply = 1.28f;
     for (const char *mfp : math_roman_fonts) {
         if (GetFileAttributesA(mfp) != INVALID_FILE_ATTRIBUTES) {
-            g_math_font = io.Fonts->AddFontFromFileTTF(mfp, 28.0f, nullptr, math_only_ranges.Data);
+            g_math_font    = io.Fonts->AddFontFromFileTTF(mfp, 20.0f, &mcfg, math_only_ranges.Data);
+            g_math_font_sm = io.Fonts->AddFontFromFileTTF(mfp, 14.0f, &mcfg_sm, math_only_ranges.Data);
             break;
         }
     }
     for (const char *mfp : math_italic_fonts) {
         if (GetFileAttributesA(mfp) != INVALID_FILE_ATTRIBUTES) {
-            g_math_italic_font = io.Fonts->AddFontFromFileTTF(mfp, 28.0f, nullptr, math_only_ranges.Data);
+            g_math_italic_font    = io.Fonts->AddFontFromFileTTF(mfp, 20.0f, &mcfg, math_only_ranges.Data);
+            g_math_italic_font_sm = io.Fonts->AddFontFromFileTTF(mfp, 14.0f, &mcfg_sm, math_only_ranges.Data);
             break;
         }
     }
     if (!g_math_italic_font) g_math_italic_font = g_math_font;
+    if (!g_math_italic_font_sm) g_math_italic_font_sm = g_math_font_sm ? g_math_font_sm : g_math_italic_font;
 
     ImGui_ImplWin32_InitForOpenGL(g_hw);
     ImGui_ImplOpenGL3_Init("#version 330");

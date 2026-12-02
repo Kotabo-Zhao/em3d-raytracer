@@ -21,8 +21,10 @@
 #include <string.h>
 
 /* 由 studio_app.cpp 提供的数学字体与缩放函数 */
-extern ImFont *g_math_font;        /* 正体衬线数学字体 (Cambria / Times) */
-extern ImFont *g_math_italic_font; /* 斜体衬线数学字体 (Cambria Italic / Times Italic / Georgia Italic) */
+extern ImFont *g_math_font;           /* 20px 高清正体衬线数学字体 */
+extern ImFont *g_math_italic_font;    /* 20px 高清斜体衬线数学字体 */
+extern ImFont *g_math_font_sm;        /* 14px 高清小号正体数学字体 (上下标专用，避免降采样发糊) */
+extern ImFont *g_math_italic_font_sm; /* 14px 高清小号斜体数学字体 */
 
 namespace latex_math {
 
@@ -146,6 +148,8 @@ static const CmdEntry kSymTable[] = {
     { "leftarrow",  "←", FontStyle::Roman },
     { "gets",       "←", FontStyle::Roman },
     { "Rightarrow", "⇒", FontStyle::Roman },
+    { "iff",        "⇔", FontStyle::Roman },
+    { "Leftrightarrow", "⇔", FontStyle::Roman },
     { "partial",    "∂", FontStyle::Roman },
     { "nabla",      "∇", FontStyle::Roman },
     { "angle",      "∠", FontStyle::Roman },
@@ -484,14 +488,18 @@ private:
     }
 };
 
-static inline ImFont *pick_font(FontStyle st) {
+static inline ImFont *pick_font(FontStyle st, float sz = 20.0f) {
     ImFont *ui_f = ImGui::GetFont();
     if (st == FontStyle::UI) return ui_f;
+    bool use_sm = (sz <= 15.2f);
     if (st == FontStyle::Italic || st == FontStyle::Auto) {
+        if (use_sm && g_math_italic_font_sm) return g_math_italic_font_sm;
         if (g_math_italic_font) return g_math_italic_font;
+        if (use_sm && g_math_font_sm) return g_math_font_sm;
         if (g_math_font) return g_math_font;
         return ui_f;
     }
+    if (use_sm && g_math_font_sm) return g_math_font_sm;
     return g_math_font ? g_math_font : ui_f;
 }
 
@@ -506,7 +514,7 @@ static void measure(Node *n, float sz, bool compact_ops) {
             break;
         }
         case NodeKind::Text: {
-            ImFont *f = pick_font(n->style);
+            ImFont *f = pick_font(n->style, sz);
             ImVec2 ts = f->CalcTextSizeA(sz, FLT_MAX, 0.0f, n->text.c_str());
             float extra = (n->style == FontStyle::BoldRoman) ? 0.8f : 0.0f;
             /* 二元运算符两侧留微距 */
@@ -531,7 +539,7 @@ static void measure(Node *n, float sz, bool compact_ops) {
         }
         case NodeKind::SubSup: {
             measure(n->a.get(), sz, compact_ops);
-            float ssz = std::max(8.5f, sz * 0.68f);
+            float ssz = std::max(11.5f, sz * 0.73f);
             float sw = 0.0f;
             float asc = n->a ? n->a->asc : sz * 0.5f;
             float desc = n->a ? n->a->desc : sz * 0.3f;
@@ -551,7 +559,7 @@ static void measure(Node *n, float sz, bool compact_ops) {
             break;
         }
         case NodeKind::Frac: {
-            float fsz = std::max(9.5f, sz * 0.86f);
+            float fsz = std::max(12.5f, sz * 0.88f);
             measure(n->a.get(), fsz, true);
             measure(n->b.get(), fsz, true);
             float bw = std::max(n->a ? n->a->w : 0.0f, n->b ? n->b->w : 0.0f) + sz * 0.45f;
@@ -579,9 +587,9 @@ static void measure(Node *n, float sz, bool compact_ops) {
         }
         case NodeKind::BigOp: {
             float osz = compact_ops ? (sz * 1.15f) : (sz * 1.38f);
-            ImFont *f = pick_font(FontStyle::Roman);
+            ImFont *f = pick_font(FontStyle::Roman, osz);
             ImVec2 os = f->CalcTextSizeA(osz, FLT_MAX, 0.0f, n->text.c_str());
-            float lsz = std::max(8.5f, sz * 0.64f);
+            float lsz = std::max(11.0f, sz * 0.68f);
             if (n->b) measure(n->b.get(), lsz, true);
             if (n->c) measure(n->c.get(), lsz, true);
             if (compact_ops) {
@@ -669,15 +677,16 @@ static void render(ImDrawList *dl, const Node *n, float x, float axis_y, float s
         case NodeKind::Space:
             break;
         case NodeKind::Text: {
-            ImFont *f = pick_font(n->style);
+            ImFont *f = pick_font(n->style, sz);
             bool is_bin = (n->text == "=" || n->text == "+" || n->text == "-" || n->text == "≈" ||
                            n->text == "≤" || n->text == "≥" || n->text == "≠" || n->text == "→" ||
                            n->text == "⇒" || n->text == "←" || n->text == "∈" || n->text == "⊕");
             float pad = is_bin ? (sz * 0.11f) : 0.0f;
             float ty = axis_y - sz * 0.52f;
-            dl->AddText(f, sz, ImVec2(x + pad, ty), col, n->text.c_str());
+            float rx = floorf(x + pad + 0.5f), ry = floorf(ty + 0.5f);
+            dl->AddText(f, sz, ImVec2(rx, ry), col, n->text.c_str());
             if (n->style == FontStyle::BoldRoman) {
-                dl->AddText(f, sz, ImVec2(x + pad + 0.75f, ty), col, n->text.c_str());
+                dl->AddText(f, sz, ImVec2(rx + 1.0f, ry), col, n->text.c_str());
             }
             break;
         }
@@ -692,7 +701,7 @@ static void render(ImDrawList *dl, const Node *n, float x, float axis_y, float s
         case NodeKind::SubSup: {
             if (n->a) render(dl, n->a.get(), x, axis_y, sz, col, compact_ops);
             float sx = x + (n->a ? n->a->w : 0.0f) + sz * 0.02f;
-            float ssz = std::max(8.5f, sz * 0.68f);
+            float ssz = std::max(11.5f, sz * 0.73f);
             if (n->b) {
                 float sub_y = axis_y + sz * 0.28f;
                 render(dl, n->b.get(), sx, sub_y, ssz, col, true);
@@ -704,7 +713,7 @@ static void render(ImDrawList *dl, const Node *n, float x, float axis_y, float s
             break;
         }
         case NodeKind::Frac: {
-            float fsz = std::max(9.5f, sz * 0.86f);
+            float fsz = std::max(12.5f, sz * 0.88f);
             float bar_w = n->w - sz * 0.16f;
             float bx = x + sz * 0.08f;
             float gap = sz * 0.14f;
@@ -715,7 +724,8 @@ static void render(ImDrawList *dl, const Node *n, float x, float axis_y, float s
                 render(dl, n->a.get(), nx, ny, fsz, col, true);
             }
             /* 水平分数线 */
-            dl->AddLine(ImVec2(bx, axis_y), ImVec2(bx + bar_w, axis_y), col, 1.35f);
+            float by = floorf(axis_y) + 0.5f;
+            dl->AddLine(ImVec2(floorf(bx), by), ImVec2(floorf(bx + bar_w), by), col, 1.6f);
             /* 分母居中 */
             if (n->b) {
                 float dx = bx + (bar_w - n->b->w) * 0.5f;
@@ -768,17 +778,17 @@ static void render(ImDrawList *dl, const Node *n, float x, float axis_y, float s
         }
         case NodeKind::BigOp: {
             float osz = compact_ops ? (sz * 1.15f) : (sz * 1.38f);
-            ImFont *f = pick_font(FontStyle::Roman);
+            ImFont *f = pick_font(FontStyle::Roman, osz);
             ImVec2 os = f->CalcTextSizeA(osz, FLT_MAX, 0.0f, n->text.c_str());
-            float lsz = std::max(8.5f, sz * 0.64f);
+            float lsz = std::max(11.0f, sz * 0.68f);
             if (compact_ops) {
-                dl->AddText(f, osz, ImVec2(x, axis_y - osz * 0.54f), col, n->text.c_str());
+                dl->AddText(f, osz, ImVec2(floorf(x + 0.5f), floorf(axis_y - osz * 0.54f + 0.5f)), col, n->text.c_str());
                 float sx = x + os.x + sz * 0.04f;
                 if (n->b) render(dl, n->b.get(), sx, axis_y + sz * 0.30f, lsz, col, true);
                 if (n->c) render(dl, n->c.get(), sx, axis_y - sz * 0.32f, lsz, col, true);
             } else {
                 float cx = x + n->w * 0.5f;
-                dl->AddText(f, osz, ImVec2(cx - os.x * 0.5f, axis_y - osz * 0.52f), col, n->text.c_str());
+                dl->AddText(f, osz, ImVec2(floorf(cx - os.x * 0.5f + 0.5f), floorf(axis_y - osz * 0.52f + 0.5f)), col, n->text.c_str());
                 if (n->c) render(dl, n->c.get(), cx - n->c->w * 0.5f, axis_y - osz * 0.50f - n->c->desc - sz * 0.02f, lsz, col, true);
                 if (n->b) render(dl, n->b.get(), cx - n->b->w * 0.5f, axis_y + osz * 0.46f + n->b->asc + sz * 0.02f, lsz, col, true);
             }

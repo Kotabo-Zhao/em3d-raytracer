@@ -1160,3 +1160,65 @@ void scene_add_human(Scene *s, float cx, float cy, float yaw) {
     add_human_raw(s, cx, cy);
     sync_new_tris_to_mesh(s, old_n);
 }
+
+static void push_box_mesh(Scene *s, float x0, float y0, float z0,
+                          float x1, float y1, float z1, int mat, int bid) {
+    V3 p000 = v3(x0, y0, z0), p100 = v3(x1, y0, z0), p110 = v3(x1, y1, z0), p010 = v3(x0, y1, z0);
+    V3 p001 = v3(x0, y0, z1), p101 = v3(x1, y0, z1), p111 = v3(x1, y1, z1), p011 = v3(x0, y1, z1);
+    /* 4 sides + roof (outward CCW normals) */
+    push_tri_mesh(s, p000, p100, p101, mat, bid); push_tri_mesh(s, p000, p101, p001, mat, bid); /* -Y */
+    push_tri_mesh(s, p100, p110, p111, mat, bid); push_tri_mesh(s, p100, p111, p101, mat, bid); /* +X */
+    push_tri_mesh(s, p110, p010, p011, mat, bid); push_tri_mesh(s, p110, p011, p111, mat, bid); /* +Y */
+    push_tri_mesh(s, p010, p000, p001, mat, bid); push_tri_mesh(s, p010, p001, p011, mat, bid); /* -X */
+    push_tri_mesh(s, p001, p101, p111, mat, bid); push_tri_mesh(s, p001, p111, p011, mat, bid); /* +Z */
+}
+
+void scene_reset_empty(Scene *s, float size, int ground_mat) {
+    if (!s) return;
+    if (size < 20.0f) size = 100.0f;
+    s->size = size;
+    s->nbld = 0; s->ntri = 0; s->nvtx = 0; s->nidx = 0;
+    s->nbvh = 0; s->bvh_root = -1; s->max_h = 1.0f;
+    if (ground_mat < 0 || ground_mat >= MAT3_COUNT) ground_mat = M_ASPHALT;
+    float lo = -size * 0.6f, hi = size * 1.6f;
+    V3 g0 = v3(lo, lo, 0.0f), g1 = v3(hi, lo, 0.0f), g2 = v3(hi, hi, 0.0f), g3 = v3(lo, hi, 0.0f);
+    push_tri_mesh(s, g0, g1, g2, ground_mat, -1);
+    push_tri_mesh(s, g0, g2, g3, ground_mat, -1);
+    scene_rebuild_bvh(s);
+}
+
+void scene_add_box_building(Scene *s, float x0, float y0, float x1, float y1,
+                            float h, int mat, int style) {
+    if (!s || h < 0.2f) return;
+    if (x0 > x1) { float t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { float t = y0; y0 = y1; y1 = t; }
+    if (x1 - x0 < 0.2f || y1 - y0 < 0.2f) return;
+    if (mat < 0 || mat >= MAT3_COUNT) mat = M_CONCRETE;
+    int bid = s->nbld;
+    push_bld(s, x0, y0, x1, y1, h, mat, 0);
+    if (style == 1 && h >= 10.0f) {
+        /* 现代阶梯退台塔楼 + 屋顶机房 */
+        float h1 = h * 0.72f;
+        push_box_mesh(s, x0, y0, 0.0f, x1, y1, h1, mat, bid);
+        float dx = (x1 - x0) * 0.14f, dy = (y1 - y0) * 0.14f;
+        push_box_mesh(s, x0 + dx, y0 + dy, h1, x1 - dx, y1 - dy, h, M_GLASS, bid);
+        float px = (x1 - x0) * 0.30f, py = (y1 - y0) * 0.30f;
+        push_box_mesh(s, x0 + px, y0 + py, h, x1 - px, y1 - py, h + 2.2f, M_METAL, bid);
+    } else if (style == 2) {
+        /* 坡屋顶住宅建筑 */
+        float rh = fminf(4.5f, 0.35f * fminf(x1 - x0, y1 - y0));
+        float h_wall = h > rh + 1.5f ? (h - rh) : h * 0.75f;
+        push_box_mesh(s, x0, y0, 0.0f, x1, y1, h_wall, mat, bid);
+        float my = 0.5f * (y0 + y1);
+        V3 a0 = v3(x0, y0, h_wall), a1 = v3(x1, y0, h_wall);
+        V3 b0 = v3(x0, y1, h_wall), b1 = v3(x1, y1, h_wall);
+        V3 r0 = v3(x0, my, h),      r1 = v3(x1, my, h);
+        push_tri_mesh(s, a0, a1, r1, M_BRICK, bid); push_tri_mesh(s, a0, r1, r0, M_BRICK, bid);
+        push_tri_mesh(s, b1, b0, r0, M_BRICK, bid); push_tri_mesh(s, b1, r0, r1, M_BRICK, bid);
+        push_tri_mesh(s, b0, a0, r0, mat, bid);
+        push_tri_mesh(s, a1, b1, r1, mat, bid);
+    } else {
+        push_box_mesh(s, x0, y0, 0.0f, x1, y1, h, mat, bid);
+    }
+    scene_rebuild_bvh(s);
+}

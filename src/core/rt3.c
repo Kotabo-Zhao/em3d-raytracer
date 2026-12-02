@@ -327,7 +327,7 @@ static double exit_dist(const Rt3 *r, V3 p, V3 d) {
     if (d.y >  1e-12f) { double v = (sz - p.y) / d.y; if (v > 0 && v < t) t = v; }
     if (d.y < -1e-12f) { double v = (0.0 - p.y) / d.y; if (v > 0 && v < t) t = v; }
     if (d.z >  1e-12f) { double v = (zt - p.z) / d.z; if (v > 0 && v < t) t = v; }
-    if (d.z < -1e-12f) { double v = (0.0 - p.z) / d.z; if (v > 0 && v < t) t = v; }
+    if (d.z < -1e-12f) { double v = (-1.0 - p.z) / d.z; if (v > 0 && v < t) t = v; }
     if (t > 1e29) t = 2.0 * (sz + zt);
     return t;
 }
@@ -417,9 +417,12 @@ static void deposit(Worker *wk, V3 a, V3 b, double L0, C2 amp, int depth, int ca
                 double w = 1.0 - sqrt(perp2) / tube;
                 if (calib) { wk->w0[ri] += w; continue; }
 
-                double L_eff = L > 0.05 ? L : 0.05;
+                /* 球面波前相位校正: L_wave = sqrt(L^2 + perp^2) 为发射点/镜像点到接收点的精确欧氏距离,
+                 * 彻底消除毫米波 (28/60 GHz) 接收球内相邻射线的平面波投影相位自相消误差! */
+                double L_wave = sqrt(L * L + perp2);
+                double L_eff = L_wave > 0.05 ? L_wave : 0.05;
                 if (coherent) {
-                    double ph = -r->k0 * L;
+                    double ph = -r->k0 * L_wave;
                     double mag = w * sf_sqrt / L_eff;
                     C2 rot = c2((float)(cos(ph) * mag), (float)(sin(ph) * mag));
                     wk->esum[ri] = ca(wk->esum[ri], cm(amp, rot));
@@ -1184,9 +1187,10 @@ static void probe_deposit(Probe *pb, V3 a, V3 b, double L0, C2 amp, int calib) {
     double w = 1.0 - sqrt(perp2) / tube;
     if (calib) { pb->w0 += w; return; }
 
-    double L_eff = L > 0.05 ? L : 0.05;
+    double L_wave = sqrt(L * L + perp2);
+    double L_eff = L_wave > 0.05 ? L_wave : 0.05;
     double sf = r->sf_k / (L_eff * L_eff);
-    probe_add(pb, amp, sf, w, L, d);
+    probe_add(pb, amp, sf, w, L_wave, d);
 }
 
 static void probe_trace(Probe *pb, V3 p, V3 d, double L, C2 amp,
@@ -1348,28 +1352,64 @@ void rt3_probe(const Scene *sc, const Rt3Cfg *cfg, V3 rx, PathList *out) {
         }
     }
     if ((eff_pm & RT3_PROP_SCAT) && sc->nbld > 0) {
-        /* Lambertian 表面粗糙度漫散射近似 (每栋建筑选取主受照面中心散射点) */
+        /* Degli-Esposti (IEEE TAP 2007) Effective Roughness Lambertian 漫散射:
+         * 仅在同时面向 TX 与 RX (cos_i > 0, cos_s > 0) 且双向无遮挡的真实建筑外立面产生散射径:
+         * P_s / P_t = (lambda / (4*pi))^2 * (S^2 * A * cos_i * cos_s) / (pi * d1^2 * d2^2) */
+        double lam = C0 / ((double)cfg->freq_ghz * 1e9);
+        double fs_k = (lam / (4.0 * PI3)) * (lam / (4.0 * PI3));
         for (int b = 0; b < sc->nbld && n < EM3D_MAX_PATHS; b++) {
             const Bld3 *bl = &sc->bld[b];
-            V3 sp = v3(0.5f * (bl->x0 + bl->x1), 0.5f * (bl->y0 + bl->y1), 0.5f * bl->h);
-            double d1 = ln(sb(sp, cfg->tx));
-            double d2 = ln(sb(rx, sp));
-            if (d1 < 1.0 || d2 < 1.0) continue;
+            float cx = 0.5f * (bl->x0 + bl->x1), cy = 0.5f * (bl->y0 + bl->y1), cz = 0.5f * bl->h;
+            float wx = bl->x1 - bl->x0, wy = bl->y1 - bl->y0;
+            V3 fpos[5] = {
+                v3(bl->x0 - 0.05f, cy, cz),
+                v3(bl->x1 + 0.05f, cy, cz),
+                v3(cx, bl->y0 - 0.05f, cz),
+                v3(cx, bl->y1 + 0.05f, cz),
+                v3(cx, cy, bl->h + 0.05f)
+            };
+            V3 fnrm[5] = {
+                v3(-1, 0, 0), v3(1, 0, 0), v3(0, -1, 0), v3(0, 1, 0), v3(0, 0, 1)
+            };
+            double farea[5] = {
+                (double)wy * (double)bl->h, (double)wy * (double)bl->h,
+                (double)wx * (double)bl->h, (double)wx * (double)bl->h,
+                (double)wx * (double)wy
+            };
             double rough = (double)MAT3[bl->mat].rough;
             if (rough < 0.05) rough = 0.15;
-            double area = (double)(bl->x1 - bl->x0) * (double)bl->h * 0.25;
-            double lam = C0 / ((double)cfg->freq_ghz * 1e9);
-            double p_scat = (rough * rough * area * lam * lam) / (64.0 * PI3 * PI3 * PI3 * d1 * d1 * d2 * d2);
-            if (p_scat < 1e-16) continue;
+            double best_p = 0.0;
+            V3 best_sp = fpos[0];
+            double best_d1 = 1.0, best_d2 = 1.0;
+            for (int f = 0; f < 5; f++) {
+                V3 sp = fpos[f];
+                V3 to_tx = sb(cfg->tx, sp);
+                V3 to_rx = sb(rx, sp);
+                double d1 = ln(to_tx), d2 = ln(to_rx);
+                if (d1 < 1.0 || d2 < 1.0) continue;
+                V3 u_tx = ml(to_tx, (float)(1.0 / d1));
+                V3 u_rx = ml(to_rx, (float)(1.0 / d2));
+                double cos_i = dt(u_tx, fnrm[f]);
+                double cos_s = dt(u_rx, fnrm[f]);
+                if (cos_i <= 0.05 || cos_s <= 0.05) continue;
+                /* 双向 SAH-BVH Any-Hit 遮挡剔除 */
+                if (scene_occluded(sc, sp, u_tx, (float)(d1 - 0.1), -1)) continue;
+                if (scene_occluded(sc, sp, u_rx, (float)(d2 - 0.1), -1)) continue;
+                double p_scat = fs_k * (rough * rough * farea[f] * cos_i * cos_s) / (PI3 * d1 * d1 * d2 * d2);
+                if (p_scat > best_p) {
+                    best_p = p_scat; best_sp = sp; best_d1 = d1; best_d2 = d2;
+                }
+            }
+            if (best_p < 1e-16) continue;
             PathRec *q = &out->p[n++];
             memset(q, 0, sizeof(*q));
-            q->delay_ns = (d1 + d2) / C0 * 1e9;
-            q->amp_db = 10.0 * log10(p_scat) + (double)cfg->tx_gain + (double)cfg->rx_gain;
-            q->phase_rad = fmod(-r->k0 * (d1 + d2) + 0.7 * (double)b, 2.0 * PI3);
+            q->delay_ns = (best_d1 + best_d2) / C0 * 1e9;
+            q->amp_db = 10.0 * log10(best_p) + (double)cfg->tx_gain + (double)cfg->rx_gain;
+            q->phase_rad = fmod(-r->k0 * (best_d1 + best_d2) + 0.7 * (double)b, 2.0 * PI3);
             if (q->phase_rad > PI3) q->phase_rad -= 2.0 * PI3;
             if (q->phase_rad < -PI3) q->phase_rad += 2.0 * PI3;
-            V3 da = nm(sb(rx, sp));
-            V3 dd = nm(sb(sp, cfg->tx));
+            V3 da = nm(sb(rx, best_sp));
+            V3 dd = nm(sb(best_sp, cfg->tx));
             q->aoa_az = atan2f(da.y, da.x);
             q->aoa_el = asinf(clampf(da.z, -1.0f, 1.0f));
             q->aod_az = atan2f(dd.y, dd.x);
@@ -1378,15 +1418,16 @@ void rt3_probe(const Scene *sc, const Rt3Cfg *cfg, V3 rx, PathList *out) {
             q->nscat = 1;
             q->npts = 3;
             q->pts[0] = cfg->tx;
-            q->pts[1] = sp;
+            q->pts[1] = best_sp;
             q->pts[2] = rx;
-            tot += p_scat;
+            tot += best_p;
         }
     }
     for (int k = 0; k < nd && n < EM3D_MAX_PATHS; k++) {
         PathRec rec = dp[k];
         rec.amp_db += (double)cfg->tx_gain + (double)cfg->rx_gain;
-        V3 dtx = v3norm(v3sub(rx, txp));
+        V3 target = (rec.npts >= 2) ? rec.pts[1] : rx;
+        V3 dtx = v3norm(v3sub(target, txp));
         rec.aod_az = atan2f(dtx.y, dtx.x);
         rec.aod_el = asinf(clampf(dtx.z, -1.0f, 1.0f));
         out->p[n++] = rec;

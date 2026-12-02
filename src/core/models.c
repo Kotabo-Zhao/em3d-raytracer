@@ -69,9 +69,12 @@ float model_cost231_hata(const ModelCtx *c, float d_m, int metropolitan) {
 }
 
 /* ---------------- 3GPP TR 38.901 ---------------- */
-/* fc 单位 GHz, d3d/hb/hm 单位 m。断点 d'BP = 2*pi*hb*hm*fc/c (c=3e8)。 */
+/* 3GPP TR 38.901 Table 7.4.1-1 Note 1:
+ * d'_BP = 4 * h'_BS * h'_UT * fc / c, 其中 h'_BS = hb - h_E, h'_UT = hm - h_E, h_E = 1.0 m (c = 3e8)。 */
 static double dbp_3gpp(double hb, double hm, double fc_ghz) {
-    return 2.0 * MODEL_PI * hb * hm * (fc_ghz * 1e9) / C_3GPP;
+    double hb_eff = hb > 1.5 ? (hb - 1.0) : (0.5 * hb);
+    double hm_eff = hm > 1.2 ? (hm - 1.0) : (0.5 * hm);
+    return 4.0 * hb_eff * hm_eff * (fc_ghz * 1e9) / C_3GPP;
 }
 
 float model_3gpp_dbp(const ModelCtx *c) {

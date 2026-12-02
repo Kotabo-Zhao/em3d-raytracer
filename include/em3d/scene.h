@@ -85,6 +85,8 @@ void scene_add_poly_building(Scene *s, float cx, float cy, float r, float h, int
 void scene_add_tree(Scene *s, float cx, float cy, float scale);
 void scene_add_streetlight(Scene *s, float cx, float cy, float h, float dir_x, float dir_y);
 void scene_add_human(Scene *s, float cx, float cy, float yaw);
+void scene_reset_empty(Scene *s, float size, int ground_mat);
+void scene_add_box_building(Scene *s, float x0, float y0, float x1, float y1, float h, int mat, int style);
 
 #ifdef __cplusplus
 }

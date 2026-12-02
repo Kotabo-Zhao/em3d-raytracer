@@ -431,6 +431,75 @@ static void draw_sandbox_q8_llr(float w, float h, float *out_d0_sq, float *out_d
 }
 
 /* ==================== 零基础教学模式主入口 (全链路 10 关) ==================== */
+
+/* ==================== 教学强化: 自动推演 + 生活类比/工程避坑 + 10关随堂测验 ==================== */
+static bool  g_teach_autoplay = false;
+static float g_teach_timer    = 0.0f;
+static int   g_quiz_sel[10]   = { -1,-1,-1,-1,-1,-1,-1,-1,-1,-1 };
+static bool  g_quiz_done[10]  = { false,false,false,false,false,false,false,false,false,false };
+
+struct TeachInsight {
+    const char *analogy;
+    const char *pitfall;
+    const char *q_text;
+    const char *opts[3];
+    int         ans;
+    const char *q_exp;
+};
+
+static const TeachInsight g_teach_insights[10] = {
+    { "加扰像给快递箱贴随机条码防止分拣机卡壳；CP 循环前缀像在每句语音前加一小段回声缓冲，让上一句的余音不会撞到下一句。",
+      "芯片实坑：忘记除以 √E_QAM 会让 64/256QAM 发射功率飙升 42~170 倍导致 PA 严重削顶；ADC 位宽 < 6 bit 时量化底噪会直接锁死高阶 QAM 上限。",
+      "为什么 16QAM 星座图必须用 Gray 映射而不是自然二进制编号？",
+      { "A. 降低发射平均功率", "B. 相邻星座点仅差 1 比特，把单次符号误判控制在 1 bit 错误", "C. 减少 IFFT 乘法器数量" }, 1,
+      "Gray 映射保证任意相邻星座点汉明距离 = 1，高 SNR 下误判到最近邻点只引起 1 比特翻转，大幅降低未编码 BER。" },
+    { "电磁波在城市传播像黑暗走廊里打手电：直达光最强，玻璃幕墙像镜子反射，绕过楼顶拐角就像声音能传过墙角（绕射）。",
+      "芯片实坑：忽略毫米波球面波前曲率会让接收球内多条射线相位自相消（误差 >1 dB）；TM 极化在布儒斯特角附近反射几乎消失。",
+      "在自由空间中，把通信载频从 3.5 GHz 提高到 28 GHz（8 倍），相同距离下 FSPL 路径损耗增加多少？",
+      { "A. 增加 8 dB", "B. 增加 18.06 dB (20·log10(8))", "C. 增加 24 dB" }, 1,
+      "Friis 公式 FSPL = 20·log10(4πdf/c)，频率扩大 8 倍导致波长缩短 8 倍，各向同性接收天线有效口径缩小 64 倍，损耗增加 20·log10(8) ≈ 18.06 dB。" },
+    { "定时偏 STO 像录像带错位导致频域相位线性拧麻花；频偏 CFO 像音调跑偏，随时间越转越歪最终让所有子载波互相串台。",
+      "芯片实坑：大 STO (>2 样点) 必须在 FD-CDM2 DeOCC 之前做粗去旋转，否则相邻两个导频间相位差过大，会让双层正交码彻底失效！",
+      "5G NR 接收机中，为什么双符号 DM-RS（l0=2 与 l1=11）的细 CFO 估计比 CP 粗估计精确得多？",
+      { "A. 双 DM-RS 间隔 9 个符号，相位累积时间长、抗噪增益高", "B. CP 长度比 DM-RS 更短", "C. DM-RS 不受多径影响" }, 0,
+      "CFO 引起的相位旋转 Δφ = 2π·Δf·Δt，双 DM-RS 间隔 9 个符号（远大于单符号 FFT 时长），同样的相位测量噪声除以更大的 Δt，频率估计方差显著降低。" },
+    { "LS 估计像用粗糙渔网直接捞信号（连噪声一起捞）；LMMSE 像先知道水流规律（时延扩展与 SNR），只留下平滑的真实信道波形。",
+      "芯片实坑：在 2 层 FD-CDM2 中相邻两个导频解扩后值相同，若直接按步长 1 做二阶差分估噪，会把噪声方差低估 3 倍（-4.8 dB）！",
+      "在多径时延扩展较大的 TDL-C (300ns) 信道下，哪种信道估计算法的 NMSE 精度最高？",
+      { "A. LS + 线性插值", "B. 频域 Wiener / LMMSE 估计", "C. 最近邻外推" }, 1,
+      "LMMSE 利用信道频域自相关矩阵 R_hp 和噪声方差 σ² 构造最优线性滤波器，在多径频率选择性衰落与噪声抑制之间取得均方误差最小。" },
+    { "MRC 像只看各自麦克风音量相加；IRC 像降噪耳机，先测出干扰源来自哪个方向（R_nn 非对角元），再精准对准干扰方向挖出一个零陷！",
+      "芯片实坑：Cholesky 白化 L·L^H = R_nn 在低噪或病态矩阵下容易开方出负数，必须加微小对角加载（如 1+2^-8）保护定点数稳定性。",
+      "当同频邻区干扰具有很强的空间相关性（高 INR）时，IRC 相比 MRC 的核心优势来自哪里？",
+      { "A. 利用 R_nn 非对角元进行空间白化，在干扰来波方向形成零陷", "B. 提高发射端功率", "C. 降低 LDPC 迭代次数" }, 0,
+      "MRC 假设各天线噪声独立（丢弃 R_nn 非对角元），无法抑制空间有色干扰；IRC 通过 L^-1 白化把有色干扰压平，实现最优最大 SINR 合并。" },
+    { "ZF 像强行把两根缠在一起的耳机线硬扯开（容易扯断放大噪声）；MMSE 会权衡轻重；RML 球形树搜索则把所有可能的发送组合拿出来精准比对。",
+      "芯片实坑：线性 MMSE 均衡输出 s_MMSE 存在收缩偏置 α_i = 1 - ||r_i^-1||²，直接送硬判或解调必须先除以 α_i 去偏，否则 64/256QAM 边缘点会全错！",
+      "在强相关（高条件数）2×2 MIMO 16QAM 信道下，三种检测器的误码率从低到高排序是？",
+      { "A. ZF < MMSE < RML", "B. RML < MMSE < ZF", "C. MMSE < ZF < RML" }, 1,
+      "ZF 完全忽略噪声在病态矩阵下严重放大噪声；MMSE 引入正则化缓解噪声放大；RML 树搜索逼近最大似然 MLD，在强相关 MIMO 下获得最高分集增益。" },
+    { "硬判决像只说“是/否”的目击证人；LLR 软信息像同时说出“我 95% 确定是 0，但也有 5% 可能是 1”，让后面的 LDPC 译码器知道该信任谁。",
+      "芯片实坑：定点 S(8,3) 量化范围 [-16, +15.875]，若 LLR 漏除 2·σ² 或缩放过大导致大面积削顶饱和，会让 LDPC 译码器丧失软信息区分度。",
+      "对于标准 3GPP Gray-QAM，单个比特的 Max-Log-MAP LLR 与该轴噪声方差 σ_axis² 的关系是？",
+      { "A. LLR 与 σ_axis² 成正比", "B. LLR = (d1² - d0²) / (2·σ_axis²)，与噪声方差成反比", "C. LLR 与噪声方差无关" }, 1,
+      "噪声方差越小（SNR 越高），欧氏距离差对应的对数似然比越大，表示该比特的可靠度越高；漏除因子 2 会导致 LLR 虚高一倍。" },
+    { "LDPC 译码像一场圆桌会议：变量节点（比特）和校验节点（方程）反复交换置信度，只要还有方程不满足，大家就互相修正直到全部达成一致。",
+      "芯片实坑：5G NR LDPC 前 2·Zc 个系统位在发送端被强制打孔（接收 LLR=0），靠高连接度校验节点在头 2~3 次迭代中自动救活。",
+      "5G NR 硬件译码器广泛采用分层 Offset Min-Sum (OMS) 替代精确 SPA，其核心原因是？",
+      { "A. 用比较器+减法替代昂贵的双曲正切 tanh/atanh 查表，且分层更新收敛快约 2 倍", "B. OMS 理论纠错能力超过 SPA", "C. OMS 不需要校验矩阵 H" }, 0,
+      "精确 SPA 需要大量非线性的 tanh/atanh 运算，硬件面积功耗极高；OMS 用 min1/min2 和偏移修正 β 即可逼近 SPA 性能（差距 <0.1 dB），且分层调度迭代次数减半。" },
+    { "HARQ-CC 像把同一张模糊照片多拍几次叠在一起降噪；HARQ-IR 像每次重传换一个冗余版本 RV 补发新的拼图碎片（校验位），越拼越清晰！",
+      "芯片实坑：HARQ 合并前必须在环形缓冲区（Ncb）中严格对齐 k0(RV) 起始地址并跳过填充位，且 Polar 码缩短模式空位必须填 +∞ 而打孔位填 0。",
+      "在相同重传次数下，为什么 5G NR 默认优先使用 HARQ-IR (RV 0→2→3→1) 而不是 HARQ-CC？",
+      { "A. HARQ-IR 既获得能量合并增益，又通过新校验位降低等效码率获得额外编码增益", "B. HARQ-IR 不需要缓存 LLR", "C. HARQ-CC 不能用于 LDPC" }, 0,
+      "HARQ-CC 仅重复相同比特提供能量合并增益；HARQ-IR 通过递增冗余版本发送新的校验比特，降低等效码率，在中高码率下可额外获得 1~2 dB 编码增益。" },
+    { "SVD 把复杂的 2×2 耦合信道拆成两条互不干扰的独立高速路（宽度 σ1, σ2）；PMI 码本像从 4 种预制镜面角度里挑出最亮的一档发回基站。",
+      "芯片实坑：若两条天线完全同极化且纯 LOS，信道矩阵退化为秩 1（σ2≈0），强行发 2 流会导致吞吐暴跌；双极化 ±45° 天线正是为了保住 σ2！",
+      "当手机测得 2×2 MIMO 信道条件数 κ(H) = σ1/σ2 极大（如 >20）时，CSI 闭环反馈应如何决策？",
+      { "A. 强制上报 RI=2 提高峰值速率", "B. 降秩上报 RI=1，把全部发射功率集中到主特征波束 σ1 上", "C. 关闭 PMI 预编码" }, 1,
+      "高条件数意味着第二特征流 σ2 极弱，强行发双流只会平分功率并产生严重噪声放大；降秩为 RI=1 并配合最优 PMI 波束赋形可最大化有效容量。" }
+};
+
 static void draw_beginner_classroom_view() {
     float avail_h = ImGui::GetContentRegionAvail().y;
     float avail_w = ImGui::GetContentRegionAvail().x;
@@ -595,8 +664,41 @@ static void draw_beginner_classroom_view() {
         ImGui::SameLine();
         if (ImGui::SmallButton("全部展开")) st = smax;
         ImGui::SameLine();
-        if (ImGui::SmallButton("从第1步重来")) st = 1;
+        if (ImGui::SmallButton("从第1步重来")) { st = 1; g_teach_autoplay = false; }
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, g_teach_autoplay ? ImVec4(0.84f, 0.34f, 0.16f, 1.0f) : ImVec4(0.10f, 0.56f, 0.38f, 1.0f));
+        if (ImGui::SmallButton(g_teach_autoplay ? "⏸ 暂停自动推演" : "▶ 自动逐步推演")) {
+            g_teach_autoplay = !g_teach_autoplay;
+            if (g_teach_autoplay && st >= smax) st = 1;
+            g_teach_timer = 0.0f;
+        }
+        ImGui::PopStyleColor();
+        if (g_teach_autoplay) {
+            g_teach_timer += ImGui::GetIO().DeltaTime;
+            if (g_teach_timer >= 3.5f) {
+                g_teach_timer = 0.0f;
+                if (st < smax) st++; else g_teach_autoplay = false;
+            }
+        }
+        int mastered = 0;
+        for (int mq = 0; mq < 10; mq++) if (g_quiz_done[mq]) mastered++;
+        ImGui::SameLine();
+        ImGui::TextColored(mastered >= 10 ? ImVec4(0.32f, 0.96f, 0.62f, 1.0f) : ImVec4(0.98f, 0.80f, 0.30f, 1.0f),
+                           "  ★ 掌握进度: %d / 10 关", mastered);
         ImGui::Separator();
+
+        /* 【生活类比 + 芯片/工程避坑】双高亮速览卡 */
+        {
+            const TeachInsight &ins = g_teach_insights[g_quest_idx];
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.14f, 0.22f, 0.94f));
+            ImGui::BeginChild("##InsightCard", ImVec2(-1, S(76.0f)), true);
+            ImGui::TextColored(ImVec4(0.38f, 0.92f, 0.72f, 1.0f), "💡 一句话直觉类比:");
+            ImGui::SameLine(); ImGui::TextWrapped("%s", ins.analogy);
+            ImGui::TextColored(ImVec4(0.98f, 0.72f, 0.30f, 1.0f), "⚠ 芯片/工程避坑:");
+            ImGui::SameLine(); ImGui::TextWrapped("%s", ins.pitfall);
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+        }
 
         char nb[280], tk[220];
         char a00[28], a01[28], a10[28], a11[28], b00[28], b01[28], b10[28], b11[28];
@@ -996,6 +1098,34 @@ ight))", nb,
                     "【完整闭环的形成】手机把测量结果压缩成三个核心反馈量发给基站：① RI（发几路流）、② PMI（用哪个预编码波束矩阵对齐发射相位）、③ CQI（0~15 级信道质量指示，对应目标 BLER≤10% 下的最高调制编码阶数 MCS）。下一时隙基站立刻按此调整发射参数，让整个无线链路时刻贴近香农容量极限运行！",
                     R"(\mathbf{H}_{\mathrm{eff}} = \mathbf{H}\cdot\mathbf{W}_{\mathrm{PMI}}, \quad \mathrm{MCS}_{\mathrm{next}} = f(\mathrm{CQI}))", nb,
                     "勾选左侧「全链路开启 Type I PMI 闭环预编码」，观察后均衡 SINR 直接抬升！");
+            }
+        }
+
+        /* 【本关随堂自测】巩固掌握度并自动点亮通关进度 */
+        ImGui::Spacing();
+        ImGui::Separator();
+        {
+            const TeachInsight &ins = g_teach_insights[g_quest_idx];
+            char qhdr[96];
+            snprintf(qhdr, sizeof(qhdr), "🎯 第 %d 关随堂自测 (%s)##Quiz%d",
+                     g_quest_idx + 1, g_quiz_done[g_quest_idx] ? "已掌握 ✓" : "点击作答", g_quest_idx);
+            if (ImGui::CollapsingHeader(qhdr, ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::TextWrapped("题目: %s", ins.q_text);
+                for (int oi = 0; oi < 3; oi++) {
+                    bool sel = (g_quiz_sel[g_quest_idx] == oi);
+                    char oid[128];
+                    snprintf(oid, sizeof(oid), "%s##q%d_%d", ins.opts[oi], g_quest_idx, oi);
+                    if (ImGui::RadioButton(oid, sel)) {
+                        g_quiz_sel[g_quest_idx] = oi;
+                        if (oi == ins.ans) g_quiz_done[g_quest_idx] = true;
+                    }
+                }
+                if (g_quiz_sel[g_quest_idx] >= 0) {
+                    bool ok = (g_quiz_sel[g_quest_idx] == ins.ans);
+                    ImGui::TextColored(ok ? ImVec4(0.32f, 0.96f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
+                                       ok ? "✓ 回答正确！解析：" : "✗ 再想一下~ 解析：");
+                    ImGui::TextWrapped("%s", ins.q_exp);
+                }
             }
         }
     }

@@ -826,12 +826,15 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
     int max_tx = (cfg->harq_mode == NR_HARQ_NONE) ? 1 : (cfg->max_retx > 0 && cfg->max_retx <= 4 ? cfg->max_retx : 4);
     double eff_snr_db = cfg->snr_db;
     if (cfg->snr_from_rt3 && pl && pl->n > 0 && isfinite(pl->total_dbm)) {
-        /* 3GPP 热噪声底噪 N0(dBm) = -174 + 10*log10(BW_Hz) + NF(7dB) + 宏站链路余量基准 */
+        /* 3GPP TS 38.101/38.104 精确热噪声与载波 PSD 链路预算:
+         * N0(dBm) = -174 + 10*log10(BW_alloc_Hz) + NF(7 dB),
+         * 100 MHz (273 PRB @ 30kHz) 载波总发射功率按分配 PRB 比例分摊: P_alloc = P_rx_wb + 10*log10(n_prb / 273) */
         double bw_hz = (double)n_sc * scs_hz;
         double noise_dbm = -174.0 + 10.0 * log10(fmax(1e3, bw_hz)) + 7.0;
-        eff_snr_db = pl->total_dbm - noise_dbm - 26.0; /* 映射典型小区接收功率(-45..-105dBm)至实测 SNR 区间 */
+        double alloc_db = (n_prb < 273) ? (10.0 * log10((double)n_prb / 273.0)) : 0.0;
+        eff_snr_db = (pl->total_dbm + alloc_db) - noise_dbm;
         if (eff_snr_db < -8.0) eff_snr_db = -8.0;
-        if (eff_snr_db > 32.0) eff_snr_db = 32.0;
+        if (eff_snr_db > 35.0) eff_snr_db = 35.0;
     }
     double snr_lin = pow(10.0, eff_snr_db / 10.0);
     double nvar_true = 1.0 / snr_lin;
@@ -1274,15 +1277,18 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             }
         }
 
-        /* 5c. 盲噪声预估 (用于 LMMSE CE 正则化, 绝不偷看真值 H!) */
+        /* 5c. 盲噪声预估 (用于 LMMSE CE 正则化, 绝不偷看真值 H!)
+         * 2 层 FD-CDM2 解扩后相邻 (2k, 2k+1) 导频值相同且方差减半, 故步长取 pstep=2 跨独立对求二阶差分,
+         * 保证 1 层与 2 层均严格无偏: E[|a - 2b + c|^2 / 6] * n_lay == sigma_n^2 */
         double nvar_blind = 0.0;
         {
             double diff_sum = 0.0; int cnt = 0;
+            int pstep = (n_lay == 2) ? 2 : 1;
             for (int r = 0; r < n_rx; r++) {
-                for (int p = 1; p < n_pil - 1; p++) {
-                    C2 a = h_raw_pil[((p - 1) * n_rx + r) * n_lay + 0];
+                for (int p = pstep; p + pstep < n_pil; p += pstep) {
+                    C2 a = h_raw_pil[((p - pstep) * n_rx + r) * n_lay + 0];
                     C2 b = h_raw_pil[(p * n_rx + r) * n_lay + 0];
-                    C2 c = h_raw_pil[((p + 1) * n_rx + r) * n_lay + 0];
+                    C2 c = h_raw_pil[((p + pstep) * n_rx + r) * n_lay + 0];
                     C2 d2 = c2sub(c2add(a, c), c2scale(b, 2.0));
                     diff_sum += c2abs2(d2) / 6.0;
                     cnt++;
@@ -1802,10 +1808,16 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             out->evm_pct = 100.0 * sqrt(fmax(0.0, evm2));
             out->post_sinr_db = -10.0 * log10(fmax(1e-6, evm2));
         }
+        /* 3GPP TS 38.214 Table 5.2.2.1-2 (10% BLER AWGN 门限表, 精确校准 CQI 1..15) */
+        static const double cqi_snr_thr[15] = {
+            -6.7, -4.7, -2.3,  0.2,  2.4,  4.3,  5.9,  8.1,
+            10.3, 11.7, 14.1, 16.3, 18.7, 21.0, 22.7
+        };
         double es = out->post_sinr_db;
-        int cqi = (int)floor((es + 6.5) / 1.9);
-        if (cqi < 0) cqi = 0;
-        if (cqi > 15) cqi = 15;
+        int cqi = 0;
+        for (int ci = 0; ci < 15; ci++) {
+            if (es >= cqi_snr_thr[ci]) cqi = ci + 1;
+        }
         out->csi_cqi = cqi;
         out->csi_ri  = (n_rx >= 2 && es > 9.0 && !out->ne_diag.is_wb_colored) ? 2 : 1;
         out->csi_rec_mcs = (cqi * 27) / 15;

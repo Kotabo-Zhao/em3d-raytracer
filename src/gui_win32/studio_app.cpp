@@ -799,6 +799,7 @@ static void draw_formula_inspector_window() {
 static bool g_show_sc_probe = false;
 #include "teaching_panels.hpp"
 #include "beginner_classroom.hpp"
+#include "map_editor.hpp"
 static void fmt_c2(char *buf, size_t n, float re, float im) {
     snprintf(buf, n, "%+.4f%+.4fj", re, im);
 }
@@ -1144,13 +1145,14 @@ static void draw_studio_ui() {
     /* ---------- 1. 顶部极简全局导航: 4 大清晰分区 (零重复、无堆叠浮窗) + 全局仿真控制 ---------- */
     {
         ImGui::BeginChild("##TopBar", ImVec2(-1, S(46.0f)), true, ImGuiWindowFlags_HorizontalScrollbar);
-        const char *ws_lbl[4] = {
+        const char *ws_lbl[5] = {
             "① 3D电磁工作台",
             "② 10关原理推导",
             "③ 实验室与扫频",
-            "④ 单子载波审计"
+            "④ 单子载波审计",
+            "⑤ 地图编辑器"
         };
-        for (int w = 0; w < 4; w++) {
+        for (int w = 0; w < 5; w++) {
             bool act = (g_active_workspace == w);
             ImGui::PushStyleColor(ImGuiCol_Button, act ? ImVec4(0.06f, 0.56f, 0.78f, 1.0f) : ImVec4(0.16f, 0.22f, 0.34f, 1.0f));
             if (ImGui::Button(ws_lbl[w], ImVec2(0, S(28.0f)))) g_active_workspace = w;
@@ -1287,6 +1289,8 @@ static void draw_studio_ui() {
         draw_teaching_lab_workspace();
     } else if (g_active_workspace == 3) {
         draw_sc_probe_workspace();
+    } else if (g_active_workspace == 4) {
+        draw_map_editor_workspace();
     } else {
         /* ---------- 2. 三栏一体化主舞台: 左控制栏 | 中 3D+信道 | 右 6 大基带算法环节 ---------- */
         float avail_h = ImGui::GetContentRegionAvail().y;

@@ -102,5 +102,29 @@ int main(void) {
               r.pdcch_crc_ok == 0 && r.pdcch_fa_ibc > 10);
     }
 
+    /* 13. 教学核心接口测试: 奇异值/逐RB块浮点/Polar角色图/HARQ LLR + SNR扫频 + 单子载波计算书导出 */
+    {
+        NrCfg c; nr_default_cfg(&c);
+        c.snr_db = 16.0; c.mcs = 12; c.n_prb = 12; c.n_rx = 2; c.n_layers = 2;
+        c.interf_inr_db = 10.0; c.interf_rb_start = 4; c.interf_rb_count = 4;
+        c.probe_sc = 25;
+        NrResult r; nr_run_avg(&c, NULL, 1, &r);
+        int info_cnt = 0;
+        for (int i = 0; i < 256; i++) if (r.polar_bit_role[i] == 1) info_cnt++;
+        CHECK("Teaching telemetry: SVD s1>=s2, per-RB shift_r even, Polar role map & HARQ LLR valid",
+              r.singular_s1 >= r.singular_s2 && r.singular_s1 > 0.0f &&
+              (r.ctp_rb_shift_r[0] & 1) == 0 && info_cnt > 20 && r.harq_tx_llr_abs[0] > 0.0f);
+
+        int ex_ok = nr_export_sc_probe_md(&r, "build/tmp_sc_probe.md", "build/tmp_sc_probe.csv");
+        CHECK("Teaching export: nr_export_sc_probe_md writes MD & CSV calculation sheet cleanly",
+              ex_ok == 0);
+
+        NrSweepResult sw;
+        int sw_ok = nr_sweep_snr(&c, NULL, &sw);
+        CHECK("Teaching waterfall: nr_sweep_snr produces valid 7-pt IRC vs MRC & LMMSE vs LS curves",
+              sw_ok == 0 && sw.valid == 1 && sw.bler_irc[6] <= sw.bler_irc[0] &&
+              sw.nmse_lmmse[5] < sw.nmse_ls[5]);
+    }
+
     TEST_SUMMARY("test_nr_rx_algos");
 }

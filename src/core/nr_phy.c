@@ -7,6 +7,7 @@
 #include "em3d/pdcch_rx.h"
 #include "em3d/nrldpc.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <math.h>
 
@@ -1119,6 +1120,12 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         uint32_t rx_tbcrc_calc = (tb_crc_len == 16) ? nr_crc16(rx_tb_bits, tbs) : nr_crc24a(rx_tb_bits, tbs);
         uint32_t rx_tbcrc_bits = 0;
         for (int i = 0; i < tb_crc_len; i++) rx_tbcrc_bits = (rx_tbcrc_bits << 1) | (rx_tb_bits[tbs + i] & 1u);
+        if (tx < 4) {
+            double llr_acc = 0.0;
+            for (int i = 0; i < Ncb; i++) llr_acc += fabs((double)cb_llr_buf[0][i]);
+            out->harq_tx_llr_abs[tx] = (float)(llr_acc / (double)(Ncb > 0 ? Ncb : 1));
+            out->harq_tx_crc[tx] = (all_cb_ok && rx_tbcrc_calc == rx_tbcrc_bits) ? 1u : 0u;
+        }
         if (all_cb_ok && rx_tbcrc_calc == rx_tbcrc_bits) {
             tb_crc_pass = 1;
             break;
@@ -1352,9 +1359,23 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             double disc = sqrt(fmax(0.0, tr * tr - 4.0 * det));
             double lam_max = 0.5 * (tr + disc);
             double lam_min = 0.5 * (tr - disc);
+            out->singular_s1 = (float)sqrt(fmax(0.0, lam_max));
+            out->singular_s2 = (float)sqrt(fmax(0.0, lam_min));
             out->mimo_cond_num = (float)sqrt(fmax(1.0, lam_max / fmax(1e-8, lam_min)));
         } else {
+            out->singular_s1 = (float)h00_norm;
+            out->singular_s2 = (float)h00_norm;
             out->mimo_cond_num = 1.0f;
+        }
+        for (int rb = 0; rb < nrb_v && rb < 24; rb++) {
+            CtpFixedTrace rtr;
+            int dm = (int)fmax(16.0, fmin(32767.0, round(rb_rn_fin[rb].m[0][0].re * 4096.0)));
+            int sc0 = rb * 12;
+            double hm0 = (sc0 < n_sc) ? hypot(h_est_all[(sc0 * n_rx) * n_lay].re, h_est_all[(sc0 * n_rx) * n_lay].im) : h00_norm;
+            int hm = (int)fmax(16.0, fmin(32767.0, round(hm0 * 1024.0)));
+            ctp_mimo_trace_fixed_exp(dm, hm, 1024, &rtr);
+            out->ctp_rb_shift_r[rb] = rtr.shift_r;
+            out->ctp_rb_exp_hw[rb]  = rtr.n_exp_hw;
         }
 
         CtpFixedTrace ctp_tr;
@@ -1464,6 +1485,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             out->pdcch_polar_mode = (int)pmode;
             out->pdcch_polar_N    = polar_N;
             out->pdcch_fa_ibc     = pdcch_fa_checker(pdcch_llr_n, rebuild_n, polar_N, pdcch_E, pmode, &cdl);
+            pdcch_polar_bit_roles(polar_N, pdcch_E, dci_k, pmode, pdcch_llr_n, rebuild_n, out->polar_bit_role);
         }
     }
     out->n_const = n_const_cap;
@@ -1600,8 +1622,119 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     out->pdcch_polar_mode = last.pdcch_polar_mode; out->pdcch_polar_N = last.pdcch_polar_N; out->pdcch_fa_ibc = last.pdcch_fa_ibc;
     out->pdcch_crc_ok = last.pdcch_crc_ok; out->pdcch_bit_errors = last.pdcch_bit_errors;
     out->sc_probe = last.sc_probe;
+    out->singular_s1 = last.singular_s1; out->singular_s2 = last.singular_s2;
+    memcpy(out->ctp_rb_shift_r, last.ctp_rb_shift_r, sizeof(out->ctp_rb_shift_r));
+    memcpy(out->ctp_rb_exp_hw,  last.ctp_rb_exp_hw,  sizeof(out->ctp_rb_exp_hw));
+    memcpy(out->polar_bit_role, last.polar_bit_role, sizeof(out->polar_bit_role));
+    memcpy(out->harq_tx_llr_abs, last.harq_tx_llr_abs, sizeof(out->harq_tx_llr_abs));
+    memcpy(out->harq_tx_crc,     last.harq_tx_crc,     sizeof(out->harq_tx_crc));
     out->ne_est_var = ne_sum / (double)n_ok;
     out->avg_iters = it_sum / (double)n_ok;
     out->tx_used = (int)round(tx_sum / (double)n_ok);
+    return 0;
+}
+
+int nr_sweep_snr(const NrCfg *base_cfg, const PathList *pl, NrSweepResult *out) {
+    if (!base_cfg || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    static const float snrs[NR_SWEEP_PTS] = { -2.0f, 2.0f, 6.0f, 10.0f, 14.0f, 18.0f, 22.0f };
+    for (int i = 0; i < NR_SWEEP_PTS; i++) {
+        out->snr_db[i] = snrs[i];
+        NrCfg c = *base_cfg;
+        c.snr_db = snrs[i];
+        c.seed = base_cfg->seed + (uint64_t)(i * 97 + 1);
+        NrResult r;
+
+        /* 1. Fused NE + IRC (LMMSE CE, Float LDPC) */
+        c.ce_mode = NR_CE_LMMSE; c.ne_mode = NR_NE_NR_BB; c.mrc_en = 0; c.ldpc_q_bits = 0;
+        nr_run_avg(&c, pl, 4, &r);
+        out->bler_irc[i]   = (float)r.bler;
+        out->nmse_lmmse[i] = (float)r.ce_mse_db;
+
+        /* 2. MRC Baseline (no IRC whitening) */
+        c.mrc_en = 1;
+        nr_run_avg(&c, pl, 4, &r);
+        out->bler_mrc[i] = (float)r.bler;
+
+        /* 3. 6-bit Fixed-Point LDPC + IRC */
+        c.mrc_en = 0; c.ldpc_q_bits = 6; c.ldpc_q_frac = 2;
+        nr_run_avg(&c, pl, 4, &r);
+        out->bler_q6[i] = (float)r.bler;
+
+        /* 4. LS-Linear CE Baseline NMSE */
+        c.ce_mode = NR_CE_LS_LINEAR; c.ldpc_q_bits = 0;
+        nr_run_avg(&c, pl, 2, &r);
+        out->nmse_ls[i] = (float)r.ce_mse_db;
+    }
+    out->valid = 1;
+    return 0;
+}
+
+int nr_export_sc_probe_md(const NrResult *res, const char *md_path, const char *csv_path) {
+    if (!res || !res->sc_probe.valid) return -1;
+    const NrScProbe *sp = &res->sc_probe;
+    if (md_path && md_path[0]) {
+        FILE *fp = fopen(md_path, "w");
+        if (!fp) return -1;
+        fprintf(fp, "# 5G NR 单子载波全链路逐级算子计算书 (SC k=%d, PRB #%d, RE #%d)\n\n",
+                sp->sc, sp->rb, sp->re_in_rb);
+        fprintf(fp, "- 频偏: `%+.3f MHz` | MIMO: `%dx%d` | Qm: `%d` | 干扰: `%s` | 色噪: `%s`\n\n",
+                sp->freq_offset_mhz, sp->n_rx, sp->n_lay, sp->qm,
+                sp->rb_has_intf ? "有" : "无", sp->rb_is_colored ? "色噪" : "白噪");
+        fprintf(fp, "## Step 0: 发端符号 s(k) & 3D 信道真值 H_true(k)\n");
+        fprintf(fp, "- s0 = `%+.4f%+.4fj`, s1 = `%+.4f%+.4fj`\n",
+                sp->tx_sym_re[0], sp->tx_sym_im[0], sp->tx_sym_re[1], sp->tx_sym_im[1]);
+        fprintf(fp, "- H_true = `[[%+.4f%+.4fj, %+.4f%+.4fj], [%+.4f%+.4fj, %+.4f%+.4fj]]`\n\n",
+                sp->h_true_re[0], sp->h_true_im[0], sp->h_true_re[1], sp->h_true_im[1],
+                sp->h_true_re[2], sp->h_true_im[2], sp->h_true_re[3], sp->h_true_im[3]);
+        fprintf(fp, "## Step 1: 过信道 y_ch(k) -> RF/DFE y_DFE(k)\n");
+        fprintf(fp, "- y_ch  = `[%+.4f%+.4fj, %+.4f%+.4fj]`\n",
+                sp->y_ch_re[0], sp->y_ch_im[0], sp->y_ch_re[1], sp->y_ch_im[1]);
+        fprintf(fp, "- CFO 相移 = `%+.5f rad` | y_DFE = `[%+.4f%+.4fj, %+.4f%+.4fj]`\n\n",
+                sp->cfo_phi_rad, sp->y_dfe_re[0], sp->y_dfe_im[0], sp->y_dfe_re[1], sp->y_dfe_im[1]);
+        fprintf(fp, "## Step 2-3: ALL RAWCE (导频 SC=%d) & CE 估计 H_est(k)\n", sp->pil_sc);
+        fprintf(fp, "- H_est = `[[%+.4f%+.4fj, %+.4f%+.4fj], [%+.4f%+.4fj, %+.4f%+.4fj]]` | NMSE(k) = `%.2f dB`\n\n",
+                sp->h_est_re[0], sp->h_est_im[0], sp->h_est_re[1], sp->h_est_im[1],
+                sp->h_est_re[2], sp->h_est_im[2], sp->h_est_re[3], sp->h_est_im[3], sp->ce_nmse_db);
+        fprintf(fp, "## Step 4-5: Fused NE R_nn(RB) & Cholesky L(RB) 白化\n");
+        fprintf(fp, "- R_nn = `[[%.5f, %+.4f%+.4fj], [%+.4f%+.4fj, %.5f]]`\n",
+                sp->rn_fin_00, sp->rn_fin_01_re, sp->rn_fin_01_im,
+                sp->rn_fin_01_re, -sp->rn_fin_01_im, sp->rn_fin_11);
+        fprintf(fp, "- L    = `[[%.4f, 0], [%+.4f%+.4fj, %.4f]]` | SVD κ(H) = `%.3f`\n",
+                sp->chol_l00, sp->chol_l10_re, sp->chol_l10_im, sp->chol_l11, sp->sc_cond_num);
+        fprintf(fp, "- y_w  = `[%+.4f%+.4fj, %+.4f%+.4fj]`\n\n",
+                sp->yw_re[0], sp->yw_im[0], sp->yw_re[1], sp->yw_im[1]);
+        fprintf(fp, "## Step 6-7: PDS-MIMO 均衡 s_hat(k), 逐比特 LLR & 双 CRC\n");
+        fprintf(fp, "- s_hat0 = `%+.4f%+.4fj` (|e|=%.4f) | s_hat1 = `%+.4f%+.4fj` (|e|=%.4f)\n\n",
+                sp->s_hat_re[0], sp->s_hat_im[0], sp->sym_err_mag[0],
+                sp->s_hat_re[1], sp->s_hat_im[1], sp->sym_err_mag[1]);
+        fprintf(fp, "| Bit | Layer | TxBit | Gold | LLR_raw | LLR_descr | HardBit | Check |\n|---|---|---|---|---|---|---|---|\n");
+        int nb = sp->n_lay * sp->qm;
+        if (nb > 16) nb = 16;
+        for (int b = 0; b < nb; b++) {
+            fprintf(fp, "| b%d | L%d | %u | %u | %+.3f | %+.3f | %u | %s |\n",
+                    b, b / (sp->qm > 0 ? sp->qm : 1), sp->tx_coded_bits[b], sp->scram_bits[b],
+                    sp->llr_raw[b], sp->llr_descr[b], sp->hard_bits[b],
+                    (sp->hard_bits[b] == sp->tx_coded_bits[b]) ? "OK" : "ERR");
+        }
+        fprintf(fp, "\n- PDSCH TB CRC24A/B: **%s** (bit_err=%d) | PDCCH DCI CRC24C: **%s** (bit_err=%d, FA_IBC=%d)\n",
+                res->crc_ok ? "PASS" : "FAIL", res->bit_errors,
+                res->pdcch_crc_ok ? "PASS" : "FAIL", res->pdcch_bit_errors, res->pdcch_fa_ibc);
+        fclose(fp);
+    }
+    if (csv_path && csv_path[0]) {
+        FILE *fp = fopen(csv_path, "w");
+        if (!fp) return -1;
+        fprintf(fp, "bit,layer,tx_bit,scram_bit,llr_raw,llr_descr,hard_bit,ok\n");
+        int nb = sp->n_lay * sp->qm;
+        if (nb > 16) nb = 16;
+        for (int b = 0; b < nb; b++) {
+            fprintf(fp, "%d,%d,%u,%u,%.4f,%.4f,%u,%d\n",
+                    b, b / (sp->qm > 0 ? sp->qm : 1), sp->tx_coded_bits[b], sp->scram_bits[b],
+                    sp->llr_raw[b], sp->llr_descr[b], sp->hard_bits[b],
+                    (sp->hard_bits[b] == sp->tx_coded_bits[b]) ? 1 : 0);
+        }
+        fclose(fp);
+    }
     return 0;
 }

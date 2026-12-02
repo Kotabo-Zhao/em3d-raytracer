@@ -643,6 +643,7 @@ static void draw_formula_inspector_window() {
 
 
 static bool g_show_sc_probe = false;
+#include "teaching_panels.hpp"
 static void fmt_c2(char *buf, size_t n, float re, float im) {
     snprintf(buf, n, "%+.4f%+.4fj", re, im);
 }
@@ -668,7 +669,22 @@ static void draw_sc_probe_window() {
         if (ImGui::Button("RB-1")) { g_nrcfg.probe_sc = std::max(0, g_nrcfg.probe_sc - 12); changed = true; }
         ImGui::SameLine();
         if (ImGui::Button("RB+1")) { g_nrcfg.probe_sc = std::min(max_sc, g_nrcfg.probe_sc + 12); changed = true; }
-        if (changed) start_nr();
+        ImGui::SameLine();
+        if (ImGui::Button("导出计算书(.md/.csv)")) {
+            char mdn[64], csvn[64];
+            snprintf(mdn, sizeof(mdn), "sc_probe_k%d.md", g_nrcfg.probe_sc);
+            snprintf(csvn, sizeof(csvn), "sc_probe_k%d.csv", g_nrcfg.probe_sc);
+            if (nr_export_sc_probe_md(&g_nr, mdn, csvn) == 0)
+                snprintf(g_export_msg, sizeof(g_export_msg), "已导出: %s & %s", mdn, csvn);
+            else
+                snprintf(g_export_msg, sizeof(g_export_msg), "导出失败");
+        }
+        help_tip("#21 一键导出当前子载波 Step 0-7 完整复数矩阵、公式代入值与逐比特 LLR 核对表");
+        ImGui::SameLine();
+        if (ImGui::Checkbox("手算遮罩", &g_quiz_mask)) { g_quiz_reveal_l = false; g_quiz_reveal_s = false; }
+        help_tip("#23 教学微挑战模式: 遮盖 Cholesky L 与均衡 LLR 结果，手算后再点击揭晓核对");
+        if (g_export_msg[0]) ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.55f, 1.0f), "%s", g_export_msg);
+        if (changed) { g_quiz_reveal_l = false; g_quiz_reveal_s = false; start_nr(); }
 
         const NrScProbe &sp = g_nr.sc_probe;
         if (!sp.valid) {
@@ -745,6 +761,10 @@ static void draw_sc_probe_window() {
 
         /* Step 5 */
         if (ImGui::CollapsingHeader("Step 5 · Cholesky 白化分解 L & 空间白化 H_w = L^-1 H_est, y_w = L^-1 y_DFE", ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (g_quiz_mask && !g_quiz_reveal_l) {
+                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "[手算挑战] 请根据 Step 4 的 R_nn 手算下三角 Cholesky L，再点击核对:");
+                if (ImGui::Button("揭晓 Cholesky L 与白化结果")) g_quiz_reveal_l = true;
+            } else {
             snprintf(a00, sizeof(a00), "%.4f", sp.chol_l00);
             snprintf(a01, sizeof(a01), "0");
             fmt_c2(a10, sizeof(a10), sp.chol_l10_re, sp.chol_l10_im);
@@ -758,10 +778,16 @@ static void draw_sc_probe_window() {
             draw_math_mat2("H_w(k) = L^-1 H_est = ", a00, a01, a10, a11);
             ImGui::BulletText("白化接收向量 y_w(k) = [%+.4f%+.4fj, %+.4f%+.4fj]  |  真实 SVD 条件数 κ(H_est) = %.3f",
                               sp.yw_re[0], sp.yw_im[0], sp.yw_re[1], sp.yw_im[1], sp.sc_cond_num);
+            draw_cholesky_ellipse(sp.rn_fin_00, sp.rn_fin_01_re, sp.rn_fin_01_im, sp.rn_fin_11);
+            }
         }
 
         /* Step 6 */
         if (ImGui::CollapsingHeader("Step 6 · PDS-MIMO 均衡 s_hat(k) & Gray-QAM 折叠 LLR 逐比特核对", ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (g_quiz_mask && !g_quiz_reveal_s) {
+                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "[手算挑战] 请根据 H_w 与 y_w 估算软符号 s_hat 及 LLR 符号，再点击核对:");
+                if (ImGui::Button("揭晓均衡符号与逐比特 LLR 表")) g_quiz_reveal_s = true;
+            } else {
             ImGui::BulletText("均衡软符号 s_hat_0(k) = %+.4f%+.4fj (误差 |e|=%.4f)",
                               sp.s_hat_re[0], sp.s_hat_im[0], sp.sym_err_mag[0]);
             if (sp.n_lay >= 2) {
@@ -793,6 +819,7 @@ static void draw_sc_probe_window() {
                                        "%u (%s)", sp.hard_bits[b], ok ? "OK" : "ERR");
                 }
                 ImGui::EndTable();
+            }
             }
         }
 
@@ -835,8 +862,23 @@ static void draw_studio_ui() {
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, g_show_sc_probe ? ImVec4(0.85f, 0.45f, 0.10f, 1.0f) : ImVec4(0.18f, 0.48f, 0.32f, 1.0f));
         char scbtn[64]; snprintf(scbtn, sizeof(scbtn), "单子载波逐级透视 (SC k=%d)", g_nrcfg.probe_sc);
-        if (ImGui::Button(scbtn, ImVec2(215, 24))) g_show_sc_probe = !g_show_sc_probe;
+        if (ImGui::Button(scbtn, ImVec2(185, 24))) g_show_sc_probe = !g_show_sc_probe;
         ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, g_show_teach_lab ? ImVec4(0.75f, 0.28f, 0.65f, 1.0f) : ImVec4(0.28f, 0.35f, 0.65f, 1.0f));
+        if (ImGui::Button("教学实验室(24项)", ImVec2(130, 24))) g_show_teach_lab = !g_show_teach_lab;
+        ImGui::PopStyleColor();
+        help_tip("打开综合教学实验室: AoA玫瑰图 / Cholesky椭圆 / 折叠LLR / NE决策树 / Polar热图 / 浮点定点对比 / SNR扫频瀑布图");
+        ImGui::SameLine();
+        const char *presets[] = { "场景预设...", "1.强场LOS 256QAM", "2.城市NLOS深衰落", "3.局部4RB强色噪", "4.高铁300km/h多普勒", "5.边缘HARQ-IR救活", "6.Q4定点极限压力" };
+        ImGui::SetNextItemWidth(135);
+        if (ImGui::Combo("##tpreset", &g_preset_idx, presets, 7) && g_preset_idx > 0) apply_teaching_preset(g_preset_idx);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(125);
+        if (ImGui::InputTextWithHint("##tsearch", "搜术语/公式...", g_term_search, sizeof(g_term_search), ImGuiInputTextFlags_EnterReturnsTrue)) {
+            handle_term_search();
+        }
+        help_tip("#24 回车检索跳转: 输入 色噪/早停/CRC/SVD/Cholesky/RAWCE/LDPC/子载波/扫频");
         ImGui::SameLine();
         ImGui::TextDisabled(" | %s", g_status);
 
@@ -891,8 +933,41 @@ static void draw_studio_ui() {
         kpi_badge("后均衡 SINR", b6, ImVec4(0.06f, 0.80f, 0.56f, 1.0f), d_sinr, (g_nr.post_sinr_db - g_baseA.sinr) >= 0); ImGui::NextColumn();
         kpi_badge("BLER / 吞吐量", b7, (g_nr_ok && g_nr.bler < 0.1) ? ImVec4(0.06f, 0.80f, 0.56f, 1.0f) : ImVec4(0.96f, 0.25f, 0.37f, 1.0f), d_tput, (g_nr.throughput_mbps - g_baseA.tput) >= 0); ImGui::NextColumn();
         kpi_badge("闭环 CSI 反馈", b8, ImVec4(0.66f, 0.33f, 0.97f, 1.0f));
+        help_tip("#22 3GPP TS 38.214 闭环 4-bit CQI (0..15) / Rank Indicator / 推荐 MCS");
         ImGui::Columns(1);
         ImGui::EndChild();
+        /* #20 链路瓶颈自动归因诊断 + #2 UE 移动轨迹 + #3 一键故障注入快捷条 */
+        ImGui::BeginChild("##DiagBar", ImVec2(-1, 28), true, ImGuiWindowFlags_NoScrollbar);
+        draw_auto_diagnosis_inline();
+        ImGui::SameLine(ImGui::GetWindowWidth() - 560.0f);
+        if (ImGui::SmallButton(g_ue_anim_play ? "暂停轨迹##ue" : "播放UE轨迹##ue")) g_ue_anim_play = !g_ue_anim_play;
+        help_tip("#2 按当前车速在3D地图中沿道路自动移动UE，实时观测时变衰落与多普勒");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("故障:无定时同步")) { capture_ghost_h(); g_nrcfg.remove_tau0 = 0; start_nr(); }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("故障:ADC4b削波")) { g_nrcfg.adc_bits = 4; start_nr(); }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("故障:关IRC雪崩")) { g_nrcfg.interf_inr_db = 12.0; g_nrcfg.mrc_en = 1; start_nr(); }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("故障:高速无CFO")) { g_nrcfg.ue_speed_kmh = 250.0; g_nrcfg.cfo_hz = 400.0; g_nrcfg.cfo_comp_en = 0; start_nr(); }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("恢复正常")) { g_nrcfg.remove_tau0 = 1; g_nrcfg.adc_bits = 12; g_nrcfg.mrc_en = 0; g_nrcfg.cfo_comp_en = 1; g_nrcfg.ue_speed_kmh = 30.0; start_nr(); }
+        ImGui::EndChild();
+        /* #2 UE 轨迹每帧推进 */
+        if (g_ue_anim_play) {
+            float dt = ImGui::GetIO().DeltaTime;
+            float spd = std::max(0.15f, (float)g_nrcfg.ue_speed_kmh / 100.0f);
+            g_ue_anim_t += dt * spd * 0.45f;
+            g_ue_anim_accum += dt;
+            if (g_ue_anim_accum > 0.35f) {
+                g_ue_anim_accum = 0.0f;
+                g_rb.x = 100.0f + 55.0f * sinf(g_ue_anim_t);
+                g_rb.y = 100.0f + 45.0f * cosf(0.7f * g_ue_anim_t);
+                g_rb.z = 1.5f;
+                run_probe_at(g_rb);
+                start_nr();
+            }
+        }
     }
 
     /* ---------- 2. 三栏一体化主舞台: 左控制栏 | 中 3D+信道 | 右 6 大基带算法环节 ---------- */
@@ -1145,8 +1220,27 @@ static void draw_studio_ui() {
                 if (g_cir_n > 0) {
                     ImPlotSpec sp; sp.LineColor = ImVec4(0.13f, 0.83f, 0.93f, 0.95f); sp.LineWeight = 2.0f; sp.Marker = ImPlotMarker_Circle; sp.MarkerSize = 3.5f; sp.MarkerFillColor = sp.LineColor;
                     ImPlot::PlotStems("PDP", g_cir_tau, g_cir_pdb, g_cir_n, -130.0, sp);
+                    if (g_sel_path_idx >= 0 && g_sel_path_idx < g_cir_n) {
+                        ImPlotSpec sh; sh.LineColor = ImVec4(1.0f, 0.85f, 0.15f, 1.0f); sh.LineWeight = 3.5f; sh.Marker = ImPlotMarker_Diamond; sh.MarkerSize = 6.0f; sh.MarkerFillColor = sh.LineColor;
+                        ImPlot::PlotStems("选中径", &g_cir_tau[g_sel_path_idx], &g_cir_pdb[g_sel_path_idx], 1, -130.0, sh);
+                    }
+                    if (ImPlot::IsPlotHovered() && ImGui::IsMouseClicked(0)) {
+                        double mx = ImPlot::GetPlotMousePos().x;
+                        int best = 0; double bd = 1e9;
+                        for (int i = 0; i < g_cir_n; i++) {
+                            double d = fabs((double)g_cir_tau[i] - mx);
+                            if (d < bd) { bd = d; best = i; }
+                        }
+                        g_sel_path_idx = best;
+                    }
                 }
                 ImPlot::EndPlot();
+                if (g_sel_path_idx >= 0 && g_has_probe && g_sel_path_idx < g_probe.n) {
+                    const PathRec &pr = g_probe.p[g_sel_path_idx];
+                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.25f, 1.0f),
+                                       "#1 径#%d: τ=%.1fns | %.1fdB | 反射%d/透射%d/绕射%d | AoA=%.0f°",
+                                       g_sel_path_idx, pr.delay_ns, pr.amp_db, pr.nref, pr.ntrans, pr.ndiff, pr.aoa_az * 57.2958f);
+                }
             }
         } else if (g_rf_left_mode == 1) {
             if (ImPlot::BeginPlot("##PL1", ImVec2(-1, ph1), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
@@ -1285,8 +1379,19 @@ static void draw_studio_ui() {
                     ImPlot::PlotLine("真值", g_sc_x, g_nr.h_true_mag, g_nr.n_sc_vis, s1);
                     float probe_x = (float)g_nrcfg.probe_sc;
                     ImPlot::PlotInfLines("选中SC", &probe_x, 1);
+                    if (g_has_ghost) {
+                        ImPlotSpec sg; sg.LineColor = ImVec4(0.75f, 0.75f, 0.75f, 0.45f); sg.LineWeight = 1.2f;
+                        ImPlot::PlotLine("上帧虚影", g_sc_x, g_ghost_h_mag, g_nr.n_sc_vis, sg);
+                    }
                     ImPlotSpec s2; s2.LineColor = ImVec4(0.13f, 0.83f, 0.93f, 0.95f); s2.LineWeight = 2.0f;
                     ImPlot::PlotLine("估计", g_sc_x, g_nr.h_est_mag, g_nr.n_sc_vis, s2);
+                    if (ImPlot::IsPlotHovered() && ImGui::IsMouseClicked(0)) {
+                        int k = (int)round(ImPlot::GetPlotMousePos().x);
+                        int max_sc = std::max(1, g_nrcfg.n_prb * 12) - 1;
+                        g_nrcfg.probe_sc = std::max(0, std::min(max_sc, k));
+                        g_show_sc_probe = true;
+                        start_nr();
+                    }
                 }
                 ImPlot::EndPlot();
             }
@@ -1408,6 +1513,21 @@ static void draw_studio_ui() {
                     ImPlotSpec sp_er; sp_er.Marker = ImPlotMarker_Circle; sp_er.MarkerSize = 3.2f; sp_er.MarkerFillColor = ImVec4(0.96f, 0.25f, 0.37f, 0.95f); sp_er.MarkerLineColor = sp_er.MarkerFillColor;
                     ImPlot::PlotScatter("误码", er_i.data(), er_q.data(), (int)er_i.size(), sp_er);
                 }
+                if (g_show_const_grid) {
+                    float zero = 0.0f;
+                    ImPlot::PlotInfLines("##gx0", &zero, 1);
+                    ImPlotSpec hspec; hspec.Flags = ImPlotInfLinesFlags_Horizontal; ImPlot::PlotInfLines("##gy0", &zero, 1, hspec);
+                    if (g_nr.qm >= 4) {
+                        float b16[2] = { -0.6324555f, 0.6324555f };
+                        ImPlot::PlotInfLines("##gx16", b16, 2);
+                        ImPlot::PlotInfLines("##gy16", b16, 2, hspec);
+                    }
+                    if (g_nrcfg.eq_mode == MIMO_ALG_RML) {
+                        float rx[37], ry[37];
+                        for (int i = 0; i <= 36; i++) { float a = (float)i * 6.2831853f / 36.0f; rx[i] = 0.707f + 0.35f * cosf(a); ry[i] = 0.707f + 0.35f * sinf(a); }
+                        ImPlot::PlotLine("RML半径", rx, ry, 37);
+                    }
+                }
             }
             ImPlot::EndPlot();
         }
@@ -1450,16 +1570,22 @@ static void draw_studio_ui() {
         }
         ImGui::SameLine();
         ImGui::TextDisabled("BG%d %d次", g_nr_ok ? g_nr.bg : 2, g_nr_ok ? g_nr.tx_used : 1);
+        ImGui::SameLine(); if (ImGui::SmallButton(g_ldpc_play ? "停##lp" : "步进##lp")) { g_ldpc_play = !g_ldpc_play; g_ldpc_step = 1; }
         ImGui::SameLine(); if (ImGui::SmallButton("公式##f7")) g_formula_stage = 7;
+        if (g_ldpc_play && g_nr.conv_n > 0) {
+            g_ldpc_timer += ImGui::GetIO().DeltaTime;
+            if (g_ldpc_timer > 0.28f) { g_ldpc_timer = 0.0f; g_ldpc_step = (g_ldpc_step % g_nr.conv_n) + 1; }
+        }
         draw_formula_line("LLR+=LLR_rx | m=sgn·max(0,min|q|-β)");
         if (ImPlot::BeginPlot("##P7", ImVec2(-1, ImGui::GetContentRegionAvail().y), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
             ImPlot::SetupAxes("迭代", "伴随式", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
             if (g_nr_ok && g_nr.conv_n > 0) {
+                int show_n = g_ldpc_play ? std::min(g_nr.conv_n, std::max(1, g_ldpc_step)) : g_nr.conv_n;
                 float ix[32], iy[32];
-                for (int i = 0; i < g_nr.conv_n; i++) { ix[i] = (float)(i + 1); iy[i] = (float)g_nr.conv_wts[i]; }
+                for (int i = 0; i < show_n; i++) { ix[i] = (float)(i + 1); iy[i] = (float)g_nr.conv_wts[i]; }
                 ImVec4 col = g_nr.crc_ok ? ImVec4(0.06f, 0.80f, 0.56f, 1.0f) : ImVec4(0.96f, 0.25f, 0.37f, 1.0f);
                 ImPlotSpec scv; scv.LineColor = col; scv.LineWeight = 2.0f; scv.Marker = ImPlotMarker_Circle; scv.MarkerSize = 3.5f; scv.MarkerFillColor = col;
-                ImPlot::PlotLine(g_nr.crc_ok ? "CRC通" : "CRC败", ix, iy, g_nr.conv_n, scv);
+                ImPlot::PlotLine(g_nr.crc_ok ? "CRC通" : "CRC败", ix, iy, show_n, scv);
             }
             ImPlot::EndPlot();
         }
@@ -1506,6 +1632,7 @@ static void draw_studio_ui() {
     ImGui::End();
     draw_formula_inspector_window();
     draw_sc_probe_window();
+    draw_teaching_lab_window();
 }
 
 /* ==================== Win32 消息与 OpenGL 3.3 入口 ==================== */

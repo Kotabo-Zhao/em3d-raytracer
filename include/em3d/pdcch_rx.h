@@ -99,6 +99,11 @@ PolarRmMode pdcch_polar_encode(const uint8_t *k_bits, int K, int E,
 void pdcch_polar_sc_decode(const float *llr_n, int N, int E, int K, PolarRmMode mode,
                            uint8_t *k_hat_out, uint8_t *rebuild_code_n);
 
+/* 9. 导出 Polar 母码各比特角色图 (0=冻结, 1=信息/CRC, 2=打孔/缩短, 3=FA报错) */
+void pdcch_polar_bit_roles(int N, int E, int K, PolarRmMode mode,
+                           const float *llr_n, const uint8_t *rebuild_bits,
+                           uint8_t *roles_out);
+
 #ifdef __cplusplus
 }
 #endif

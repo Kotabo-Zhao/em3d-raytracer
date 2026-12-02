@@ -322,3 +322,36 @@ void pdcch_polar_sc_decode(const float *llr_n, int N, int E, int K, PolarRmMode 
     }
     if (rebuild_code_n) memcpy(rebuild_code_n, beta, (size_t)N);
 }
+
+void pdcch_polar_bit_roles(int N, int E, int K, PolarRmMode mode,
+                           const float *llr_n, const uint8_t *rebuild_bits,
+                           uint8_t *roles_out) {
+    if (!roles_out) return;
+    if (N > 256) N = 256;
+    uint8_t frozen[512];
+    polar_build_frozen_mask(N, E, K, mode, frozen);
+    int sub = N / 32;
+    for (int i = 0; i < N; i++) roles_out[i] = frozen[i] ? 0u : 1u;
+    if (mode == POLAR_RM_PUNCTURE) {
+        for (int n = 0; n < N - E; n++) {
+            int addr = POLAR_PC[(32 * n) / N] * sub + (n % sub);
+            if (addr < N) roles_out[addr] = 2u;
+        }
+    } else if (mode == POLAR_RM_SHORTEN) {
+        for (int n = E; n < N; n++) {
+            int addr = POLAR_PC[(32 * n) / N] * sub + (n % sub);
+            if (addr < N) roles_out[addr] = 2u;
+        }
+    }
+    if (llr_n && rebuild_bits) {
+        int start = 0, end = N;
+        if (mode == POLAR_RM_PUNCTURE) { start = N - E; end = N; }
+        else if (mode == POLAR_RM_SHORTEN) { start = 0; end = E; }
+        for (int i = start; i < end && i < N; i++) {
+            float l = llr_n[i];
+            uint8_t b = rebuild_bits[i] & 1u;
+            if (l == 0.0f || (l < 0.0f && b == 0) || (l > 0.0f && b == 1))
+                roles_out[i] = 3u;
+        }
+    }
+}

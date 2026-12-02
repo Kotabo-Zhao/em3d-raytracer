@@ -202,7 +202,26 @@ typedef struct {
     int    pdcch_crc_ok;           /* 1 = PDCCH 独立 DCI Polar 译码 CRC24C 通过 */
     int    pdcch_bit_errors;       /* PDCCH DCI 译码误比特数 */
     NrScProbe sc_probe;            /* 指定子载波 k 的全链路逐级算子追踪 */
+    /* 教学增强遥测: 奇异值 / 逐RB块浮点 / Polar比特图 / HARQ逐次LLR能量 */
+    float  singular_s1, singular_s2;
+    int    ctp_rb_shift_r[24];
+    int    ctp_rb_exp_hw[24];
+    uint8_t polar_bit_role[256];   /* 0=冻结 1=信息 2=打孔/缩短 3=FA错位 */
+    float  harq_tx_llr_abs[4];     /* HARQ 第 1..4 次传输合并后均绝对 LLR */
+    uint8_t harq_tx_crc[4];        /* HARQ 第 1..4 次传输 CRC 状态 */
 } NrResult;
+
+#define NR_SWEEP_PTS 7
+typedef struct {
+    int   valid;
+    float snr_db[NR_SWEEP_PTS];
+    float bler_irc[NR_SWEEP_PTS];
+    float bler_mrc[NR_SWEEP_PTS];
+    float bler_q6[NR_SWEEP_PTS];
+    float nmse_lmmse[NR_SWEEP_PTS];
+    float nmse_ls[NR_SWEEP_PTS];
+} NrSweepResult;
+
 
 /* 默认配置 (30 kHz, 12 PRB, MCS 14, 1x1, LMMSE CE, Fused NE, MMSE EQ) */
 void nr_default_cfg(NrCfg *cfg);
@@ -224,6 +243,8 @@ void nr_demod_maxlog(const float *rI, const float *rQ, const float *var_axis,
 /* 单 TB 仿真与多 TB 统计平均 (内部复用 NrLdpc 图结构, 无 64 TB 上限!) */
 int nr_run(const NrCfg *cfg, const PathList *pl, NrResult *out);
 int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out);
+int nr_sweep_snr(const NrCfg *base_cfg, const PathList *pl, NrSweepResult *out);
+int nr_export_sc_probe_md(const NrResult *res, const char *md_path, const char *csv_path);
 
 #ifdef __cplusplus
 }

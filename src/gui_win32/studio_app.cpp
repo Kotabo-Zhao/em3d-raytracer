@@ -83,7 +83,9 @@ static char     g_status[256] = "就绪 · 全链路实时联动中";
 /* RF 底部面板内联视图切换 */
 static int g_rf_left_mode = 0;  /* 0: CIR时延谱  1: PL路径损耗  2: 多站SINR CDF */
 static int g_rf_right_mode = 0; /* 0: 宽带CFR幅相  1: 多径路径明细表 */
-static int g_vp_click_mode = 0; /* 0: 拖动视角  1: 点击放TX  2: 点击放RX */
+static int  g_vp_click_mode = 0; /* 0: 拖动视角  1: 点击放TX  2: 点击放RX */
+static bool g_only_rx_rays  = true; /* 默认开启: 仅筛选显示 TX->RX 之间的到达射线并标记 */
+static bool g_show_path_lbl = true; /* 在 3D 视口标注主多径编号、传播机制、时延与功率 */
 static int g_stg3_view = 0; /* 0: |H|真值vs估计  1: DFT时域CIR */
 static int g_stg4_view = 0; /* 0: 逐RB噪声柱图  1: 14符号×PRB资源栅格 */
 static int g_stg5_view = 0; /* 0: 均衡后星座  1: 均衡前星座  2: 逐SC SINR */
@@ -1213,6 +1215,8 @@ static void draw_studio_ui() {
         if (ImGui::Checkbox("射线", &sr)) g_view.show_rays = sr ? 1 : 0; ImGui::SameLine();
         if (ImGui::Checkbox("热图", &sh)) g_view.show_heat = sh ? 1 : 0; ImGui::SameLine();
         if (ImGui::Checkbox("阴影", &ss)) g_view.shadows = ss ? 1 : 0;
+        ImGui::Checkbox("仅TX→RX射线", &g_only_rx_rays); ImGui::SameLine();
+        ImGui::Checkbox("路径标注", &g_show_path_lbl);
     }
 
     if (ImGui::CollapsingHeader("3. 无线信道与链路参数", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1281,7 +1285,16 @@ static void draw_studio_ui() {
             ImGui::SameLine();
             if (ImGui::Button("顶视", ImVec2(42, 22))) { g_cam.pitch = 1.48f; g_cam.yaw = 0.0f; g_cam.dist = g_sc.size * 1.18f; }
             ImGui::SameLine();
-            if (ImGui::Button(g_ib ? "SINR中" : "多站SINR", ImVec2(68, 22)) && !g_ib) { start_sinr(); g_sinr_heat = true; }
+            if (ImGui::Button(g_ib ? "SINR中" : "多站SINR", ImVec2(S(68), S(22))) && !g_ib) { start_sinr(); g_sinr_heat = true; }
+            ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button, g_only_rx_rays ? ImVec4(0.06f, 0.62f, 0.45f, 1.0f) : ImVec4(0.14f, 0.18f, 0.26f, 1.0f));
+            if (ImGui::Button(g_only_rx_rays ? "仅TX→RX" : "全场景射线", ImVec2(S(78), S(22)))) g_only_rx_rays = !g_only_rx_rays;
+            ImGui::PopStyleColor();
+            help_tip("切换「仅筛选发射机 TX 到接收机 RX 之间的真实到达多径」与「全场景所有发射射线」");
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button, g_show_path_lbl ? ImVec4(0.10f, 0.46f, 0.64f, 1.0f) : ImVec4(0.14f, 0.18f, 0.26f, 1.0f));
+            if (ImGui::Button("路径标注", ImVec2(S(64), S(22)))) g_show_path_lbl = !g_show_path_lbl;
+            ImGui::PopStyleColor();
 
             ImVec2 vpos = ImGui::GetCursorScreenPos();
             ImVec2 vsz  = ImGui::GetContentRegionAvail();
@@ -1298,6 +1311,7 @@ static void draw_studio_ui() {
             const Viz3 *viz = g_sim ? rt3_viz(g_sim) : nullptr;
             const Rx3  *rx  = g_sim ? rt3_rx(g_sim)  : nullptr;
             V3 rx_mk = g_has_probe ? g_probe.rx : g_rb;
+            render_set_probe_paths(g_has_probe ? &g_probe : nullptr, g_only_rx_rays ? 1 : 0, g_sel_path_idx);
             render_frame_rect(0, 0, ssw, ssh, &g_cam, &g_sc, viz, rx, g_rxmode, &g_view, &g_cfg.tx, 1, g_ra, rx_mk, g_time);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glActiveTexture(GL_TEXTURE0);
@@ -1386,6 +1400,74 @@ static void draw_studio_ui() {
                     dl->AddRect(b0, b1, IM_COL32(30, 245, 185, 245), S(5.0f), 0, 1.5f);
                     dl->AddText(ImVec2(b0.x + S(7), b0.y + S(3.5f)), IM_COL32(120, 255, 215, 255), rlbl);
                 }
+                /* 标注 TX->RX 关键多径路径 (前 6 条最强路径 + 当前选中路径) */
+                if (g_show_path_lbl && g_has_probe && g_probe.n > 0) {
+                    int order[EM3D_MAX_PATHS];
+                    int np_all = g_probe.n;
+                    for (int i = 0; i < np_all; i++) order[i] = i;
+                    /* 按接收功率降序取最强的 6 条路径做标注 */
+                    int n_pick = std::min(np_all, 6);
+                    for (int i = 0; i < n_pick; i++) {
+                        int best = i;
+                        for (int j = i + 1; j < np_all; j++)
+                            if (g_probe.p[order[j]].amp_db > g_probe.p[order[best]].amp_db) best = j;
+                        std::swap(order[i], order[best]);
+                    }
+                    bool sel_included = false;
+                    for (int i = 0; i < n_pick; i++) if (order[i] == g_sel_path_idx) sel_included = true;
+                    if (!sel_included && g_sel_path_idx >= 0 && g_sel_path_idx < np_all && n_pick < EM3D_MAX_PATHS) {
+                        order[n_pick++] = g_sel_path_idx;
+                    }
+                    ImVec2 placed[16];
+                    int n_placed = 0;
+                    for (int k = 0; k < n_pick; k++) {
+                        int idx = order[k];
+                        const PathRec &pr = g_probe.p[idx];
+                        if (pr.npts < 2) continue;
+                        /* 选交互点(若有)或线段中点作为标注锚点 */
+                        V3 anchor = (pr.npts >= 3) ? pr.pts[pr.npts / 2]
+                                                   : ml(ad(pr.pts[0], pr.pts[1]), 0.5f);
+                        ImVec2 sp2;
+                        if (!project_3d(anchor, &sp2)) continue;
+                        /* 简单防重叠偏移 */
+                        for (int q = 0; q < n_placed; q++) {
+                            if (fabsf(sp2.x - placed[q].x) < S(95.0f) && fabsf(sp2.y - placed[q].y) < S(20.0f))
+                                sp2.y -= S(21.0f);
+                        }
+                        if (n_placed < 16) placed[n_placed++] = sp2;
+                        bool is_sel = (idx == g_sel_path_idx);
+                        const char *mtype = (pr.ndiff > 0) ? "绕射"
+                                          : (pr.nscat > 0) ? "散射"
+                                          : (pr.ntrans > 0) ? "透射"
+                                          : (pr.nref == 0) ? "LOS"
+                                          : (pr.nref == 1) ? "1反" : "2反";
+                        ImU32 pcol = is_sel ? IM_COL32(255, 240, 60, 255)
+                                   : (pr.ndiff > 0) ? IM_COL32(195, 110, 255, 245)
+                                   : (pr.nscat > 0) ? IM_COL32(245, 90, 170, 245)
+                                   : (pr.ntrans > 0) ? IM_COL32(60, 205, 255, 245)
+                                   : (pr.nref == 0) ? IM_COL32(30, 245, 150, 245)
+                                   : (pr.nref == 1) ? IM_COL32(255, 185, 35, 245)
+                                                    : IM_COL32(255, 100, 50, 245);
+                        char plbl[64];
+                        snprintf(plbl, sizeof(plbl), "#%d %s %.0fns %.0fdBm", idx, mtype, pr.delay_ns, g_probe.tx_dbm + pr.amp_db);
+                        ImVec2 ts = ImGui::CalcTextSize(plbl);
+                        ImVec2 r0(sp2.x - ts.x * 0.5f - S(5), sp2.y - ts.y * 0.5f - S(2.5f));
+                        ImVec2 r1(sp2.x + ts.x * 0.5f + S(5), sp2.y + ts.y * 0.5f + S(2.5f));
+                        dl->AddCircleFilled(sp2, S(3.0f), pcol);
+                        dl->AddRectFilled(r0, r1, is_sel ? IM_COL32(38, 34, 8, 238) : IM_COL32(10, 15, 26, 215), S(4.0f));
+                        dl->AddRect(r0, r1, pcol, S(4.0f), 0, is_sel ? 1.8f : 1.0f);
+                        dl->AddText(ImVec2(r0.x + S(5), r0.y + S(2.5f)), pcol, plbl);
+                    }
+                }
+            }
+            /* 右下角多径颜色图例 */
+            if (g_view.show_rays) {
+                const char *leg = "●LOS(绿)  ●1反(金)  ●2反(橙)  ●透射(青)  ●绕射(紫)  ●散射(粉)";
+                ImVec2 lsz = ImGui::CalcTextSize(leg);
+                ImVec2 lb0(vpos.x + (float)vw - lsz.x - S(22), vpos.y + (float)vh - S(16) - lsz.y);
+                ImVec2 lb1(vpos.x + (float)vw - S(8), vpos.y + (float)vh - S(6));
+                dl->AddRectFilled(lb0, lb1, IM_COL32(8, 13, 24, 210), S(5.0f));
+                dl->AddText(ImVec2(lb0.x + S(7), lb0.y + S(2.5f)), IM_COL32(215, 230, 248, 245), leg);
             }
 
             char hud[192];
@@ -1445,8 +1527,8 @@ static void draw_studio_ui() {
                 if (g_sel_path_idx >= 0 && g_has_probe && g_sel_path_idx < g_probe.n) {
                     const PathRec &pr = g_probe.p[g_sel_path_idx];
                     ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.25f, 1.0f),
-                                       "#1 径#%d: τ=%.1fns | %.1fdB | 反射%d/透射%d/绕射%d | AoA=%.0f°",
-                                       g_sel_path_idx, pr.delay_ns, pr.amp_db, pr.nref, pr.ntrans, pr.ndiff, pr.aoa_az * 57.2958f);
+                                       "选中径#%d: τ=%.1fns | %.1fdB | 反%d/透%d/绕%d/散%d | AoA=%.0f°",
+                                       g_sel_path_idx, pr.delay_ns, pr.amp_db, pr.nref, pr.ntrans, pr.ndiff, pr.nscat, pr.aoa_az * 57.2958f);
                 }
             }
         } else if (g_rf_left_mode == 1) {
@@ -1539,12 +1621,17 @@ static void draw_studio_ui() {
             if (ImGui::BeginTable("##Ptbl2", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(-1, ph2))) {
                 ImGui::TableSetupColumn("类型"); ImGui::TableSetupColumn("Δτ"); ImGui::TableSetupColumn("增益"); ImGui::TableSetupColumn("相位"); ImGui::TableSetupColumn("AoA");
                 ImGui::TableHeadersRow();
-                int ns = std::min(g_has_probe ? g_probe.n : 0, 16);
+                int ns = std::min(g_has_probe ? g_probe.n : 0, 32);
                 for (int i = 0; i < ns; i++) {
                     const PathRec &pr = g_probe.p[i];
-                    const char *tp = pr.ndiff > 0 ? "绕射" : pr.ntrans > 0 ? "穿透" : pr.nref >= 2 ? "2阶反" : pr.nref == 1 ? "1阶反" : "LOS";
+                    const char *tp = pr.ndiff > 0 ? "绕射" : pr.nscat > 0 ? "散射" : pr.ntrans > 0 ? "穿透" : pr.nref >= 2 ? "2阶反" : pr.nref == 1 ? "1阶反" : "LOS";
                     ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(tp);
+                    ImGui::TableSetColumnIndex(0);
+                    char rlbl[32]; snprintf(rlbl, sizeof(rlbl), "#%d %s##p%d", i, tp, i);
+                    bool sel = (g_sel_path_idx == i);
+                    if (ImGui::Selectable(rlbl, sel, ImGuiSelectableFlags_SpanAllColumns)) {
+                        g_sel_path_idx = sel ? -1 : i;
+                    }
                     ImGui::TableSetColumnIndex(1); ImGui::Text("+%.0fns", pr.delay_ns - g_probe.tau0_ns);
                     ImGui::TableSetColumnIndex(2); ImGui::Text("%.1fdB", pr.amp_db);
                     ImGui::TableSetColumnIndex(3); ImGui::Text("%.1f", pr.phase_rad);

@@ -983,6 +983,74 @@ static void draw_path(V3 eye, const Rx3 *rx, V3 ra, V3 rb, float unit) {
 
 /* ===================== 射线 ===================== */
 
+static const PathList *g_probe_pl = NULL;
+static int             g_only_tx_rx = 0;
+static int             g_probe_sel = -1;
+
+void render_set_probe_paths(const PathList *pl, int only_tx_rx, int sel_idx) {
+    g_probe_pl   = pl;
+    g_only_tx_rx = only_tx_rx;
+    g_probe_sel  = sel_idx;
+}
+
+static void probe_path_color(const PathRec *p, int is_sel, float *r, float *g, float *b) {
+    if (is_sel) { *r = 1.00f; *g = 0.94f; *b = 0.22f; return; }
+    if (p->ndiff > 0)       { *r = 0.76f; *g = 0.42f; *b = 1.00f; } /* 棱角绕射: 紫罗兰 */
+    else if (p->nscat > 0)  { *r = 0.96f; *g = 0.34f; *b = 0.66f; } /* 表面散射: 玫红 */
+    else if (p->ntrans > 0) { *r = 0.22f; *g = 0.80f; *b = 1.00f; } /* 墙体穿透: 天青 */
+    else if (p->nref == 0)  { *r = 0.10f; *g = 0.98f; *b = 0.58f; } /* LOS直达: 翠绿 */
+    else if (p->nref == 1)  { *r = 1.00f; *g = 0.72f; *b = 0.12f; } /* 1阶反射: 琥珀金 */
+    else                    { *r = 1.00f; *g = 0.38f; *b = 0.18f; } /* 2阶+反射: 橙红 */
+}
+
+static void draw_probe_paths(const PathList *pl, int sel_idx, float unit) {
+    if (!pl || pl->n <= 0) return;
+    int max_v = pl->n * 24 + 256;
+    V3C *v = buf_need(max_v);
+    if (!v) return;
+    int k = 0;
+    double pmax = -200.0;
+    for (int i = 0; i < pl->n; i++) if (pl->p[i].amp_db > pmax) pmax = pl->p[i].amp_db;
+
+    for (int i = 0; i < pl->n; i++) {
+        const PathRec *pr = &pl->p[i];
+        if (pr->npts < 2) continue;
+        int is_sel = (i == sel_idx);
+        float r, g, b;
+        probe_path_color(pr, is_sel, &r, &g, &b);
+        float rel = clampf((float)(1.0 + (pr->amp_db - pmax) / 38.0), 0.22f, 1.0f);
+        float a = is_sel ? 1.0f : (0.35f + 0.60f * rel);
+        /* 绘制精确 3D 折线段 */
+        for (int j = 0; j + 1 < pr->npts; j++) {
+            V3 p0 = pr->pts[j], p1 = pr->pts[j + 1];
+            if (k + 2 < max_v) {
+                v[k++] = (V3C){ p0.x, p0.y, p0.z, r, g, b, a };
+                v[k++] = (V3C){ p1.x, p1.y, p1.z, r, g, b, a };
+            }
+            /* 选中路径或强路径做双线微偏移加粗增强视觉层次 */
+            if (is_sel && k + 4 < max_v) {
+                float off = unit * 0.18f;
+                v[k++] = (V3C){ p0.x, p0.y, p0.z + off, 1.0f, 1.0f, 0.75f, 0.95f };
+                v[k++] = (V3C){ p1.x, p1.y, p1.z + off, 1.0f, 1.0f, 0.75f, 0.95f };
+            }
+        }
+        /* 在每个中间反射/绕射/透射/散射交互点绘制 3D 发光十字星标 */
+        float ms = unit * (is_sel ? 0.95f : 0.58f);
+        for (int j = 1; j + 1 < pr->npts; j++) {
+            V3 c = pr->pts[j];
+            if (k + 6 < max_v) {
+                v[k++] = (V3C){ c.x - ms, c.y, c.z, r, g, b, 0.95f };
+                v[k++] = (V3C){ c.x + ms, c.y, c.z, r, g, b, 0.95f };
+                v[k++] = (V3C){ c.x, c.y - ms, c.z, r, g, b, 0.95f };
+                v[k++] = (V3C){ c.x, c.y + ms, c.z, r, g, b, 0.95f };
+                v[k++] = (V3C){ c.x, c.y, c.z - ms, r, g, b, 0.95f };
+                v[k++] = (V3C){ c.x, c.y, c.z + ms, r, g, b, 0.95f };
+            }
+        }
+    }
+    if (k > 0) gfx_lines3(v, k);
+}
+
 static void draw_rays(const Viz3 *viz, int stride) {
     if (!viz || !viz->seg) return;
     int ns = (int)viz->nseg;
@@ -1189,10 +1257,15 @@ void render_frame_rect(int vx, int vy, int vw, int vh, const Camera *cam, const 
         }
     }
 
-    /* 射线 (加法混合) */
-    if (o.show_rays && viz) {
+    /* 射线: 支持仅筛选 TX->RX 到达多径并高亮标记交互点 */
+    if (o.show_rays) {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-        draw_rays(viz, o.ray_stride);
+        if (!g_only_tx_rx && viz) {
+            draw_rays(viz, o.ray_stride);
+        }
+        if (g_probe_pl && g_probe_pl->n > 0) {
+            draw_probe_paths(g_probe_pl, g_probe_sel, unit);
+        }
     }
 
     /* 发射机标记: 首个为橙色主站, 其余为冷色次级基站 (仅球+辉光) */

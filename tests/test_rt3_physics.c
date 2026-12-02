@@ -95,5 +95,14 @@ int main(void) {
     scene_free(&sc_city);
 
     scene_free(&sc);
+    /* 验证 rt3_probe 精确记录 TX->RX 三维射线顶点与散射标记 */
+    int has_valid_3d = (pl_all.n > 0 && pl_all.p[0].npts >= 2 &&
+                        ln(sb(pl_all.p[0].pts[0], pcfg.tx)) < 0.05f &&
+                        ln(sb(pl_all.p[0].pts[pl_all.p[0].npts - 1], pl_all.rx)) < 0.05f);
+    int has_scat_tag = 0;
+    for (int i = 0; i < pl_all.n; i++) if (pl_all.p[i].nscat > 0 && pl_all.p[i].npts == 3) has_scat_tag = 1;
+    CHECK("rt3_probe records exact 3D TX->RX polyline vertices & distinct nscat flag",
+          has_valid_3d && has_scat_tag);
+
     TEST_SUMMARY("test_rt3_physics");
 }

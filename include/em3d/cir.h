@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 #define EM3D_MAX_PATHS 128
+#define EM3D_PATH_MAX_PTS 8
 
 typedef struct {
     double delay_ns;     /* 绝对传播时延 (ns) */
@@ -21,6 +22,9 @@ typedef struct {
     int    nref;         /* 反射次数 */
     int    ntrans;       /* 透射(穿墙)次数 */
     int    ndiff;        /* 绕射次数 (ITU-R P.526 单刃绕射) */
+    int    nscat;        /* 表面漫散射次数 (Lambertian) */
+    int    npts;         /* 3D 完整折线顶点数 (TX -> 交互点... -> RX, 2..EM3D_PATH_MAX_PTS) */
+    V3     pts[EM3D_PATH_MAX_PTS]; /* 3D 真实射线路径顶点坐标 (m) */
 } PathRec;
 
 typedef struct {

@@ -832,6 +832,7 @@ static int diff_collect(const Rt3 *r, V3 rx, const DiffEdge *edges, int ne, Path
             seen[nseen++] = E;
             PathRec rec;
             if (!diff_eval_point(r, tx, rx, E, e->len, e->bld, H, nh, dLOS, &rec)) continue;
+            rec.npts = 3; rec.pts[0] = tx; rec.pts[1] = E; rec.pts[2] = rx;
             double pw = pow(10.0, (double)rec.amp_db / 10.0);
             if (nb < DIFF_MAXPATH || pw > best[nb - 1].pw) {
                 int j = (nb < DIFF_MAXPATH) ? nb : nb - 1;
@@ -1070,6 +1071,9 @@ typedef struct {
     C2     esum;     /* 复振幅加权和 (完整保留反射/透射相移!) */
     double dx, dy, dz;     /* 到达方向加权和 (AoA) */
     double ax, ay, az;     /* 出发方向加权和 (AoD) */
+    double best_pw;        /* 最强代表射线功率 (用于保留精确 3D 折线顶点) */
+    int    npts;
+    V3     pts[EM3D_PATH_MAX_PTS];
 } ProbePath;
 
 typedef struct {
@@ -1080,6 +1084,8 @@ typedef struct {
     long long nodes;
     int  sig[PROBE_SIGMAX];
     int  nsig;
+    V3   cur_pts[EM3D_PATH_MAX_PTS];
+    int  cur_npts;
     ProbePath pp[PROBE_MAXP];
     int  np;
 } Probe;
@@ -1114,6 +1120,14 @@ static void probe_add(Probe *pb, C2 amp, double sf, double w, double L, V3 d) {
     s->ax += pw * (double)pb->tx_dir.x;
     s->ay += pw * (double)pb->tx_dir.y;
     s->az += pw * (double)pb->tx_dir.z;
+    if (pw > s->best_pw || s->npts == 0) {
+        s->best_pw = pw;
+        int np_copy = pb->cur_npts;
+        if (np_copy > EM3D_PATH_MAX_PTS - 1) np_copy = EM3D_PATH_MAX_PTS - 1;
+        for (int k = 0; k < np_copy; k++) s->pts[k] = pb->cur_pts[k];
+        s->pts[np_copy] = pb->rx;
+        s->npts = np_copy + 1;
+    }
 }
 
 static void probe_deposit(Probe *pb, V3 a, V3 b, double L0, C2 amp, int calib) {
@@ -1183,10 +1197,13 @@ static void probe_trace(Probe *pb, V3 p, V3 d, double L, C2 amp,
         C2 ar = cm(amp, fresnel_gamma(m->ec, cos_i, r->cfg.pol));
         if (c2abs(ar) >= r->thresh) {
             V3 rd = nm(refl(d, n));
+            int pushed = 0;
+            if (pb->cur_npts < EM3D_PATH_MAX_PTS - 1) { pb->cur_pts[pb->cur_npts++] = hit; pushed = 1; }
             pb->sig[pb->nsig++] = ti * 2;
             probe_trace(pb, ad(hit, ml(rd, EPS_T)), rd, L2, ar,
                         nref + 1, ntrans, ti, depth + 1);
             pb->nsig--;
+            if (pushed) pb->cur_npts--;
         }
     }
     if (!m->opaque) {
@@ -1196,10 +1213,13 @@ static void probe_trace(Probe *pb, V3 p, V3 d, double L, C2 amp,
         } else if ((pm & RT3_PROP_TRANS) && ntrans < r->cfg.max_trans) {
             C2 at = cm(amp, slab_transmit(m->ec, m->thick, cos_i, r->cfg.pol, r->k0));
             if (c2abs(at) >= r->thresh) {
+                int pushed = 0;
+                if (pb->cur_npts < EM3D_PATH_MAX_PTS - 1) { pb->cur_pts[pb->cur_npts++] = hit; pushed = 1; }
                 pb->sig[pb->nsig++] = ti * 2 + 1;
                 probe_trace(pb, ad(hit, ml(d, EPS_T)), d, L2, at,
                             nref, ntrans + 1, ti, depth + 1);
                 pb->nsig--;
+                if (pushed) pb->cur_npts--;
             }
         }
     }
@@ -1241,6 +1261,8 @@ void rt3_probe(const Scene *sc, const Rt3Cfg *cfg, V3 rx, PathList *out) {
         double sl = free_len(r, txp, d, te);
         probe_deposit(&pb, txp, ad(txp, ml(d, (float)sl)), 0.0, c2(1.0, 0.0), 1);
         pb.nsig = 0;
+        pb.cur_pts[0] = txp;
+        pb.cur_npts = 1;
         probe_trace(&pb, txp, d, 0.0, c2(1.0, 0.0), 0, 0, -1, 0);
     }
 
@@ -1288,6 +1310,9 @@ void rt3_probe(const Scene *sc, const Rt3Cfg *cfg, V3 rx, PathList *out) {
                 if (s->sig[j] & 1) q->ntrans++;
                 else q->nref++;
             }
+            q->npts = s->npts;
+            if (q->npts > EM3D_PATH_MAX_PTS) q->npts = EM3D_PATH_MAX_PTS;
+            for (int j = 0; j < q->npts; j++) q->pts[j] = s->pts[j];
             tot += p;
         }
     }
@@ -1318,7 +1343,12 @@ void rt3_probe(const Scene *sc, const Rt3Cfg *cfg, V3 rx, PathList *out) {
             q->aoa_el = asinf(clampf(da.z, -1.0f, 1.0f));
             q->aod_az = atan2f(dd.y, dd.x);
             q->aod_el = asinf(clampf(dd.z, -1.0f, 1.0f));
-            q->nref = 1;
+            q->nref = 0;
+            q->nscat = 1;
+            q->npts = 3;
+            q->pts[0] = cfg->tx;
+            q->pts[1] = sp;
+            q->pts[2] = rx;
             tot += p_scat;
         }
     }

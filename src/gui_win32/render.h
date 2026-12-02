@@ -51,6 +51,9 @@ M4   render_viewproj(int w, int h, const Camera *cam);
 V3   render_campos(const Camera *cam);
 void render_screen_ray(const Camera *cam, int w, int h, int mx, int my, V3 *o, V3 *d);
 
+/* 绑定精确 TX->RX 探测多径列表: only_tx_rx=1 时屏蔽全场景杂散背景射线，仅绘制到达 RX 的精确 3D 多径折线与反射/绕射/散射交互点标记 */
+void render_set_probe_paths(const PathList *pl, int only_tx_rx, int sel_idx);
+
 /* 供 UI 使用的颜色映射: t∈[0,1] → 蓝→青→绿→黄→红 */
 void render_heatcolor(float t, float *r, float *g, float *b);
 

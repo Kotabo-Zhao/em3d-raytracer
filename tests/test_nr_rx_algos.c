@@ -162,5 +162,18 @@ int main(void) {
               false_interf < sr.n_rb_vis / 2);
     }
 
+    /* 15. 3GPP Type I PMI 码本搜索与闭环预编码增益验证 */
+    {
+        NrCfg pc; nr_default_cfg(&pc);
+        pc.snr_db = 14.0; pc.mcs = 12; pc.n_prb = 12; pc.n_rx = 2; pc.n_layers = 1;
+        pc.pmi_precoding_en = 1; pc.interf_inr_db = -100.0;
+        NrResult pr; nr_run_avg(&pc, &pl_a, 2, &pr);
+        double w_norm = hypot((double)pr.csi_pmi_w_re[0], (double)pr.csi_pmi_w_im[0])
+                      + hypot((double)pr.csi_pmi_w_re[2], (double)pr.csi_pmi_w_im[2]);
+        CHECK("3GPP Type I PMI: codebook search & closed-loop precoding valid with CRC PASS",
+              pr.csi_pmi >= 0 && pr.csi_pmi <= 3 && pr.csi_pmi_gain_db >= 0.0f &&
+              w_norm > 1.3 && pr.crc_ok == 1);
+    }
+
     TEST_SUMMARY("test_nr_rx_algos");
 }

@@ -359,6 +359,19 @@ static void draw_teaching_lab_window() {
                 ImGui::Separator();
                 ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "#10 Fused NE 9项判决实时路径高亮");
                 draw_ne_flowchart();
+                ImGui::Separator();
+                ImGui::TextColored(ImVec4(0.98f, 0.82f, 0.32f, 1.0f),
+                    "3GPP TS 38.214 Type I 码本 PMI 搜索: 最优 PMI=%d | 波束赋形增益=%+.2f dB | 闭环预编码=%s",
+                    g_nr.csi_pmi, g_nr.csi_pmi_gain_db, g_nrcfg.pmi_precoding_en ? "已开启 (H_eff=H·W)" : "仅反馈未加权");
+                ImGui::TextDisabled("选中预编码矩阵 W = [[%+.3f%+.3fj, %+.3f%+.3fj], [%+.3f%+.3fj, %+.3f%+.3fj]]",
+                    g_nr.csi_pmi_w_re[0], g_nr.csi_pmi_w_im[0], g_nr.csi_pmi_w_re[1], g_nr.csi_pmi_w_im[1],
+                    g_nr.csi_pmi_w_re[2], g_nr.csi_pmi_w_im[2], g_nr.csi_pmi_w_re[3], g_nr.csi_pmi_w_im[3]);
+                float pmix[4] = { 0, 1, 2, 3 };
+                if (ImPlot::BeginPlot("Type I 2-Port PMI 码字 (0..3) 等效 SINR 对比", ImVec2(-1, S(145.0f)))) {
+                    ImPlot::SetupAxes("PMI 码字索引 (0..3)", "等效 SINR (dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                    ImPlot::PlotBars("Rank-1 PMI SINR", pmix, g_nr.csi_pmi_sinr_db, 4, 0.5);
+                    ImPlot::EndPlot();
+                }
                 ImGui::EndTabItem();
             }
 

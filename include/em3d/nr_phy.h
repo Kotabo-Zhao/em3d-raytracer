@@ -74,6 +74,7 @@ typedef struct {
     int    sto_comp_en;    /* 1 = 启用 CP粗+DM-RS相位斜率细 STO 估计与频域去旋转补偿 */
     int    adc_bits;       /* 0 = 浮点; 6/8/10/12 = 真实 ADC 定点量化位宽 */
 
+    int    pmi_precoding_en; /* 1 = 启用 3GPP TS 38.214 Type I 码本 PMI 闭环预编码 W */
     int    probe_sc;       /* 指定追踪的子载波索引 k (0..n_sc-1) */
     uint64_t seed;
 } NrCfg;
@@ -235,6 +236,13 @@ typedef struct {
     float  ce_coh_bw_mhz;          /* 估计信道相干带宽 B_c (MHz) */
     float  ce_wt_d0[14];           /* 14 符号 Jakes-Wiener 时域插值系数 (前导 DM-RS l=2) */
     float  ce_wt_d1[14];           /* 14 符号 Jakes-Wiener 时域插值系数 (附加 DM-RS l=11) */
+
+    /* 3GPP TS 38.214 Type I 单面板 PMI 码本搜索与闭环预编码遥测 */
+    int    csi_pmi;                /* 最优 PMI 码字索引 (Rank-1: 0..3, Rank-2: 0..1) */
+    float  csi_pmi_gain_db;        /* 最优 PMI 相对无预编码的波束赋形/容量增益 (dB) */
+    float  csi_pmi_sinr_db[4];     /* 4 个 Rank-1 PMI 码字各自的等效 SINR (dB, 供柱状图对比) */
+    float  csi_pmi_w_re[4];        /* 选中预编码矩阵 W 实部 (row-major 2x2) */
+    float  csi_pmi_w_im[4];        /* 选中预编码矩阵 W 虚部 (row-major 2x2) */
 } NrResult;
 
 #define NR_SWEEP_PTS 7

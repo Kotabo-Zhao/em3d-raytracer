@@ -950,6 +950,143 @@ static void draw_sc_probe_window() {
     ImGui::End();
 }
 
+/* ==================== 实验场景与全链路配置 JSON 保存 / 加载 ==================== */
+static bool json_get_double(const char *buf, const char *key, double *out) {
+    char pat[64];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *p = strstr(buf, pat);
+    if (!p) return false;
+    p = strchr(p + strlen(pat), ':');
+    if (!p) return false;
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
+    char *endp = nullptr;
+    double v = strtod(p, &endp);
+    if (endp == p) return false;
+    *out = v;
+    return true;
+}
+
+static void save_config_json() {
+    char fn[MAX_PATH] = "em3d_experiment.json";
+    OPENFILENAMEA ofn = {};
+    ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = g_hw;
+    ofn.lpstrFilter = "EM3D Experiment JSON (*.json)\0*.json\0All (*.*)\0*.*\0";
+    ofn.lpstrFile = fn; ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = "json";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+    if (!GetSaveFileNameA(&ofn)) return;
+    FILE *fp = fopen(fn, "w");
+    if (!fp) { snprintf(g_status, sizeof(g_status), "保存 JSON 失败"); return; }
+    V3 rxp = g_has_probe ? g_probe.rx : g_rb;
+    fprintf(fp, "{\n");
+    fprintf(fp, "  \"scene_mode\": %d,\n  \"scene_seed\": %u,\n  \"scene_density\": %.4f,\n  \"scene_size\": %.2f,\n",
+            (int)g_sc.mode, g_sc.seed, g_sc.density, g_sc.size);
+    fprintf(fp, "  \"tx_x\": %.3f,\n  \"tx_y\": %.3f,\n  \"tx_z\": %.3f,\n", g_cfg.tx.x, g_cfg.tx.y, g_cfg.tx.z);
+    fprintf(fp, "  \"rx_x\": %.3f,\n  \"rx_y\": %.3f,\n  \"rx_z\": %.3f,\n", rxp.x, rxp.y, g_cfg.rx_h);
+    fprintf(fp, "  \"freq_ghz\": %.4f,\n  \"nrays\": %d,\n  \"pol\": %d,\n", g_cfg.freq_ghz, g_cfg.nrays, g_cfg.pol);
+    fprintf(fp, "  \"p_los\": %d,\n  \"p_ref1\": %d,\n  \"p_ref2\": %d,\n  \"p_trans\": %d,\n  \"p_diff\": %d,\n  \"p_scat\": %d,\n",
+            g_p_los?1:0, g_p_ref1?1:0, g_p_ref2?1:0, g_p_trans?1:0, g_p_diff?1:0, g_p_scat?1:0);
+    fprintf(fp, "  \"only_rx_rays\": %d,\n  \"show_path_lbl\": %d,\n", g_only_rx_rays?1:0, g_show_path_lbl?1:0);
+    fprintf(fp, "  \"mcs_table\": %d,\n  \"mcs\": %d,\n  \"n_prb\": %d,\n  \"n_rx\": %d,\n  \"n_layers\": %d,\n",
+            g_nrcfg.mcs_table, g_nrcfg.mcs, g_nrcfg.n_prb, g_nrcfg.n_rx, g_nrcfg.n_layers);
+    fprintf(fp, "  \"snr_db\": %.3f,\n  \"interf_inr_db\": %.3f,\n  \"interf_rb_start\": %d,\n  \"interf_rb_count\": %d,\n",
+            g_nrcfg.snr_db, g_nrcfg.interf_inr_db, g_nrcfg.interf_rb_start, g_nrcfg.interf_rb_count);
+    fprintf(fp, "  \"ce_mode\": %d,\n  \"ne_mode\": %d,\n  \"eq_mode\": %d,\n  \"mrc_en\": %d,\n",
+            g_nrcfg.ce_mode, g_nrcfg.ne_mode, g_nrcfg.eq_mode, g_nrcfg.mrc_en);
+    fprintf(fp, "  \"rawce_fixed\": %d,\n  \"llr_s8_3\": %d,\n  \"remove_tau0\": %d,\n  \"pmi_precoding_en\": %d,\n",
+            g_nrcfg.rawce_fixed, g_nrcfg.llr_s8_3, g_nrcfg.remove_tau0, g_nrcfg.pmi_precoding_en);
+    fprintf(fp, "  \"harq_mode\": %d,\n  \"max_retx\": %d,\n  \"ldpc_q_bits\": %d,\n  \"ldpc_q_frac\": %d,\n",
+            g_nrcfg.harq_mode, g_nrcfg.max_retx, g_nrcfg.ldpc_q_bits, g_nrcfg.ldpc_q_frac);
+    fprintf(fp, "  \"ue_speed_kmh\": %.3f,\n  \"cfo_hz\": %.3f,\n  \"cfo_comp_en\": %d,\n",
+            g_nrcfg.ue_speed_kmh, g_nrcfg.cfo_hz, g_nrcfg.cfo_comp_en);
+    fprintf(fp, "  \"sto_samples\": %.4f,\n  \"sto_comp_en\": %d,\n  \"adc_bits\": %d,\n  \"probe_sc\": %d\n",
+            g_nrcfg.sto_samples, g_nrcfg.sto_comp_en, g_nrcfg.adc_bits, g_nrcfg.probe_sc);
+    fprintf(fp, "}\n");
+    fclose(fp);
+    snprintf(g_status, sizeof(g_status), "已保存实验配置 JSON");
+}
+
+static void load_config_json() {
+    char fn[MAX_PATH] = {0};
+    OPENFILENAMEA ofn = {};
+    ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = g_hw;
+    ofn.lpstrFilter = "EM3D Experiment JSON (*.json)\0*.json\0All (*.*)\0*.*\0";
+    ofn.lpstrFile = fn; ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    if (!GetOpenFileNameA(&ofn)) return;
+    FILE *fp = fopen(fn, "rb");
+    if (!fp) { snprintf(g_status, sizeof(g_status), "读取 JSON 失败"); return; }
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (sz <= 0 || sz > 262144) { fclose(fp); return; }
+    char *buf = (char *)calloc((size_t)sz + 1, 1);
+    if (!buf) { fclose(fp); return; }
+    fread(buf, 1, (size_t)sz, fp);
+    fclose(fp);
+
+    double v = 0.0;
+    if (json_get_double(buf, "scene_mode", &v)) g_sc.mode = (SceneMode)(int)v;
+    if (json_get_double(buf, "scene_seed", &v)) g_sc.seed = (unsigned)v;
+    if (json_get_double(buf, "scene_density", &v)) g_sc.density = (float)v;
+    if (json_get_double(buf, "scene_size", &v)) g_sc.size = (float)v;
+    V3 saved_tx = g_cfg.tx, saved_rx = g_rb;
+    bool has_tx = false, has_rx = false;
+    if (json_get_double(buf, "tx_x", &v)) { saved_tx.x = (float)v; has_tx = true; }
+    if (json_get_double(buf, "tx_y", &v)) saved_tx.y = (float)v;
+    if (json_get_double(buf, "tx_z", &v)) saved_tx.z = (float)v;
+    if (json_get_double(buf, "rx_x", &v)) { saved_rx.x = (float)v; has_rx = true; }
+    if (json_get_double(buf, "rx_y", &v)) saved_rx.y = (float)v;
+    if (json_get_double(buf, "rx_z", &v)) { saved_rx.z = (float)v; g_cfg.rx_h = (float)v; }
+    if (json_get_double(buf, "freq_ghz", &v)) g_cfg.freq_ghz = (float)v;
+    if (json_get_double(buf, "nrays", &v)) g_cfg.nrays = (int)v;
+    if (json_get_double(buf, "pol", &v)) g_cfg.pol = (int)v;
+    if (json_get_double(buf, "p_los", &v)) g_p_los = (v != 0.0);
+    if (json_get_double(buf, "p_ref1", &v)) g_p_ref1 = (v != 0.0);
+    if (json_get_double(buf, "p_ref2", &v)) g_p_ref2 = (v != 0.0);
+    if (json_get_double(buf, "p_trans", &v)) g_p_trans = (v != 0.0);
+    if (json_get_double(buf, "p_diff", &v)) g_p_diff = (v != 0.0);
+    if (json_get_double(buf, "p_scat", &v)) g_p_scat = (v != 0.0);
+    if (json_get_double(buf, "only_rx_rays", &v)) g_only_rx_rays = (v != 0.0);
+    if (json_get_double(buf, "show_path_lbl", &v)) g_show_path_lbl = (v != 0.0);
+    if (json_get_double(buf, "mcs_table", &v)) g_nrcfg.mcs_table = (int)v;
+    if (json_get_double(buf, "mcs", &v)) g_nrcfg.mcs = (int)v;
+    if (json_get_double(buf, "n_prb", &v)) g_nrcfg.n_prb = (int)v;
+    if (json_get_double(buf, "n_rx", &v)) g_nrcfg.n_rx = (int)v;
+    if (json_get_double(buf, "n_layers", &v)) g_nrcfg.n_layers = (int)v;
+    if (json_get_double(buf, "snr_db", &v)) g_nrcfg.snr_db = v;
+    if (json_get_double(buf, "interf_inr_db", &v)) g_nrcfg.interf_inr_db = v;
+    if (json_get_double(buf, "interf_rb_start", &v)) g_nrcfg.interf_rb_start = (int)v;
+    if (json_get_double(buf, "interf_rb_count", &v)) g_nrcfg.interf_rb_count = (int)v;
+    if (json_get_double(buf, "ce_mode", &v)) g_nrcfg.ce_mode = (int)v;
+    if (json_get_double(buf, "ne_mode", &v)) g_nrcfg.ne_mode = (int)v;
+    if (json_get_double(buf, "eq_mode", &v)) g_nrcfg.eq_mode = (int)v;
+    if (json_get_double(buf, "mrc_en", &v)) g_nrcfg.mrc_en = (int)v;
+    if (json_get_double(buf, "rawce_fixed", &v)) g_nrcfg.rawce_fixed = (int)v;
+    if (json_get_double(buf, "llr_s8_3", &v)) g_nrcfg.llr_s8_3 = (int)v;
+    if (json_get_double(buf, "remove_tau0", &v)) g_nrcfg.remove_tau0 = (int)v;
+    if (json_get_double(buf, "pmi_precoding_en", &v)) g_nrcfg.pmi_precoding_en = (int)v;
+    if (json_get_double(buf, "harq_mode", &v)) g_nrcfg.harq_mode = (int)v;
+    if (json_get_double(buf, "max_retx", &v)) g_nrcfg.max_retx = (int)v;
+    if (json_get_double(buf, "ldpc_q_bits", &v)) g_nrcfg.ldpc_q_bits = (int)v;
+    if (json_get_double(buf, "ldpc_q_frac", &v)) g_nrcfg.ldpc_q_frac = (int)v;
+    if (json_get_double(buf, "ue_speed_kmh", &v)) g_nrcfg.ue_speed_kmh = v;
+    if (json_get_double(buf, "cfo_hz", &v)) g_nrcfg.cfo_hz = v;
+    if (json_get_double(buf, "cfo_comp_en", &v)) g_nrcfg.cfo_comp_en = (int)v;
+    if (json_get_double(buf, "sto_samples", &v)) g_nrcfg.sto_samples = v;
+    if (json_get_double(buf, "sto_comp_en", &v)) g_nrcfg.sto_comp_en = (int)v;
+    if (json_get_double(buf, "adc_bits", &v)) g_nrcfg.adc_bits = (int)v;
+    if (json_get_double(buf, "probe_sc", &v)) g_nrcfg.probe_sc = (int)v;
+    free(buf);
+
+    regen_scene(false);
+    if (has_tx) g_cfg.tx = saved_tx;
+    if (has_rx) run_probe_at(saved_rx);
+    start_sim();
+    snprintf(g_status, sizeof(g_status), "已加载实验配置 JSON");
+}
+
 /* ==================== 单屏一体化全环节主界面 ==================== */
 static void draw_studio_ui() {
     const ImGuiViewport *vp = ImGui::GetMainViewport();
@@ -1057,7 +1194,7 @@ static void draw_studio_ui() {
         snprintf(b5, sizeof(b5), "%.1f%% | PAPR %.1fdB", g_nr_ok ? g_nr.evm_pct : 0.0, g_nr_ok ? g_nr.papr_db : 0.0f);
         snprintf(b6, sizeof(b6), "%.1f dB", g_nr_ok ? g_nr.post_sinr_db : 0.0);
         snprintf(b7, sizeof(b7), "%.2f / %.2f Mbps", g_nr_ok ? g_nr.bler : 1.0, g_nr_ok ? g_nr.throughput_mbps : 0.0);
-        snprintf(b8, sizeof(b8), "CQI=%d RI=%d (MCS%d)", g_nr_ok ? g_nr.csi_cqi : 0, g_nr_ok ? g_nr.csi_ri : 1, g_nr_ok ? g_nr.csi_rec_mcs : 0);
+        snprintf(b8, sizeof(b8), "CQI=%d RI=%d PMI=%d", g_nr_ok ? g_nr.csi_cqi : 0, g_nr_ok ? g_nr.csi_ri : 1, g_nr_ok ? g_nr.csi_pmi : 0);
         if (g_baseA.valid && g_nr_ok) {
             snprintf(d_sinr, sizeof(d_sinr), "%+.1f", g_nr.post_sinr_db - g_baseA.sinr);
             snprintf(d_nmse, sizeof(d_nmse), "%+.1f", g_nr.ce_mse_db - g_baseA.nmse);
@@ -1141,9 +1278,12 @@ static void draw_studio_ui() {
         if (ImGui::Combo("模板", &m, modes, 5) && !busy) { g_sc.mode = (SceneMode)m; regen_scene(false); }
         ImGui::SliderFloat("密度", &g_sc.density, 0.10f, 0.95f, "%.2f");
         ImGui::SliderFloat("边长", &g_sc.size, 80.0f, 500.0f, "%.0f m");
-        if (ImGui::Button("生成地图", ImVec2(124, 24)) && !busy) regen_scene(false);
+        if (ImGui::Button("生成地图", ImVec2(S(124), S(24))) && !busy) regen_scene(false);
         ImGui::SameLine();
-        if (ImGui::Button("随机换图", ImVec2(-1, 24)) && !busy) regen_scene(true);
+        if (ImGui::Button("随机换图", ImVec2(-1, S(24))) && !busy) regen_scene(true);
+        if (ImGui::Button("保存配置JSON", ImVec2(S(124), S(24)))) save_config_json();
+        ImGui::SameLine();
+        if (ImGui::Button("加载配置JSON", ImVec2(-1, S(24))) && !busy) load_config_json();
 
         if (ImGui::Button("+圆柱", ImVec2(60, 24)) && !busy) {
             scene_add_cylinder(&g_sc, g_sc.size * 0.45f, g_sc.size * 0.44f, 9.0f, 28.0f, 24, M_GLASS);
@@ -1234,6 +1374,9 @@ static void draw_studio_ui() {
         if (ImGui::Checkbox("首径同步 (remove_tau0)", &t0)) { g_nrcfg.remove_tau0 = t0 ? 1 : 0; rebuild_cfr(); nr_chg = true; }
         bool lay2 = (g_nrcfg.n_layers == 2);
         if (ImGui::Checkbox("2×2 双流空间复用", &lay2)) { g_nrcfg.n_layers = lay2 ? 2 : 1; g_nrcfg.n_rx = 2; nr_chg = true; }
+        bool pmi_en = g_nrcfg.pmi_precoding_en != 0;
+        if (ImGui::Checkbox("闭环 PMI 预编码 (3GPP Type I)", &pmi_en)) { g_nrcfg.pmi_precoding_en = pmi_en ? 1 : 0; if (pmi_en && g_nrcfg.n_rx < 2) g_nrcfg.n_rx = 2; nr_chg = true; }
+        help_tip("启用 3GPP TS 38.214 Table 5.2.2.2.1-1 2-Port Type I 码本搜索，实时将最优预编码矩阵 W 施加到发端信道 H_eff = H·W");
         ImGui::Separator();
         ImGui::TextDisabled("真实 RF/DFE 损伤与补偿");
         float spd = (float)g_nrcfg.ue_speed_kmh;
@@ -1348,6 +1491,46 @@ static void draw_studio_ui() {
                 } else if (ImGui::IsMouseDragging(0) && !place_tx && !place_rx) {
                     g_cam.yaw -= io.MouseDelta.x * 0.0065f;
                     g_cam.pitch = clampf(g_cam.pitch + io.MouseDelta.y * 0.0065f, 0.08f, 1.48f);
+                } else if (ImGui::IsMouseReleased(0) && !place_tx && !place_rx && g_has_probe && g_probe.n > 0) {
+                    ImVec2 drag_d = ImGui::GetMouseDragDelta(0);
+                    if (hypotf(drag_d.x, drag_d.y) < 5.0f) {
+                        /* 3D 视口直接点击射线反向拾取: 计算鼠标到每条 TX->RX 投影线段的最近像素距离 */
+                        M4 vpm = render_viewproj(vw, vh, &g_cam);
+                        auto proj2 = [&](V3 pt, ImVec2 *o) -> bool {
+                            float cx = vpm.m[0]*pt.x + vpm.m[4]*pt.y + vpm.m[8]*pt.z  + vpm.m[12];
+                            float cy = vpm.m[1]*pt.x + vpm.m[5]*pt.y + vpm.m[9]*pt.z  + vpm.m[13];
+                            float cw = vpm.m[3]*pt.x + vpm.m[7]*pt.y + vpm.m[11]*pt.z + vpm.m[15];
+                            if (cw <= 0.1f) return false;
+                            o->x = vpos.x + (cx / cw * 0.5f + 0.5f) * (float)vw;
+                            o->y = vpos.y + (0.5f - cy / cw * 0.5f) * (float)vh;
+                            return true;
+                        };
+                        float best_d = S(15.0f);
+                        int best_i = -1;
+                        float mx = io.MousePos.x, my = io.MousePos.y;
+                        for (int i = 0; i < g_probe.n; i++) {
+                            const PathRec &pr = g_probe.p[i];
+                            for (int j = 0; j + 1 < pr.npts; j++) {
+                                ImVec2 a, b;
+                                if (!proj2(pr.pts[j], &a) || !proj2(pr.pts[j + 1], &b)) continue;
+                                float dx = b.x - a.x, dy = b.y - a.y;
+                                float l2 = dx * dx + dy * dy;
+                                float t = (l2 > 1e-4f) ? clampf(((mx - a.x) * dx + (my - a.y) * dy) / l2, 0.0f, 1.0f) : 0.0f;
+                                float px = a.x + t * dx, py = a.y + t * dy;
+                                float d = hypotf(mx - px, my - py);
+                                if (d < best_d) { best_d = d; best_i = i; }
+                            }
+                        }
+                        if (best_i >= 0) {
+                            g_sel_path_idx = (g_sel_path_idx == best_i) ? -1 : best_i;
+                            if (g_sel_path_idx >= 0) {
+                                const PathRec &pr = g_probe.p[g_sel_path_idx];
+                                const char *mt = pr.ndiff > 0 ? "绕射" : pr.nscat > 0 ? "散射" : pr.ntrans > 0 ? "穿透" : pr.nref >= 2 ? "2阶反" : pr.nref == 1 ? "1阶反" : "LOS";
+                                snprintf(g_status, sizeof(g_status), "3D拾取径#%d [%s] τ=%.1fns | %.1fdBm | AoA=%.0f° AoD=%.0f°",
+                                         g_sel_path_idx, mt, pr.delay_ns, g_probe.tx_dbm + pr.amp_db, pr.aoa_az * 57.2958f, pr.aod_az * 57.2958f);
+                            }
+                        }
+                    }
                 } else if (ImGui::IsMouseDragging(1)) {
                     float sc = g_cam.dist * 0.0014f, cy = cosf(g_cam.yaw), sy = sinf(g_cam.yaw);
                     g_cam.target.x += (-sy * io.MouseDelta.x - cy * io.MouseDelta.y) * sc;

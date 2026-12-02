@@ -151,6 +151,7 @@ void nr_default_cfg(NrCfg *cfg) {
     cfg->sto_samples   = 0.0;
     cfg->sto_comp_en   = 1;
     cfg->adc_bits      = 12;
+    cfg->pmi_precoding_en = 0;
     cfg->seed          = 20261201ULL;
 }
 
@@ -595,6 +596,91 @@ static void ce_estimate_1d(int ce_mode, int n_sc, int n_pil, const int *p_sc,
     }
 }
 
+/* 3GPP TS 38.214 Table 5.2.2.2.1-1: 2-Port Type I 单面板码本 */
+static void nr_pmi_codeword(int rank, int pmi, C2 W[4]) {
+    memset(W, 0, sizeof(C2) * 4);
+    const double inv_s2 = 0.7071067811865475;
+    if (rank <= 1) {
+        double ang = 0.5 * PI3 * (double)(pmi & 3);
+        W[0] = c2(inv_s2, 0.0);
+        W[2] = c2(inv_s2 * cos(ang), inv_s2 * sin(ang));
+    } else {
+        if ((pmi & 1) == 0) {
+            W[0] = c2(0.5, 0.0);  W[1] = c2(0.5, 0.0);
+            W[2] = c2(0.5, 0.0);  W[3] = c2(-0.5, 0.0);
+        } else {
+            W[0] = c2(0.5, 0.0);  W[1] = c2(0.5, 0.0);
+            W[2] = c2(0.0, 0.5);  W[3] = c2(0.0, -0.5);
+        }
+    }
+}
+
+/* 在 2-Port 宽带信道上执行 3GPP Type I PMI 搜索 (返回最优 PMI 与 4 码字等效 SINR) */
+static int nr_search_pmi(const float *hI, const float *hQ, int n_sc, int n_rx, int n_tx,
+                         int rank, double nvar, float sinr_4_out[4], float *gain_db_out) {
+    double snr_ref = 1.0 / fmax(1e-6, nvar);
+    double pwr_r1[4] = {0, 0, 0, 0};
+    double pwr_base = 0.0;
+    int step = (n_sc > 24) ? (n_sc / 24) : 1;
+    int cnt = 0;
+    for (int sc = 0; sc < n_sc; sc += step) {
+        for (int p = 0; p < 4; p++) {
+            C2 W[4]; nr_pmi_codeword(1, p, W);
+            double acc = 0.0;
+            for (int r = 0; r < n_rx && r < 2; r++) {
+                C2 h0 = c2(hI[(sc * n_rx + r) * n_tx + 0], hQ[(sc * n_rx + r) * n_tx + 0]);
+                C2 h1 = (n_tx >= 2) ? c2(hI[(sc * n_rx + r) * n_tx + 1], hQ[(sc * n_rx + r) * n_tx + 1]) : c2(0.0, 0.0);
+                C2 hw = c2add(c2mul(h0, W[0]), c2mul(h1, W[2]));
+                acc += c2abs2(hw);
+            }
+            pwr_r1[p] += acc;
+        }
+        double b_acc = 0.0;
+        for (int r = 0; r < n_rx && r < 2; r++) {
+            C2 h0 = c2(hI[(sc * n_rx + r) * n_tx + 0], hQ[(sc * n_rx + r) * n_tx + 0]);
+            b_acc += c2abs2(h0);
+        }
+        pwr_base += b_acc;
+        cnt++;
+    }
+    if (cnt < 1) cnt = 1;
+    pwr_base /= (double)cnt;
+    int best_p = 0;
+    double best_v = -1.0;
+    for (int p = 0; p < 4; p++) {
+        pwr_r1[p] /= (double)cnt;
+        if (sinr_4_out) sinr_4_out[p] = (float)(10.0 * log10(fmax(1e-4, pwr_r1[p] * snr_ref)));
+        if (pwr_r1[p] > best_v) { best_v = pwr_r1[p]; best_p = p; }
+    }
+    if (gain_db_out) {
+        double g = (pwr_base > 1e-9) ? (10.0 * log10(fmax(1.0, best_v / pwr_base))) : 0.0;
+        *gain_db_out = (float)g;
+    }
+    if (rank >= 2) {
+        /* Rank-2 在 2 个酉码字中选互信息最大者 */
+        double cap[2] = {0.0, 0.0};
+        for (int p = 0; p < 2; p++) {
+            C2 W[4]; nr_pmi_codeword(2, p, W);
+            for (int sc = 0; sc < n_sc; sc += step) {
+                C2 hw[4];
+                for (int r = 0; r < 2; r++) {
+                    C2 h0 = c2(hI[(sc * n_rx + r) * n_tx + 0], hQ[(sc * n_rx + r) * n_tx + 0]);
+                    C2 h1 = (n_tx >= 2) ? c2(hI[(sc * n_rx + r) * n_tx + 1], hQ[(sc * n_rx + r) * n_tx + 1]) : c2(0.0, 0.0);
+                    hw[r * 2 + 0] = c2add(c2mul(h0, W[0]), c2mul(h1, W[2]));
+                    hw[r * 2 + 1] = c2add(c2mul(h0, W[1]), c2mul(h1, W[3]));
+                }
+                double g00 = 1.0 + snr_ref * (c2abs2(hw[0]) + c2abs2(hw[2]));
+                double g11 = 1.0 + snr_ref * (c2abs2(hw[1]) + c2abs2(hw[3]));
+                C2 g01 = c2scale(c2add(c2mul(c2conj(hw[0]), hw[1]), c2mul(c2conj(hw[2]), hw[3])), snr_ref);
+                double det = fmax(1e-9, g00 * g11 - c2abs2(g01));
+                cap[p] += log2(det);
+            }
+        }
+        return (cap[1] > cap[0]) ? 1 : 0;
+    }
+    return best_p;
+}
+
 /* ======================== 内部核心: 带复用 NrLdpc 的单 TB 运行 ======================== */
 static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                            NrLdpc *ldpc_cached, uint64_t seed, NrResult *out) {
@@ -691,8 +777,39 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
     }
     if (!ok_alloc) goto cleanup_fail;
 
-    /* 3. 生成宽带多天线空间信道 H_true(f_k) (默认启用首径定时同步 tau - tau0!) */
+    /* 3. 生成宽带多天线空间信道 H_true(f_k) + 3GPP Type I PMI 码本搜索与可选闭环预编码 */
     chan_cfr_mimo(pl, n_sc, scs_hz, n_rx, n_lay, cfg->remove_tau0, hTrueI, hTrueQ);
+    int pmi_best = 0;
+    float pmi_sinr4[4] = {0, 0, 0, 0};
+    float pmi_gain_db = 0.0f;
+    C2 pmi_W[4];
+    nr_pmi_codeword(n_lay, 0, pmi_W);
+    if (n_rx >= 2) {
+        double nvar_pmi = pow(10.0, -cfg->snr_db / 10.0);
+        float *h2I = (float *)malloc((size_t)(n_sc * n_rx * 2) * sizeof(float));
+        float *h2Q = (float *)malloc((size_t)(n_sc * n_rx * 2) * sizeof(float));
+        if (h2I && h2Q) {
+            chan_cfr_mimo(pl, n_sc, scs_hz, n_rx, 2, cfg->remove_tau0, h2I, h2Q);
+            pmi_best = nr_search_pmi(h2I, h2Q, n_sc, n_rx, 2, n_lay, nvar_pmi, pmi_sinr4, &pmi_gain_db);
+            nr_pmi_codeword(n_lay, pmi_best, pmi_W);
+            if (cfg->pmi_precoding_en) {
+                /* 真实发端闭环预编码: H_eff(k) = H_2port(k) * W_PMI */
+                for (int sc = 0; sc < n_sc; sc++) {
+                    for (int r = 0; r < n_rx; r++) {
+                        C2 h0 = c2(h2I[(sc * n_rx + r) * 2 + 0], h2Q[(sc * n_rx + r) * 2 + 0]);
+                        C2 h1 = c2(h2I[(sc * n_rx + r) * 2 + 1], h2Q[(sc * n_rx + r) * 2 + 1]);
+                        for (int l = 0; l < n_lay; l++) {
+                            C2 heff = c2add(c2mul(h0, pmi_W[l]), c2mul(h1, pmi_W[2 + l]));
+                            int idx = (sc * n_rx + r) * n_lay + l;
+                            hTrueI[idx] = (float)heff.re;
+                            hTrueQ[idx] = (float)heff.im;
+                        }
+                    }
+                }
+            }
+        }
+        free(h2I); free(h2Q);
+    }
 
     /* 4. TS 38.212 §5.4.2.1 gamma 规则分配每个码块的 E_r (保证是 n_lay * qm 的整数倍) */
     int nl_qm = n_lay * qm;
@@ -1671,6 +1788,13 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         out->csi_cqi = cqi;
         out->csi_ri  = (n_rx >= 2 && es > 9.0 && !out->ne_diag.is_wb_colored) ? 2 : 1;
         out->csi_rec_mcs = (cqi * 27) / 15;
+        out->csi_pmi = pmi_best;
+        out->csi_pmi_gain_db = pmi_gain_db;
+        for (int p = 0; p < 4; p++) {
+            out->csi_pmi_sinr_db[p] = pmi_sinr4[p];
+            out->csi_pmi_w_re[p]    = (float)pmi_W[p].re;
+            out->csi_pmi_w_im[p]    = (float)pmi_W[p].im;
+        }
 
         /* 7. RAWCE 真实路径损耗 RSSI / 2x2 Cholesky L / 真实 SVD 条件数 / CTP 定点指数跟踪 */
         double pil_p_acc = 0.0;

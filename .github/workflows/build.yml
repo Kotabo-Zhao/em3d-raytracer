@@ -1,0 +1,40 @@
+name: Build EM3D-Raytracer
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Linux CLI, Tests & Win64 Studio GUI
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+
+      - name: Build Linux CLI & Run Unit Tests
+        run: make -j$(nproc) all test
+
+      - name: Cross-compile Windows 64-bit GUI (em3d_studio.exe)
+        run: make -j$(nproc) win64
+
+      - name: Upload Windows GUI Artifact (em3d_studio.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: em3d-studio-win64
+          path: build/em3d_studio.exe
+          if-no-files-found: error
+
+      - name: Upload Linux CLI Artifact (em3d_cli)
+        uses: actions/upload-artifact@v4
+        with:
+          name: em3d-cli-linux
+          path: build/em3d_cli
+          if-no-files-found: error

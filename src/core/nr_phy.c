@@ -793,61 +793,171 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         for (int i = 0; i < G_total; i++) tx_coded[i] ^= scram_bits[i];
         nr_mod_map(tx_coded, n_data_re * n_lay, qm, txI, txQ);
 
-        /* 5b. 真实频偏(CFO)与时偏(STO)参数 + DM-RS 导频发送 + 双符号 DM-RS 细频偏与相位斜率细时偏估计 */
+        /* 5b. 连续全链路前端: 时域 OFDM+CP 粗同步 -> RF/ADC -> 两级 CFO/STO 估计与补偿 -> RAWCE -> 2D 频/时域 CE */
         double fc_hz_tx = (pl && pl->freq_ghz > 0.1) ? (pl->freq_ghz * 1e9) : 3.5e9;
         double fd_hz_tx = (cfg->ue_speed_kmh / 3.6) * fc_hz_tx / 299792458.0;
         double cfo_tot_tx = cfg->cfo_hz + 0.35 * fd_hz_tx;
-        double t_sym_dur = 1.0714285714 / scs_hz; /* 5G NR 正常 CP 单符号时长 (15kHz->71.4us, 30kHz->35.7us) */
+        double t_sym_dur = 1.0714285714 / scs_hz; /* 5G NR 正常 CP 单符号时长 */
         double dt_dmrs = 9.0 * t_sym_dur;         /* 前导 DM-RS l0=2 与附加 DM-RS l1=11 间隔 9 符号 */
         double sto_true_samp = cfg->sto_samples;
-        double sto_slope_true = -2.0 * PI3 * sto_true_samp / 128.0; /* 每子载波真实时偏相位斜率 (rad/sc) */
+        double sto_slope_true = -2.0 * PI3 * sto_true_samp / 128.0;
+        double q_step_rf = (cfg->adc_bits > 0) ? (3.5 / (double)(1 << (cfg->adc_bits - 1))) : 0.0;
 
+        /* 5b-0. 第一级同步: 真实 128 点 IFFT 时域 OFDM + 16 点 CP + 真实 CFO/STO/AWGN/ADC -> van de Beek ML 粗同步 */
+        double cfo_coarse_tx = 0.0;
+        if (tx == 0) {
+            double p_peak = 0.0, p_sum = 0.0, q_err_sum = 0.0;
+            int n_adc_clip = 0;
+            int nfft_vis = 128;
+            int nuse = n_sc < 96 ? n_sc : 96;
+            double fft_re[128] = {0}, fft_im[128] = {0};
+            for (int k = 0; k < nuse; k++) {
+                int hidx = (k * n_rx + 0) * n_lay + 0;
+                int tidx = (k < n_data_re) ? (k * n_lay) : 0;
+                double s_r = (k < n_data_re) ? (double)txI[tidx] : 0.707;
+                double s_i = (k < n_data_re) ? (double)txQ[tidx] : -0.707;
+                fft_re[k] = (double)hTrueI[hidx] * s_r - (double)hTrueQ[hidx] * s_i;
+                fft_im[k] = (double)hTrueI[hidx] * s_i + (double)hTrueQ[hidx] * s_r;
+            }
+            fft128_radix2(fft_re, fft_im, 1);
+            double inv_norm = 1.0 / sqrt((double)(nuse > 1 ? nuse : 1));
+            for (int n = 0; n < nfft_vis; n++) {
+                double re = fft_re[n] * inv_norm;
+                double im = fft_im[n] * inv_norm;
+                double p0 = re * re + im * im;
+                p_sum += p0;
+                if (p0 > p_peak) p_peak = p0;
+                if (q_step_rf > 0.0) {
+                    double lim = 3.5;
+                    if (fabs(re) >= lim || fabs(im) >= lim) n_adc_clip++;
+                    double qr = fmax(-lim, fmin(lim, round(re / q_step_rf) * q_step_rf));
+                    double qi = fmax(-lim, fmin(lim, round(im / q_step_rf) * q_step_rf));
+                    q_err_sum += (re - qr) * (re - qr) + (im - qi) * (im - qi);
+                    re = qr; im = qi;
+                }
+                out->td_i[n] = (float)re;
+                out->td_q[n] = (float)im;
+            }
+            double p_avg = p_sum / (double)nfft_vis;
+            out->papr_db = (p_avg > 1e-12) ? (float)(10.0 * log10(p_peak / p_avg)) : 0.0f;
+            out->adc_clip_pct = (float)(100.0 * (double)n_adc_clip / (double)nfft_vis);
+            out->adc_sqnr_db = (cfg->adc_bits > 0 && q_err_sum > 1e-12)
+                ? (float)(10.0 * log10(p_sum / q_err_sum))
+                : (cfg->adc_bits > 0 ? (float)(6.02 * cfg->adc_bits + 1.76 - 10.0) : 96.0f);
+
+            const int cp_len = 16;
+            const int stream_len = 224;
+            double rx_re[224], rx_im[224];
+            double sig_rms = sqrt(fmax(1e-9, p_avg));
+            double n_sig = sig_rms * sqrt(0.5 / fmax(1e-6, snr_lin));
+            int d_true = 28 + (int)round(sto_true_samp);
+            if (d_true < 4) d_true = 4;
+            if (d_true > 56) d_true = 56;
+            double fs_sync = 128.0 * scs_hz;
+            for (int n = 0; n < stream_len; n++) {
+                double sr, si;
+                if (n >= d_true && n < d_true + cp_len) {
+                    int src_i = 128 - cp_len + (n - d_true);
+                    sr = (double)out->td_i[src_i]; si = (double)out->td_q[src_i];
+                } else if (n >= d_true + cp_len && n < d_true + cp_len + 128) {
+                    int src_i = n - (d_true + cp_len);
+                    sr = (double)out->td_i[src_i]; si = (double)out->td_q[src_i];
+                } else {
+                    double g0, g1; em3d_rng_gauss2(&rng, &g0, &g1);
+                    sr = g0 * sig_rms * 0.70710678; si = g1 * sig_rms * 0.70710678;
+                }
+                double ph = 2.0 * PI3 * cfo_tot_tx * (double)n / fs_sync;
+                double cph = cos(ph), sph = sin(ph);
+                double n0, n1; em3d_rng_gauss2(&rng, &n0, &n1);
+                double xr = (sr * cph - si * sph) + n_sig * n0;
+                double xi = (sr * sph + si * cph) + n_sig * n1;
+                if (q_step_rf > 0.0) {
+                    xr = fmax(-3.5, fmin(3.5, round(xr / q_step_rf) * q_step_rf));
+                    xi = fmax(-3.5, fmin(3.5, round(xi / q_step_rf) * q_step_rf));
+                }
+                rx_re[n] = xr; rx_im[n] = xi;
+            }
+            int best_d = 28;
+            double best_lam = -1.0, best_gr = 1.0, best_gi = 0.0;
+            for (int d = 0; d < 64; d++) {
+                double gr = 0.0, gi = 0.0, pwr = 0.0;
+                for (int m = 0; m < cp_len; m++) {
+                    double ar = rx_re[d + m], ai = rx_im[d + m];
+                    double br = rx_re[d + m + 128], bi = rx_im[d + m + 128];
+                    gr += ar * br + ai * bi;
+                    gi += ai * br - ar * bi;
+                    pwr += 0.5 * (ar * ar + ai * ai + br * br + bi * bi);
+                }
+                double lam = (pwr > 1e-12) ? (hypot(gr, gi) / pwr) : 0.0;
+                out->cp_corr[d] = (float)fmax(0.0, fmin(1.0, lam));
+                if (lam > best_lam) { best_lam = lam; best_d = d; best_gr = gr; best_gi = gi; }
+            }
+            out->sto_cp_peak_idx = best_d;
+            out->sto_coarse_samp = (float)(best_d - 28);
+            cfo_coarse_tx = -scs_hz / (2.0 * PI3) * atan2(best_gi, best_gr);
+            out->cfo_coarse_hz = (float)cfo_coarse_tx;
+            out->doppler_hz = (float)fd_hz_tx;
+        } else {
+            cfo_coarse_tx = (double)out->cfo_coarse_hz;
+        }
+
+        /* 5b-1. 双符号 DM-RS (l0=2 前导 + l1=11 附加) 过真实信道 + STO + CFO + 噪声/色噪 + ADC 量化 -> RAWCE 解扰与 DeOCC */
+        C2 *h_raw_pil_d1 = (C2 *)calloc((size_t)(n_pil * n_rx * n_lay), sizeof(C2));
+        C2 *h_est_d1     = (C2 *)calloc((size_t)(n_sc * n_rx * n_lay), sizeof(C2));
         uint32_t c_init_dmrs = rawce_cinit_nr_pdsch(tx, 2, cfg->n_id, 0, 0);
         gold_generate(c_init_dmrs, 1600, n_pil * 2, gold_dmrs);
-        C2 cfo_corr_sum = c2(0.0, 0.0);
         double phi_dmrs_step = 2.0 * PI3 * cfo_tot_tx * dt_dmrs;
         C2 cfo_rot_l1 = c2(cos(phi_dmrs_step), sin(phi_dmrs_step));
+        /* 粗 CFO NCO 预补偿 (连续串联第一级 CP 粗估计 -> 第二级 DM-RS 细估计!) */
+        double cfo_pre = cfg->cfo_comp_en ? cfo_coarse_tx : 0.0;
+        double phi_pre_l1 = -2.0 * PI3 * cfo_pre * dt_dmrs;
+        C2 pre_rot_l1 = c2(cos(phi_pre_l1), sin(phi_pre_l1));
 
         for (int p = 0; p < n_pil; p++) {
             int sc = p_sc[p];
             int rb = sc / 12;
             int rb_has_intf = has_interf &&
                 (cfg->interf_rb_start < 0 || (rb >= cfg->interf_rb_start && rb < cfg->interf_rb_start + cfg->interf_rb_count));
-            double intf_si = 0.0, intf_sq = 0.0;
+            double intf_si = 0.0, intf_sq = 0.0, intf_si1 = 0.0, intf_sq1 = 0.0;
             if (rb_has_intf) {
                 em3d_rng_gauss2(&rng, &intf_si, &intf_sq);
                 intf_si *= 0.7071067811865475; intf_sq *= 0.7071067811865475;
+                em3d_rng_gauss2(&rng, &intf_si1, &intf_sq1);
+                intf_si1 *= 0.7071067811865475; intf_sq1 *= 0.7071067811865475;
             }
-            /* QPSK 导频符号 r(p) */
             double ri = (gold_dmrs[2 * p] ? -1.0 : 1.0) * 0.7071067811865475;
             double rq = (gold_dmrs[2 * p + 1] ? -1.0 : 1.0) * 0.7071067811865475;
-            /* FD-CDM2 OCC: layer 0 (+1,+1), layer 1 (+1,-1) */
             double occ1 = (p & 1) ? -1.0 : 1.0;
+            double phi_sto_p = sto_slope_true * (double)sc;
+            C2 sto_rot = c2(cos(phi_sto_p), sin(phi_sto_p));
 
             for (int r = 0; r < n_rx; r++) {
-                double n0, n1;
+                double n0, n1, n0_1, n1_1;
                 em3d_rng_gauss2(&rng, &n0, &n1);
+                em3d_rng_gauss2(&rng, &n0_1, &n1_1);
                 int idx0 = (sc * n_rx + r) * n_lay + 0;
                 C2 h0 = c2(hTrueI[idx0], hTrueQ[idx0]);
                 C2 sig = c2mul(h0, c2(ri, rq));
                 if (n_lay == 2) {
-                    int idx1 = idx0 + 1;
-                    C2 h1 = c2(hTrueI[idx1], hTrueQ[idx1]);
-                    /* 双层导频功率保持每层 1/sqrt(2) 或 CDM2 等效 SNR */
+                    C2 h1 = c2(hTrueI[idx0 + 1], hTrueQ[idx0 + 1]);
                     sig = c2add(sig, c2scale(c2mul(h1, c2(ri, rq)), occ1));
                 }
-                double phi_sto_p = sto_slope_true * (double)sc;
-                C2 sto_rot = c2(cos(phi_sto_p), sin(phi_sto_p));
                 C2 sig_sto = c2mul(sig, sto_rot);
                 C2 y = c2add(sig_sto, c2(sigma_axis * n0, sigma_axis * n1));
-                if (rb_has_intf) y = c2add(y, c2mul(h_intf[r], c2(intf_si, intf_sq)));
-
-                /* 附加 DM-RS 符号 l1=11 观测 (用于真实双符号共轭相关细 CFO 估计) */
-                double n0_1, n1_1;
-                em3d_rng_gauss2(&rng, &n0_1, &n1_1);
                 C2 y_l1 = c2add(c2mul(sig_sto, cfo_rot_l1), c2(sigma_axis * n0_1, sigma_axis * n1_1));
-                if (rb_has_intf) y_l1 = c2add(y_l1, c2mul(h_intf[r], c2(intf_si, intf_sq)));
-                cfo_corr_sum = c2add(cfo_corr_sum, c2mul(y_l1, c2conj(y)));
+                if (rb_has_intf) {
+                    y    = c2add(y,    c2mul(h_intf[r], c2(intf_si, intf_sq)));
+                    y_l1 = c2add(y_l1, c2mul(h_intf[r], c2(intf_si1, intf_sq1)));
+                }
+                /* 真实 RF ADC 定点量化 (导频与数据共享同一 ADC 前端) */
+                if (q_step_rf > 0.0) {
+                    y.re    = fmax(-3.5, fmin(3.5, round(y.re / q_step_rf) * q_step_rf));
+                    y.im    = fmax(-3.5, fmin(3.5, round(y.im / q_step_rf) * q_step_rf));
+                    y_l1.re = fmax(-3.5, fmin(3.5, round(y_l1.re / q_step_rf) * q_step_rf));
+                    y_l1.im = fmax(-3.5, fmin(3.5, round(y_l1.im / q_step_rf) * q_step_rf));
+                }
+                /* 施加第一级粗 CFO 预补偿 */
+                y_l1 = c2mul(y_l1, pre_rot_l1);
 
                 if (tx == 0 && p == probe_p_near && r < 2) {
                     out->sc_probe.pil_sc = p_sc[p];
@@ -856,23 +966,30 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     out->sc_probe.pil_y_re[r] = (float)y.re;
                     out->sc_probe.pil_y_im[r] = (float)y.im;
                 }
-                /* RAWCE LS 解扰 (浮点 或 融合基带 定点 S(12,0) ×181 >> 8) */
-                C2 descr;
+                C2 descr0, descr1;
                 if (cfg->rawce_fixed) {
                     int16_t yi = (int16_t)fmax(-2048.0, fmin(2047.0, round(y.re * 512.0)));
                     int16_t yq = (int16_t)fmax(-2048.0, fmin(2047.0, round(y.im * 512.0)));
                     int16_t hi16, hq16;
                     rawce_descramble_fixed(&yi, &yq, &gold_dmrs[2 * p], 1, &hi16, &hq16);
-                    descr = c2((double)hi16 / 512.0, (double)hq16 / 512.0);
+                    descr0 = c2((double)hi16 / 512.0, (double)hq16 / 512.0);
+                    int16_t yi1 = (int16_t)fmax(-2048.0, fmin(2047.0, round(y_l1.re * 512.0)));
+                    int16_t yq1 = (int16_t)fmax(-2048.0, fmin(2047.0, round(y_l1.im * 512.0)));
+                    rawce_descramble_fixed(&yi1, &yq1, &gold_dmrs[2 * p], 1, &hi16, &hq16);
+                    descr1 = c2((double)hi16 / 512.0, (double)hq16 / 512.0);
                 } else {
                     float yfI = (float)y.re, yfQ = (float)y.im, hfI, hfQ;
                     rawce_descramble_float(&yfI, &yfQ, &gold_dmrs[2 * p], 1, &hfI, &hfQ);
-                    descr = c2(hfI, hfQ);
+                    descr0 = c2(hfI, hfQ);
+                    yfI = (float)y_l1.re; yfQ = (float)y_l1.im;
+                    rawce_descramble_float(&yfI, &yfQ, &gold_dmrs[2 * p], 1, &hfI, &hfQ);
+                    descr1 = c2(hfI, hfQ);
                 }
-                h_raw_pil[(p * n_rx + r) * n_lay + 0] = descr;
+                h_raw_pil[(p * n_rx + r) * n_lay + 0] = descr0;
+                if (h_raw_pil_d1) h_raw_pil_d1[(p * n_rx + r) * n_lay + 0] = descr1;
             }
         }
-        /* 双层 FD-CDM2 DeOCC 蝶形分离 (D0+D1)/2 -> layer 0, (D0-D1)/2 -> layer 1 */
+        /* 双层 FD-CDM2 DeOCC 蝶形分离 (对 l0 与 l1 同步执行) */
         if (n_lay == 2) {
             for (int p = 0; p + 1 < n_pil; p += 2) {
                 for (int r = 0; r < n_rx; r++) {
@@ -884,11 +1001,21 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     h_raw_pil[((p + 1) * n_rx + r) * n_lay + 0] = sep[0];
                     h_raw_pil[(p * n_rx + r) * n_lay + 1]       = sep[1];
                     h_raw_pil[((p + 1) * n_rx + r) * n_lay + 1] = sep[1];
+                    if (h_raw_pil_d1) {
+                        C2 e0 = h_raw_pil_d1[(p * n_rx + r) * n_lay + 0];
+                        C2 e1 = h_raw_pil_d1[((p + 1) * n_rx + r) * n_lay + 0];
+                        C2 sep1[2];
+                        rawce_deocc_cdm2(e0, e1, sep1);
+                        h_raw_pil_d1[(p * n_rx + r) * n_lay + 0]       = sep1[0];
+                        h_raw_pil_d1[((p + 1) * n_rx + r) * n_lay + 0] = sep1[0];
+                        h_raw_pil_d1[(p * n_rx + r) * n_lay + 1]       = sep1[1];
+                        h_raw_pil_d1[((p + 1) * n_rx + r) * n_lay + 1] = sep1[1];
+                    }
                 }
             }
         }
 
-        /* 5b-2. RAWCE 直流子载波 DC MMSE 消除 (对中心导频执行真实相邻导频插值抗直流泄漏) */
+        /* 5b-2. RAWCE 直流子载波 DC MMSE 消除 */
         if (cfg->ce_mode != NR_CE_IDEAL && n_pil >= 12) {
             int dc_p = n_pil / 2;
             double snr_lin_dc = pow(10.0, cfg->snr_db / 10.0);
@@ -902,6 +1029,14 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     }
                     rawce_pdsch_dc_mmse(tmpI, tmpQ, n_pil, dc_p, 1, snr_lin_dc);
                     h_raw_pil[(dc_p * n_rx + r) * n_lay + l] = c2(tmpI[dc_p], tmpQ[dc_p]);
+                    if (h_raw_pil_d1) {
+                        for (int p = 0; p < n_pil; p++) {
+                            C2 v = h_raw_pil_d1[(p * n_rx + r) * n_lay + l];
+                            tmpI[p] = (float)v.re; tmpQ[p] = (float)v.im;
+                        }
+                        rawce_pdsch_dc_mmse(tmpI, tmpQ, n_pil, dc_p, 1, snr_lin_dc);
+                        h_raw_pil_d1[(dc_p * n_rx + r) * n_lay + l] = c2(tmpI[dc_p], tmpQ[dc_p]);
+                    }
                 }
             }
             free(tmpI); free(tmpQ);
@@ -917,17 +1052,29 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             }
         }
 
-        /* 5b-3. 真实双符号 DM-RS 细频偏估计 (Fine CFO) 与导频频域相位斜率细时偏估计 (Fine STO) */
-        double cfo_fine_est = atan2(cfo_corr_sum.im, cfo_corr_sum.re) / (2.0 * PI3 * dt_dmrs);
-        /* 若真实频偏超过双 DM-RS 无模糊范围 (+/- 1/(2*dt_dmrs)), 结合粗频偏解卷绕 */
-        double cfo_unamb = 1.0 / dt_dmrs;
-        double cfo_est_tx = cfo_fine_est;
-        if (fabs(cfo_tot_tx - cfo_fine_est) > 0.5 * cfo_unamb) {
-            cfo_est_tx += round((cfo_tot_tx - cfo_fine_est) / cfo_unamb) * cfo_unamb;
+        /* 5b-3. 第二级同步: 双 DM-RS (l0,l1) 共轭相关细 CFO 估计 + 导频相位斜率细 STO 估计 + 闭环去旋转 */
+        C2 cfo_corr_sum = c2(0.0, 0.0);
+        if (h_raw_pil_d1) {
+            for (int p = 0; p < n_pil; p++) {
+                for (int r = 0; r < n_rx; r++) {
+                    C2 h0p = h_raw_pil[(p * n_rx + r) * n_lay + 0];
+                    C2 h1p = h_raw_pil_d1[(p * n_rx + r) * n_lay + 0];
+                    cfo_corr_sum = c2add(cfo_corr_sum, c2mul(h1p, c2conj(h0p)));
+                }
+            }
         }
+        double cfo_fine_delta = atan2(cfo_corr_sum.im, cfo_corr_sum.re) / (2.0 * PI3 * dt_dmrs);
+        double cfo_est_tx = cfo_pre + cfo_fine_delta;
         double cfo_err_tx = cfg->cfo_comp_en ? (cfo_tot_tx - cfo_est_tx) : cfo_tot_tx;
 
-        /* 导频频域相邻共轭相关细 STO 估计: R_sto = sum H_raw(p+1) * H_raw*(p) */
+        /* 将细 CFO 残差去旋转到 l1 导频上, 使 l0 与 l1 相位对齐进入 2D 时域插值 */
+        if (h_raw_pil_d1 && cfg->cfo_comp_en) {
+            double phi_f1 = -2.0 * PI3 * cfo_fine_delta * dt_dmrs;
+            C2 rot_f1 = c2(cos(phi_f1), sin(phi_f1));
+            for (int i = 0; i < n_pil * n_rx * n_lay; i++) h_raw_pil_d1[i] = c2mul(h_raw_pil_d1[i], rot_f1);
+        }
+
+        /* 导频频域相邻共轭相关细 STO 估计 */
         C2 sto_corr = c2(0.0, 0.0);
         for (int r = 0; r < n_rx; r++) {
             for (int p = 0; p + 1 < n_pil; p++) {
@@ -936,23 +1083,21 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 sto_corr = c2add(sto_corr, c2mul(hp1, c2conj(hp0)));
             }
         }
-        double dphi_pil = atan2(sto_corr.im, sto_corr.re); /* 跨 2 子载波相位增量 */
+        double dphi_pil = atan2(sto_corr.im, sto_corr.re);
         double sto_fine_samp_tx = -dphi_pil * 128.0 / (2.0 * PI3 * 2.0);
         double sto_apply_samp = cfg->sto_comp_en ? sto_fine_samp_tx : 0.0;
-        double sto_comp_slope = 2.0 * PI3 * sto_apply_samp / 128.0; /* 补偿去旋转斜率 */
+        double sto_comp_slope = 2.0 * PI3 * sto_apply_samp / 128.0;
 
         if (tx == 0) {
-            out->cfo_fine_hz = (float)cfo_fine_est;
+            out->cfo_fine_hz = (float)cfo_est_tx;
             out->cfo_est_hz  = (float)(cfg->cfo_comp_en ? cfo_est_tx : 0.0);
             out->cfo_res_hz  = (float)cfo_err_tx;
             out->sto_fine_samp = (float)sto_fine_samp_tx;
             out->sto_est_ns    = (float)(sto_fine_samp_tx / (128.0 * scs_hz) * 1e9);
             out->sto_res_samp  = (float)(sto_true_samp - sto_apply_samp);
-            /* 记录补偿前 vs 补偿后导频解卷绕相位斜坡 (供可视化) */
             int np_vis = n_pil < 64 ? n_pil : 64;
             out->sto_phase_n = np_vis;
-            double unw_raw = 0.0, unw_cmp = 0.0;
-            double prev_r = 0.0, prev_c = 0.0;
+            double unw_raw = 0.0, unw_cmp = 0.0, prev_r = 0.0, prev_c = 0.0;
             for (int p = 0; p < np_vis; p++) {
                 C2 hr = h_raw_pil[(p * n_rx + 0) * n_lay + 0];
                 double pr = atan2(hr.im, hr.re);
@@ -969,7 +1114,6 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 out->sto_phase_raw[p]  = (float)unw_raw;
                 out->sto_phase_comp[p] = (float)unw_cmp;
             }
-            /* 记录 14 符号 CFO 相位轨迹 (补偿前 vs 补偿后) */
             for (int s = 0; s < 14; s++) {
                 double ts = (double)(s - 2) * t_sym_dur;
                 out->cfo_sym_phase_raw[s]  = (float)(2.0 * PI3 * cfo_tot_tx * ts);
@@ -977,7 +1121,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             }
         }
 
-        /* 对导频 RAWCE 施加细时偏去旋转补偿 (使 CIR 中心对齐零时延, 提升 LMMSE/DFT 插值精度) */
+        /* 对 l0 与 l1 导频施加细时偏去旋转补偿 */
         if (cfg->sto_comp_en && fabs(sto_apply_samp) > 1e-6) {
             for (int p = 0; p < n_pil; p++) {
                 double ph_c = sto_comp_slope * (double)p_sc[p];
@@ -986,6 +1130,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     for (int l = 0; l < n_lay; l++) {
                         int idx = (p * n_rx + r) * n_lay + l;
                         h_raw_pil[idx] = c2mul(h_raw_pil[idx], rot);
+                        if (h_raw_pil_d1) h_raw_pil_d1[idx] = c2mul(h_raw_pil_d1[idx], rot);
                     }
                 }
             }
@@ -1001,15 +1146,15 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     C2 b = h_raw_pil[(p * n_rx + r) * n_lay + 0];
                     C2 c = h_raw_pil[((p + 1) * n_rx + r) * n_lay + 0];
                     C2 d2 = c2sub(c2add(a, c), c2scale(b, 2.0));
-                    diff_sum += c2abs2(d2) / 6.0; /* Var(a - 2b + c) = 6 * sigma^2 */
+                    diff_sum += c2abs2(d2) / 6.0;
                     cnt++;
                 }
             }
             nvar_blind = (cnt > 0 && diff_sum > 1e-9) ? (diff_sum / (double)cnt) : 0.05;
-            if (n_lay == 2) nvar_blind *= 2.0; /* CDM2 使单层残差方差减半 */
+            if (n_lay == 2) nvar_blind *= 2.0;
         }
 
-        /* 5d. 自适应时延扩展估计 + 信道估计 (CE: Ideal / LS-Linear / DFT / LMMSE) + 2D 插值系数计算 */
+        /* 5d. 2D 信道估计: 频域插值 (l0 & l1) + 时域 14 符号 Jakes-Wiener 插值系数 (真实馈入 MIMO 均衡!) */
         double tau_rms_norm = 0.012;
         if (pl && pl->n > 1) {
             ChanStats cst_ce;
@@ -1022,14 +1167,9 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         }
         double ce_reg_use = (cfg->ne_mode == NR_NE_IDEAL ? nvar_true : nvar_blind);
         if (ce_reg_use < 1e-4) ce_reg_use = 1e-4;
-        if (tx == 0) {
-            out->ce_w_target_sc = probe_sc;
-            compute_ce_interp_weights(probe_sc, n_pil, p_sc, tau_rms_norm, ce_reg_use,
-                                      &out->ce_w_n, out->ce_w_pil_sc,
-                                      out->ce_w_lmmse, out->ce_w_linear, out->ce_w_sinc);
-            out->ce_tau_rms_est_ns = (float)(tau_rms_norm / scs_hz * 1e9);
-            out->ce_coh_bw_mhz = (out->ce_tau_rms_est_ns > 1.0f) ? (float)(1000.0 / (5.0 * (double)out->ce_tau_rms_est_ns)) : 100.0f;
-            /* 时域 14 符号 Jakes-Wiener 插值系数 (l0=2, l1=11) */
+
+        double wt_d0[14], wt_d1[14];
+        {
             double rho01 = bessel_j0(2.0 * PI3 * fd_hz_tx * 9.0 * t_sym_dur);
             double d00 = 1.0 + ce_reg_use;
             double det_t = d00 * d00 - rho01 * rho01;
@@ -1037,12 +1177,24 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             for (int s = 0; s < 14; s++) {
                 double r0 = bessel_j0(2.0 * PI3 * fd_hz_tx * fabs((double)(s - 2)) * t_sym_dur);
                 double r1 = bessel_j0(2.0 * PI3 * fd_hz_tx * fabs((double)(s - 11)) * t_sym_dur);
-                out->ce_wt_d0[s] = (float)((d00 * r0 - rho01 * r1) / det_t);
-                out->ce_wt_d1[s] = (float)((-rho01 * r0 + d00 * r1) / det_t);
+                double w0 = (d00 * r0 - rho01 * r1) / det_t;
+                double w1 = (-rho01 * r0 + d00 * r1) / det_t;
+                double wsum = w0 + w1;
+                if (fabs(wsum) > 1e-6) { w0 /= wsum; w1 /= wsum; }
+                wt_d0[s] = w0; wt_d1[s] = w1;
             }
         }
+        if (tx == 0) {
+            out->ce_w_target_sc = probe_sc;
+            compute_ce_interp_weights(probe_sc, n_pil, p_sc, tau_rms_norm, ce_reg_use,
+                                      &out->ce_w_n, out->ce_w_pil_sc,
+                                      out->ce_w_lmmse, out->ce_w_linear, out->ce_w_sinc);
+            out->ce_tau_rms_est_ns = (float)(tau_rms_norm / scs_hz * 1e9);
+            out->ce_coh_bw_mhz = (out->ce_tau_rms_est_ns > 1.0f) ? (float)(1000.0 / (5.0 * (double)out->ce_tau_rms_est_ns)) : 100.0f;
+            for (int s = 0; s < 14; s++) { out->ce_wt_d0[s] = (float)wt_d0[s]; out->ce_wt_d1[s] = (float)wt_d1[s]; }
+        }
 
-        double sto_net_slope = sto_slope_true + sto_comp_slope; /* 补偿后净残留相位斜率 */
+        double sto_net_slope = sto_slope_true + sto_comp_slope;
         double err_pow = 0.0, true_pow = 0.0;
         for (int r = 0; r < n_rx; r++) {
             for (int l = 0; l < n_lay; l++) {
@@ -1050,15 +1202,21 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     for (int sc = 0; sc < n_sc; sc++) {
                         int idx = (sc * n_rx + r) * n_lay + l;
                         double ph_n = sto_net_slope * (double)sc;
-                        h_est_all[idx] = c2mul(c2(hTrueI[idx], hTrueQ[idx]), c2(cos(ph_n), sin(ph_n)));
+                        C2 hv = c2mul(c2(hTrueI[idx], hTrueQ[idx]), c2(cos(ph_n), sin(ph_n)));
+                        h_est_all[idx] = hv;
+                        if (h_est_d1) h_est_d1[idx] = hv;
                     }
                 } else {
                     C2 *hp1 = (C2 *)malloc((size_t)n_pil * sizeof(C2));
                     C2 *he1 = (C2 *)malloc((size_t)n_sc * sizeof(C2));
                     for (int p = 0; p < n_pil; p++) hp1[p] = h_raw_pil[(p * n_rx + r) * n_lay + l];
-                    ce_estimate_1d(cfg->ce_mode, n_sc, n_pil, p_sc, hp1,
-                                   ce_reg_use, tau_rms_norm, he1);
+                    ce_estimate_1d(cfg->ce_mode, n_sc, n_pil, p_sc, hp1, ce_reg_use, tau_rms_norm, he1);
                     for (int sc = 0; sc < n_sc; sc++) h_est_all[(sc * n_rx + r) * n_lay + l] = he1[sc];
+                    if (h_raw_pil_d1 && h_est_d1) {
+                        for (int p = 0; p < n_pil; p++) hp1[p] = h_raw_pil_d1[(p * n_rx + r) * n_lay + l];
+                        ce_estimate_1d(cfg->ce_mode, n_sc, n_pil, p_sc, hp1, ce_reg_use, tau_rms_norm, he1);
+                        for (int sc = 0; sc < n_sc; sc++) h_est_d1[(sc * n_rx + r) * n_lay + l] = he1[sc];
+                    }
                     free(hp1); free(he1);
                 }
                 for (int p = 0; p < n_pil; p++)
@@ -1166,7 +1324,11 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                         C2 ht = c2(hTrueI[hidx], hTrueQ[hidx]);
                         C2 sx = c2(txI[sidx], txQ[sidx]);
                         acc = c2add(acc, c2mul(ht, sx));
-                        H_est_re[r * n_lay + l] = h_est_all[hidx];
+                        int sym_slot = (sym + 2 < 14) ? (sym + 2) : 13;
+                        C2 h_2d = (h_est_d1 && cfg->ce_mode != NR_CE_IDEAL)
+                            ? c2add(c2scale(h_est_all[hidx], wt_d0[sym_slot]), c2scale(h_est_d1[hidx], wt_d1[sym_slot]))
+                            : h_est_all[hidx];
+                        H_est_re[r * n_lay + l] = h_2d;
                     }
                     if (rb_has_intf) acc = c2add(acc, c2mul(h_intf[r], c2(intf_si, intf_sq)));
                     y_vec[r] = acc;
@@ -1352,6 +1514,8 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             out->harq_tx_llr_abs[tx] = (float)(llr_acc / (double)(Ncb > 0 ? Ncb : 1));
             out->harq_tx_crc[tx] = (all_cb_ok && rx_tbcrc_calc == rx_tbcrc_bits) ? 1u : 0u;
         }
+        free(h_raw_pil_d1);
+        free(h_est_d1);
         if (all_cb_ok && rx_tbcrc_calc == rx_tbcrc_bits) {
             tb_crc_pass = 1;
             break;
@@ -1450,112 +1614,9 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
 
     /* 真实 RF/DFE 遥测: 多普勒 / 盲 CFO 估计 / ADC SQNR / 时域 OFDM 波形与 PAPR / CP 定时峰 / DFT CIR / 逐SC SINR / 闭环 CQI */
     {
-        double fc_hz = (pl && pl->freq_ghz > 0.1) ? (pl->freq_ghz * 1e9) : 3.5e9;
-        double fd_hz = (cfg->ue_speed_kmh / 3.6) * fc_hz / 299792458.0;
-        double cfo_tot = cfg->cfo_hz + 0.35 * fd_hz;
-        out->doppler_hz = (float)fd_hz;
 
-        /* 1. 真实 128 点 IFFT 时域 OFDM 接收波形 + PAPR + ADC 量化底噪与削波率 */
-        double p_peak = 0.0, p_sum = 0.0, q_err_sum = 0.0;
-        int n_adc_clip = 0;
-        double q_step = (cfg->adc_bits > 0) ? (3.5 / (double)(1 << (cfg->adc_bits - 1))) : 0.0;
-        int nfft_vis = 128;
-        int nuse = n_sc < 96 ? n_sc : 96;
-        double fft_re[128] = {0}, fft_im[128] = {0};
-        for (int k = 0; k < nuse; k++) {
-            int hidx = (k * n_rx + 0) * n_lay + 0;
-            int tidx = (k < n_data_re) ? (k * n_lay) : 0;
-            double s_r = (k < n_data_re) ? (double)txI[tidx] : 0.707;
-            double s_i = (k < n_data_re) ? (double)txQ[tidx] : -0.707;
-            fft_re[k] = (double)hTrueI[hidx] * s_r - (double)hTrueQ[hidx] * s_i;
-            fft_im[k] = (double)hTrueI[hidx] * s_i + (double)hTrueQ[hidx] * s_r;
-        }
-        fft128_radix2(fft_re, fft_im, 1);
-        double inv_norm = 1.0 / sqrt((double)(nuse > 1 ? nuse : 1));
-        for (int n = 0; n < nfft_vis; n++) {
-            double re = fft_re[n] * inv_norm;
-            double im = fft_im[n] * inv_norm;
-            double p0 = re * re + im * im;
-            p_sum += p0;
-            if (p0 > p_peak) p_peak = p0;
-            if (q_step > 0.0) {
-                double lim = 3.5;
-                if (fabs(re) >= lim || fabs(im) >= lim) n_adc_clip++;
-                double qr = fmax(-lim, fmin(lim, round(re / q_step) * q_step));
-                double qi = fmax(-lim, fmin(lim, round(im / q_step) * q_step));
-                q_err_sum += (re - qr) * (re - qr) + (im - qi) * (im - qi);
-                re = qr; im = qi;
-            }
-            out->td_i[n] = (float)re;
-            out->td_q[n] = (float)im;
-        }
-        double p_avg = p_sum / (double)nfft_vis;
-        out->papr_db = (p_avg > 1e-12) ? (float)(10.0 * log10(p_peak / p_avg)) : 0.0f;
-        out->adc_clip_pct = (float)(100.0 * (double)n_adc_clip / (double)nfft_vis);
-        out->adc_sqnr_db = (cfg->adc_bits > 0 && q_err_sum > 1e-12)
-            ? (float)(10.0 * log10(p_sum / q_err_sum))
-            : (cfg->adc_bits > 0 ? (float)(6.02 * cfg->adc_bits + 1.76 - 10.0) : 96.0f);
 
-        /* 2. 真实时域 CP 滑窗自相关 (van de Beek ML 定时同步 + Moose 粗频偏估计) */
-        {
-            const int cp_len = 16;
-            const int stream_len = 224;
-            double rx_re[224], rx_im[224];
-            double sig_rms = sqrt(fmax(1e-9, p_avg));
-            double n_sig = sig_rms * sqrt(0.5 / fmax(1e-6, snr_lin));
-            int d_true = 28 + (int)round(cfg->sto_samples);
-            if (d_true < 4) d_true = 4;
-            if (d_true > 56) d_true = 56;
-            double fs_sync = 128.0 * scs_hz;
-            /* 构造连续时域流: [前导随机OFDM | 16点真实CP | 128点真实OFDM体 | 尾随随机OFDM] + 真实CFO + 真实AWGN */
-            for (int n = 0; n < stream_len; n++) {
-                double sr, si;
-                if (n >= d_true && n < d_true + cp_len) {
-                    int src_i = 128 - cp_len + (n - d_true);
-                    sr = (double)out->td_i[src_i];
-                    si = (double)out->td_q[src_i];
-                } else if (n >= d_true + cp_len && n < d_true + cp_len + 128) {
-                    int src_i = n - (d_true + cp_len);
-                    sr = (double)out->td_i[src_i];
-                    si = (double)out->td_q[src_i];
-                } else {
-                    double g0, g1;
-                    em3d_rng_gauss2(&rng, &g0, &g1);
-                    sr = g0 * sig_rms * 0.70710678;
-                    si = g1 * sig_rms * 0.70710678;
-                }
-                double ph = 2.0 * PI3 * cfo_tot * (double)n / fs_sync;
-                double cph = cos(ph), sph = sin(ph);
-                double n0, n1;
-                em3d_rng_gauss2(&rng, &n0, &n1);
-                rx_re[n] = (sr * cph - si * sph) + n_sig * n0;
-                rx_im[n] = (sr * sph + si * cph) + n_sig * n1;
-            }
-            int best_d = 28;
-            double best_lam = -1.0;
-            double best_gr = 1.0, best_gi = 0.0;
-            for (int d = 0; d < 64; d++) {
-                double gr = 0.0, gi = 0.0, pwr = 0.0;
-                for (int m = 0; m < cp_len; m++) {
-                    double ar = rx_re[d + m], ai = rx_im[d + m];
-                    double br = rx_re[d + m + 128], bi = rx_im[d + m + 128];
-                    gr += ar * br + ai * bi;
-                    gi += ai * br - ar * bi;
-                    pwr += 0.5 * (ar * ar + ai * ai + br * br + bi * bi);
-                }
-                double lam = (pwr > 1e-12) ? (hypot(gr, gi) / pwr) : 0.0;
-                out->cp_corr[d] = (float)fmax(0.0, fmin(1.0, lam));
-                if (lam > best_lam) {
-                    best_lam = lam;
-                    best_d = d;
-                    best_gr = gr;
-                    best_gi = gi;
-                }
-            }
-            out->sto_cp_peak_idx = best_d;
-            out->sto_coarse_samp = (float)(best_d - 28);
-            out->cfo_coarse_hz   = (float)(-scs_hz / (2.0 * PI3) * atan2(best_gi, best_gr));
-        }
+        /* (注: 时域 OFDM+CP 粗同步、ADC SQNR 与 PAPR 已在 Stage 5b-0 真实前端中率先计算并串联至后续环节) */
 
         /* 3. 真实接收功率谱密度 PSD 与逐子载波后均衡有效 SINR */
         double n0_lin = fmax(1e-6, out->ne_est_var);

@@ -1211,6 +1211,42 @@ void render_frame_rect(int vx, int vy, int vw, int vh, const Camera *cam, const 
         }
     }
 
+    /* 接收机 RX (UE) 3D 翠青色信标 + TX->RX 空间连线 (无论热图还是路径模式均常驻可见) */
+    {
+        V3 rx_pos = rb;
+        if (isfinite(rx_pos.x) && isfinite(rx_pos.y) && isfinite(rx_pos.z)) {
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+            draw_tx(eye, rx_pos, sd, t * 1.15f + 1.2f, unit * 0.92f, 0.10f, 0.95f, 0.72f, 1);
+            if (txs && ntx > 0) {
+                V3 a0 = txs[0], b0 = rx_pos;
+                V3 d = sb(b0, a0);
+                float L = ln(d);
+                if (L > 0.5f) {
+                    V3 dir = ml(d, 1.0f / L);
+                    float dash = clampf(g_world * 0.010f, 1.0f, 4.0f);
+                    float gap = dash * 0.65f;
+                    int nd = (int)(L / (dash + gap)) + 1;
+                    if (nd > 600) nd = 600;
+                    V3C *lv = buf_need(nd * 2 + 16);
+                    if (lv) {
+                        int k = 0;
+                        for (int i = 0; i < nd; i++) {
+                            float s0 = (float)i * (dash + gap);
+                            float s1 = s0 + dash;
+                            if (s0 >= L) break;
+                            if (s1 > L) s1 = L;
+                            float u0 = s0 / L, u1 = s1 / L;
+                            V3 p0 = ad(a0, ml(dir, s0)), p1 = ad(a0, ml(dir, s1));
+                            lv[k++] = (V3C){ p0.x, p0.y, p0.z, 1.0f - 0.85f * u0, 0.65f + 0.30f * u0, 0.25f + 0.55f * u0, 0.65f };
+                            lv[k++] = (V3C){ p1.x, p1.y, p1.z, 1.0f - 0.85f * u1, 0.65f + 0.30f * u1, 0.25f + 0.55f * u1, 0.65f };
+                        }
+                        gfx_lines3(lv, k);
+                    }
+                }
+            }
+        }
+    }
+
     /* 接收路径 */
     if (rxmode == 0) {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

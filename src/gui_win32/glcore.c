@@ -65,6 +65,10 @@ GLFN(GLenum, glCheckFramebufferStatus, (GLenum));
 GLFN(void, glDeleteFramebuffers, (GLsizei, const GLuint*));
 GLFN(void, glDrawArrays, (GLenum, GLint, GLsizei));
 GLFN(void, glDrawElements, (GLenum, GLsizei, GLenum, const void*));
+GLFN(void, glDispatchCompute, (GLuint, GLuint, GLuint));
+GLFN(void, glMemoryBarrier, (GLbitfield));
+GLFN(void, glBindBufferBase, (GLenum, GLuint, GLuint));
+GLFN(void, glGetBufferSubData, (GLenum, GLintptr, GLsizeiptr, void*));
 #undef GLFN
 
 PF_wglCreateContextAttribsARB p_wglCreateContextAttribsARB = NULL;
@@ -146,7 +150,16 @@ int gl_load(void) {
     GLFN(void, glDrawArrays, (GLenum, GLint, GLsizei));
     GLFN(void, glDrawElements, (GLenum, GLsizei, GLenum, const void*));
     #undef GLFN
+    /* OpenGL 4.3 Compute Shader 扩展为可选加载 (老驱动自动回退 CPU) */
+    glDispatchCompute  = (void (WINAPI *)(GLuint, GLuint, GLuint))proc("glDispatchCompute");
+    glMemoryBarrier    = (void (WINAPI *)(GLbitfield))proc("glMemoryBarrier");
+    glBindBufferBase   = (void (WINAPI *)(GLenum, GLuint, GLuint))proc("glBindBufferBase");
+    glGetBufferSubData = (void (WINAPI *)(GLenum, GLintptr, GLsizeiptr, void*))proc("glGetBufferSubData");
     return missing ? -1 : 0;
+}
+
+int gl_has_compute(void) {
+    return (glDispatchCompute && glMemoryBarrier && glBindBufferBase && glGetBufferSubData) ? 1 : 0;
 }
 
 void gl_load_wgl(HDC dc) {

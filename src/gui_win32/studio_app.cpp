@@ -21,6 +21,7 @@
 
 extern "C" {
 #include "glcore.h"
+#include "gpu_compute.hpp"
 #include "gfx.h"
 #include "render.h"
 #include "em3d/scene.h"
@@ -74,6 +75,7 @@ static bool     g_model_los = false;
 static PathList g_probe;
 /* 3D 真实邻区干扰基站 (射线追踪物理 AoA -> R_nn 色噪椭圆实时联动) */
 static bool      g_interf_bs_en = false;
+static bool      g_gpu_accel_en = false;
 static V3        g_interf_bs    = { 195.0f, 185.0f, 22.0f };
 static PathList  g_interf_probe;
 static int       g_fault_preset_idx = 0;
@@ -469,7 +471,9 @@ static void run_probe_at(V3 rx) {
 }
 
 static DWORD WINAPI sim_worker(LPVOID p) {
+    double t0 = em3d_time_ms();
     rt3_run((Rt3 *)p, &g_cancel);
+    g_gpu.last_cpu_ms = em3d_time_ms() - t0;
     PostMessageW(g_hw, WM_APP_DONE, 0, 0);
     return 0;
 }
@@ -481,6 +485,14 @@ static void start_sim() {
     if (!r) return;
     if (g_rxmode == 0) rt3_rx_route(r, g_ra, g_rb, g_res);
     else               rt3_rx_grid(r, g_res, g_cfg.rx_h);
+    if (g_gpu_accel_en && g_gpu.available) {
+        if (gpu_run_rt3(&g_sc, &g_cfg, rt3_rx(r))) {
+            g_work = r; g_busy = 1;
+            snprintf(g_status, sizeof(g_status), "GPU 加速覆盖完成 (%.2f ms | %s)", g_gpu.last_gpu_ms, g_gpu.renderer);
+            PostMessageW(g_hw, WM_APP_DONE, 0, 0);
+            return;
+        }
+    }
     g_work = r; g_cancel = 0; g_busy = 1;
     snprintf(g_status, sizeof(g_status), "3D 射线追踪计算中...");
     if (g_sim_th) { CloseHandle(g_sim_th); g_sim_th = nullptr; }
@@ -1253,6 +1265,21 @@ static void draw_studio_ui() {
         if (ImGui::Button(g_dark_theme ? "浅色" : "深色", ImVec2(0, 0))) {
             g_dark_theme = !g_dark_theme;
             apply_studio_theme(g_dark_theme);
+        }
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, (g_gpu_accel_en && g_gpu.available) ? ImVec4(0.08f, 0.64f, 0.36f, 1.0f) : ImVec4(0.24f, 0.28f, 0.36f, 1.0f));
+        if (ImGui::Button(g_gpu_accel_en ? (g_gpu.available ? "⚡GPU:开" : "⚡GPU:不可用") : "⚡GPU:关", ImVec2(0, 0))) {
+            g_gpu_accel_en = !g_gpu_accel_en;
+            start_sim();
+        }
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) {
+            ImGui::BeginTooltip();
+            ImGui::Text("后端: %s (%s)", g_gpu.available ? "OpenGL 4.3 Compute Shader" : "CPU 多线程+SSE2 回退", g_gpu.renderer);
+            ImGui::Text("最近 3D 覆盖耗时: GPU %.2f ms | CPU %.2f ms", g_gpu.last_gpu_ms, g_gpu.last_cpu_ms);
+            if (g_gpu.last_gpu_ms > 0.05 && g_gpu.last_cpu_ms > 0.05)
+                ImGui::TextColored(ImVec4(0.32f, 0.95f, 0.65f, 1.0f), "实测加速比: %.1f×", g_gpu.last_cpu_ms / g_gpu.last_gpu_ms);
+            ImGui::EndTooltip();
         }
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.58f, 0.76f, 1.0f));
@@ -2477,12 +2504,17 @@ static int init_gl(HWND hw) {
     pf = ChoosePixelFormat(g_dc, &pfd);
     SetPixelFormat(g_dc, pf, &pfd);
     if (wglCreateContextAttribsARB) {
-        int attr[] = { 0x2091, 3, 0x2092, 3, 0x9126, 1, 0 };
-        g_rc = wglCreateContextAttribsARB(g_dc, nullptr, attr);
+        int attr43[] = { 0x2091, 4, 0x2092, 3, 0x9126, 1, 0 };
+        g_rc = wglCreateContextAttribsARB(g_dc, nullptr, attr43);
+        if (!g_rc) {
+            int attr33[] = { 0x2091, 3, 0x2092, 3, 0x9126, 1, 0 };
+            g_rc = wglCreateContextAttribsARB(g_dc, nullptr, attr33);
+        }
     }
     if (!g_rc) g_rc = wglCreateContext(g_dc);
     if (!g_rc || !wglMakeCurrent(g_dc, g_rc)) return -1;
     if (gl_load() != 0) return -1;
+    gpu_compute_init();
     return 0;
 }
 

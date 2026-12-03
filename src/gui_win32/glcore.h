@@ -50,6 +50,11 @@ typedef unsigned int   GLbitfield;
 #define GL_STREAM_DRAW 0x88E0
 #define GL_FRAGMENT_SHADER 0x8B30
 #define GL_VERTEX_SHADER 0x8B31
+#define GL_COMPUTE_SHADER 0x91B9
+#define GL_SHADER_STORAGE_BUFFER 0x90D2
+#define GL_SHADER_STORAGE_BARRIER_BIT 0x00002000
+#define GL_RENDERER 0x1F01
+#define GL_VERSION 0x1F02
 #define GL_COMPILE_STATUS 0x8B81
 #define GL_LINK_STATUS 0x8B82
 #define GL_INFO_LOG_LENGTH 0x8B84
@@ -161,6 +166,10 @@ GLFN(GLenum, glCheckFramebufferStatus, (GLenum));
 GLFN(void, glDeleteFramebuffers, (GLsizei, const GLuint*));
 GLFN(void, glDrawArrays, (GLenum, GLint, GLsizei));
 GLFN(void, glDrawElements, (GLenum, GLsizei, GLenum, const void*));
+GLFN(void, glDispatchCompute, (GLuint, GLuint, GLuint));
+GLFN(void, glMemoryBarrier, (GLbitfield));
+GLFN(void, glBindBufferBase, (GLenum, GLuint, GLuint));
+GLFN(void, glGetBufferSubData, (GLenum, GLintptr, GLsizeiptr, void*));
 #undef GLFN
 
 typedef HGLRC (WINAPI *PF_wglCreateContextAttribsARB)(HDC, HGLRC, const int*);
@@ -171,6 +180,7 @@ extern PF_wglSwapIntervalEXT       p_wglSwapIntervalEXT;
 extern PF_wglChoosePixelFormatARB  p_wglChoosePixelFormatARB;
 
 int  gl_load(void);          /* 返回 0 成功 */
+int  gl_has_compute(void);   /* 返回 1 表示支持 OpenGL 4.3 Compute Shader */
 void gl_load_wgl(HDC dc);
 
 #endif

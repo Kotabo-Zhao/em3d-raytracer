@@ -18,6 +18,12 @@ struct GpuTri430 {
     float cx, cy, cz, pad2;
 };
 
+struct GpuBvhNode430 {
+    float bmin_x, bmin_y, bmin_z; int left;
+    float bmax_x, bmax_y, bmax_z; int right;
+    int   start, count, pad0, pad1;
+};
+
 struct GpuRxIn {
     float x, y, z, pad;
 };
@@ -33,6 +39,8 @@ struct GpuComputeState {
     GLuint ssbo_tri    = 0;
     GLuint ssbo_rx_in  = 0;
     GLuint ssbo_rx_out = 0;
+    GLuint ssbo_bvh    = 0;
+    GLuint ssbo_bidx   = 0;
     char   renderer[128] = "CPU Only";
     char   gl_ver[64]    = "";
     double last_gpu_ms   = 0.0;
@@ -57,11 +65,19 @@ struct RxOut {
     float nray;
 };
 
+struct BvhNode {
+    vec3 bmin; int left;
+    vec3 bmax; int right;
+    int  start; int count; int pad0; int pad1;
+};
 layout(std430, binding = 0) readonly buffer TriBuf { Tri tris[]; };
 layout(std430, binding = 1) readonly buffer RxInBuf { vec4 rx_pts[]; };
 layout(std430, binding = 2) writeonly buffer RxOutBuf { RxOut rx_out[]; };
+layout(std430, binding = 3) readonly buffer BvhBuf { BvhNode bvh[]; };
+layout(std430, binding = 4) readonly buffer BidxBuf { int bidx[]; };
 
 uniform int   u_ntri;
+uniform int   u_nbvh;
 uniform int   u_nrx;
 uniform vec3  u_tx;
 uniform float u_freq_ghz;
@@ -89,16 +105,55 @@ bool ray_tri_hit(vec3 o, vec3 d, float tmax, Tri t) {
     return (tt > 0.08 && tt < tmax - 0.08);
 }
 
+bool aabb_hit(vec3 o, vec3 invd, float tmax, vec3 bmin, vec3 bmax) {
+    vec3 t0 = (bmin - o) * invd;
+    vec3 t1 = (bmax - o) * invd;
+    vec3 tlo = min(t0, t1);
+    vec3 thi = max(t0, t1);
+    float tn = max(max(tlo.x, tlo.y), max(tlo.z, 0.0));
+    float tf = min(min(thi.x, thi.y), min(thi.z, tmax));
+    return tf >= tn;
+}
+
+/* IEEE Access 2025 (WiPy-RT) 空间划分加速: GPU 扁平化 SAH-BVH O(log N) 遍历 */
 int count_occlusions(vec3 a, vec3 b) {
     vec3 dv = b - a;
     float len = length(dv);
     if (len < 0.2) return 0;
     vec3 dir = dv / len;
     int cnt = 0;
-    for (int i = 0; i < u_ntri; i++) {
-        if (ray_tri_hit(a, dir, len, tris[i])) {
-            cnt++;
-            if (cnt >= 4) break;
+    if (u_nbvh <= 0) {
+        for (int i = 0; i < u_ntri; i++) {
+            if (ray_tri_hit(a, dir, len, tris[i])) {
+                cnt++;
+                if (cnt >= 4) break;
+            }
+        }
+        return cnt;
+    }
+    vec3 invd = vec3(
+        abs(dir.x) > 1e-8 ? 1.0 / dir.x : 1e8,
+        abs(dir.y) > 1e-8 ? 1.0 / dir.y : 1e8,
+        abs(dir.z) > 1e-8 ? 1.0 / dir.z : 1e8
+    );
+    int stk[32];
+    int sp = 0;
+    stk[sp++] = 0;
+    while (sp > 0 && cnt < 4) {
+        int ni = stk[--sp];
+        BvhNode nd = bvh[ni];
+        if (!aabb_hit(a, invd, len, nd.bmin, nd.bmax)) continue;
+        if (nd.count > 0) {
+            for (int k = 0; k < nd.count; k++) {
+                int ti = bidx[nd.start + k];
+                if (ray_tri_hit(a, dir, len, tris[ti])) {
+                    cnt++;
+                    if (cnt >= 4) break;
+                }
+            }
+        } else {
+            if (nd.right >= 0 && sp < 32) stk[sp++] = nd.right;
+            if (nd.left  >= 0 && sp < 32) stk[sp++] = nd.left;
         }
     }
     return cnt;
@@ -190,6 +245,8 @@ static void gpu_compute_init() {
     glGenBuffers(1, &g_gpu.ssbo_tri);
     glGenBuffers(1, &g_gpu.ssbo_rx_in);
     glGenBuffers(1, &g_gpu.ssbo_rx_out);
+    glGenBuffers(1, &g_gpu.ssbo_bvh);
+    glGenBuffers(1, &g_gpu.ssbo_bidx);
     g_gpu.available = true;
 }
 
@@ -222,8 +279,28 @@ static bool gpu_run_rt3(const Scene *sc, const Rt3Cfg *cfg, Rx3 *rx) {
     glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)(rxout.size() * sizeof(GpuRxOut)), nullptr, GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, g_gpu.ssbo_rx_out);
 
+    int nbvh = (sc->bvh && sc->idx && sc->nbvh > 0) ? sc->nbvh : 0;
+    std::vector<GpuBvhNode430> bnodes((size_t)(nbvh > 0 ? nbvh : 1));
+    for (int i = 0; i < nbvh; i++) {
+        bnodes[i].bmin_x = sc->bvh[i].bmin[0]; bnodes[i].bmin_y = sc->bvh[i].bmin[1]; bnodes[i].bmin_z = sc->bvh[i].bmin[2];
+        bnodes[i].left   = sc->bvh[i].left;
+        bnodes[i].bmax_x = sc->bvh[i].bmax[0]; bnodes[i].bmax_y = sc->bvh[i].bmax[1]; bnodes[i].bmax_z = sc->bvh[i].bmax[2];
+        bnodes[i].right  = sc->bvh[i].right;
+        bnodes[i].start  = sc->bvh[i].start;   bnodes[i].count = sc->bvh[i].count;
+        bnodes[i].pad0   = 0;                  bnodes[i].pad1  = 0;
+    }
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, g_gpu.ssbo_bvh);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)(bnodes.size() * sizeof(GpuBvhNode430)), bnodes.data(), GL_DYNAMIC_DRAW);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, g_gpu.ssbo_bvh);
+
+    unsigned int dummy_idx = 0;
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, g_gpu.ssbo_bidx);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)((nbvh > 0 ? ntri : 1) * sizeof(int)), (nbvh > 0 ? sc->idx : &dummy_idx), GL_DYNAMIC_DRAW);
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, g_gpu.ssbo_bidx);
+
     glUseProgram(g_gpu.prog_rt);
     glUniform1i(glGetUniformLocation(g_gpu.prog_rt, "u_ntri"), ntri);
+    glUniform1i(glGetUniformLocation(g_gpu.prog_rt, "u_nbvh"), nbvh);
     glUniform1i(glGetUniformLocation(g_gpu.prog_rt, "u_nrx"), rx->n);
     glUniform3f(glGetUniformLocation(g_gpu.prog_rt, "u_tx"), cfg->tx.x, cfg->tx.y, cfg->tx.z);
     glUniform1f(glGetUniformLocation(g_gpu.prog_rt, "u_freq_ghz"), cfg->freq_ghz);

@@ -335,37 +335,47 @@ int nrldpc_decode_ex(NrLdpc *g, const float *llr, int max_iter, float offset,
 
     int ok = 0, used = 0;
     for (int it = 0; it < max_iter && !ok; it++) {
+        /* IEEE OJCAS 2021 (Tarver et al.) 启发的 QC-LDPC 无取模展开 + 行缓存优化:
+         * 消除内层 % zc 整数除法与重复 app/msg 访存 */
         for (int r = 0; r < g->mb; r++) {
             int e0 = g->row_off[r], e1 = g->row_off[r + 1];
+            int deg = e1 - e0;
+            if (deg <= 0) continue;
+            int col_base[24], sh_mod[24];
+            for (int j = 0; j < deg && j < 24; j++) {
+                int b = e0 + j;
+                col_base[j] = g->ec[b] * zc;
+                int sh = g->es[b] % zc;
+                if (sh < 0) sh += zc;
+                sh_mod[j] = sh;
+            }
             for (int a = 0; a < zc; a++) {
-                /* 行内各边的"外部"信息 q = app - msg */
                 float min1 = INFINITY, min2 = INFINITY;
-                int nmin1 = 0, sgn = 0;
-                for (int b = e0; b < e1; b++) {
-                    int e = b * zc + a;
-                    int v = var_of(g, g->ec[b], g->es[b], a);
+                int idx_min1 = -1, sgn = 0;
+                float q_buf[24];
+                int   v_buf[24];
+                for (int j = 0; j < deg && j < 24; j++) {
+                    int idx = a + sh_mod[j];
+                    if (idx >= zc) idx -= zc;
+                    int v = col_base[j] + idx;
+                    int e = (e0 + j) * zc + a;
                     float q = app[v] - msg[e];
+                    q_buf[j] = q;
+                    v_buf[j] = v;
                     float aq = fabsf(q);
                     if (q < 0.0f) sgn ^= 1;
-                    if (aq < min1) { min2 = min1; min1 = aq; nmin1 = 1; }
-                    else if (aq == min1) { nmin1++; }
+                    if (aq < min1) { min2 = min1; min1 = aq; idx_min1 = j; }
                     else if (aq < min2) { min2 = aq; }
                 }
-                if (e1 <= e0) continue;
-                for (int b = e0; b < e1; b++) {
-                    int e = b * zc + a;
-                    int v = var_of(g, g->ec[b], g->es[b], a);
-                    float q = app[v] - msg[e];
-                    /* 除自身外的最小值: 自身不是唯一最小者时才用 min2 */
-                    int self_is_min = (fabsf(q) == min1 && nmin1 == 1);
-                    float mag = self_is_min ? min2 : min1;
-                    if (!isfinite(mag)) mag = 0.0f;
-                    mag -= offset;
-                    if (mag < 0.0f) mag = 0.0f;
-                    /* 符号 = 行内所有边符号之积 × 自身符号 */
-                    int sb = sgn ^ ((q < 0.0f) ? 1 : 0);
+                float m1_off = (isfinite(min1) && min1 > offset) ? (min1 - offset) : 0.0f;
+                float m2_off = (isfinite(min2) && min2 > offset) ? (min2 - offset) : 0.0f;
+                for (int j = 0; j < deg && j < 24; j++) {
+                    int e = (e0 + j) * zc + a;
+                    float q = q_buf[j];
+                    float mag = (j == idx_min1) ? m2_off : m1_off;
+                    int sb = sgn ^ (q < 0.0f);
                     float ns = sb ? -mag : mag;
-                    app[v] += ns - msg[e];
+                    app[v_buf[j]] = q + ns;
                     msg[e] = ns;
                 }
             }

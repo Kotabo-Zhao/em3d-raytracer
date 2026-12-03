@@ -393,6 +393,29 @@ int main(void) {
               ps.gops_dec > pm.gops_dec && er == 0 && n_adc_lines == 128);
     }
 
+    /* T23. 真实 256 点过采样 FFT 频谱仪: 可配置噪声功率 (dBm) + 带外邻道干扰 + PA 低 IBO 邻道泄漏 ACLR */
+    {
+        NrCfg c_clean; nr_default_cfg(&c_clean);
+        c_clean.noise_floor_dbm = -105.0; c_clean.oob_interf_dbm = 0.0; c_clean.pa_ibo_db = 0.0;
+        NrResult r_clean; nr_run(&c_clean, NULL, &r_clean);
+
+        NrCfg c_hi_n = c_clean; c_hi_n.noise_floor_dbm = -80.0; /* 抬高噪声功率 25 dB */
+        NrResult r_hi_n; nr_run(&c_hi_n, NULL, &r_hi_n);
+
+        NrCfg c_oob = c_clean; c_oob.oob_interf_dbm = -55.0; c_oob.oob_interf_offset_mhz = +3.0;
+        NrResult r_oob; nr_run(&c_oob, NULL, &r_oob);
+
+        NrCfg c_pa = c_clean; c_pa.pa_ibo_db = 1.5;
+        NrResult r_pa; nr_run(&c_pa, NULL, &r_pa);
+
+        CHECK("T23. Real 256-pt FFT spectrum: configurable noise floor (+25dB), OOB interferer lowers ACLR-R, PA lowers ACLR",
+              r_clean.rx_psd_span_mhz > r_clean.rx_psd_obw_mhz * 1.5f &&
+              r_hi_n.rx_psd_noise_dbm > r_clean.rx_psd_noise_dbm + 20.0f &&
+              r_hi_n.post_sinr_db < r_clean.post_sinr_db - 10.0 &&
+              r_oob.aclr_right_db < r_clean.aclr_right_db - 10.0f &&
+              r_pa.aclr_left_db < r_clean.aclr_left_db - 3.0f);
+    }
+
     printf("[test_full_pipeline_coverage] %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

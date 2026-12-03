@@ -88,6 +88,9 @@ typedef struct {
     double phase_noise_dbc;  /* 0 = 无相噪; 负值如 -90 dBc/Hz @ 100 kHz 偏移 */
     double iq_gain_imb_db;   /* I/Q 幅度失配 (dB, 0=理想) */
     double iq_phase_imb_deg; /* I/Q 相位失配 (deg, 0=理想) */
+    double noise_floor_dbm;  /* 0=按SNR自动推算; 负值如 -105..-65 dBm 直接配置接收端噪声总功率 */
+    double oob_interf_dbm;   /* 0或<=-130关闭; 如 -75..-35 dBm 带外/邻道干扰功率 */
+    double oob_interf_offset_mhz; /* 带外/邻道干扰中心频偏 (MHz, 如 +3.2 或 -3.2 MHz) */
     int    probe_sc;       /* 指定追踪的子载波索引 k (0..n_sc-1) */
     uint64_t seed;
 } NrCfg;
@@ -284,6 +287,13 @@ typedef struct {
     float  cpe_est_deg;            /* PT-RS 估计公共相位误差 CPE (deg) */
     float  ici_power_db;           /* 多普勒引起的子载波间干扰 ICI 功率 (dB) */
     float  lte_crs_ic_gain_db;     /* LTE CRS-IC 消除邻区导频碰撞带来的等效增益 (dB) */
+    /* 真实 256 点过采样 Hann 窗 Welch FFT 接收端频谱 (dBm/bin, FFT-shift -Fs/2..+Fs/2) */
+    float  rx_psd_256_dbm[256];
+    float  rx_psd_span_mhz;        /* 频谱仪总跨度 Span (MHz) */
+    float  rx_psd_obw_mhz;         /* 信号占用带宽 OBW (MHz) */
+    float  rx_psd_noise_dbm;       /* 频谱仪每 bin 实测噪声底噪 (dBm) */
+    float  aclr_left_db;           /* 左邻道泄漏比 ACLR-L (dB) */
+    float  aclr_right_db;          /* 右邻道泄漏比 ACLR-R (dB) */
 } NrResult;
 
 #define NR_SWEEP_PTS 7

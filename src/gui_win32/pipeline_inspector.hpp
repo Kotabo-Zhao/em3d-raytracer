@@ -26,73 +26,147 @@ static void pi_draw_pulse(ImDrawList *dl, ImVec2 a, ImVec2 b, float u, ImU32 col
 
 
 /* ==================== 接收端基带实时功率谱密度 (Rx PSD, 128频点, dB) ==================== */
+static float g_psd_peak_hold[256] = {0};
+static bool  g_psd_peak_init = false;
+
 static void draw_rx_spectrum_widget(float h_px = 0.0f) {
     ImGui::BeginChild("##RxSpectrumBox", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     bool is_lte = (g_nr.rat_mode == 1 || g_nrcfg.rat_mode == 1);
     float scs_khz = is_lte ? 15.0f : (float)g_nrcfg.scs_khz;
-    int nrb = g_nr.n_rb_vis > 0 ? g_nr.n_rb_vis : (g_nrcfg.n_prb > 0 ? g_nrcfg.n_prb : 12);
-    float bw_mhz = (float)(nrb * 12) * scs_khz * 1e-3f;
-    ImGui::TextColored(ImVec4(0.35f, 0.90f, 1.0f, 1.0f),
-        "📶 接收端基带频谱 (Rx PSD) | f_c=%.2f GHz | 占用带宽=%.2f MHz (%d PRB×%.0fkHz) | PAPR=%.1f dB | ADC SQNR=%.1f dB",
-        g_cfg.freq_ghz, bw_mhz, nrb, scs_khz, g_nr.papr_db, g_nr.adc_sqnr_db);
+    float span_mhz = (g_nr.rx_psd_span_mhz > 0.1f) ? g_nr.rx_psd_span_mhz : (256.0f * scs_khz * 1e-3f);
+    float obw_mhz  = (g_nr.rx_psd_obw_mhz > 0.05f) ? g_nr.rx_psd_obw_mhz : (144.0f * scs_khz * 1e-3f);
+
+    /* 仪器级标题栏: Span / OBW / 噪声底噪 / ACLR-L & ACLR-R / PAPR / SQNR */
+    ImGui::TextColored(ImVec4(0.28f, 0.94f, 0.88f, 1.0f),
+        "📶 RF 实时频谱分析仪 (256pt Hann-FFT) | Span=%.1fMHz OBW=%.2fMHz | 底噪=%.1fdBm/bin | ACLR L/R=%.1f/%.1fdB | PAPR=%.1fdB",
+        span_mhz, obw_mhz, g_nr.rx_psd_noise_dbm, g_nr.aclr_left_db, g_nr.aclr_right_db, g_nr.papr_db);
+
+    /* 紧贴频谱仪的实时 RF 参数配置条: 可直接配置噪声功率(dBm) + 带外干扰(dBm & 频偏MHz) + 清峰值 */
+    bool sp_chg = false;
+    float nf = (g_nrcfg.noise_floor_dbm < -10.0) ? (float)g_nrcfg.noise_floor_dbm : -95.0f;
+    bool nf_manual = (g_nrcfg.noise_floor_dbm < -10.0);
+    if (ImGui::Checkbox("手动噪声##nf", &nf_manual)) {
+        g_nrcfg.noise_floor_dbm = nf_manual ? -95.0 : 0.0;
+        sp_chg = true;
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(S(110.0f));
+    if (ImGui::SliderFloat("噪声功率##nfv", &nf, -115.0f, -60.0f, "%.0f dBm")) {
+        g_nrcfg.noise_floor_dbm = (double)nf;
+        sp_chg = true;
+    }
+    ImGui::SameLine();
+    float oob_p = (g_nrcfg.oob_interf_dbm < -1.0 && g_nrcfg.oob_interf_dbm > -130.0) ? (float)g_nrcfg.oob_interf_dbm : -130.0f;
+    ImGui::SetNextItemWidth(S(110.0f));
+    if (ImGui::SliderFloat("带外干扰##oobp", &oob_p, -130.0f, -35.0f, oob_p <= -129.0f ? "关闭" : "%.0f dBm")) {
+        g_nrcfg.oob_interf_dbm = (oob_p <= -129.0f) ? 0.0 : (double)oob_p;
+        sp_chg = true;
+    }
+    ImGui::SameLine();
+    float oob_f = (float)g_nrcfg.oob_interf_offset_mhz;
+    if (fabsf(oob_f) < 0.05f) oob_f = 0.34f * span_mhz;
+    ImGui::SetNextItemWidth(S(98.0f));
+    if (ImGui::SliderFloat("带外频偏##oobf", &oob_f, -0.45f * span_mhz, 0.45f * span_mhz, "%+.1fMHz")) {
+        g_nrcfg.oob_interf_offset_mhz = (double)oob_f;
+        sp_chg = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("清峰值##ph")) g_psd_peak_init = false;
+    if (sp_chg) { g_psd_peak_init = false; start_nr(); }
+
+    /* 更新 Peak-Hold 包络 */
+    if (!g_psd_peak_init) {
+        for (int i = 0; i < 256; i++) g_psd_peak_hold[i] = g_nr.rx_psd_256_dbm[i];
+        g_psd_peak_init = true;
+    } else {
+        for (int i = 0; i < 256; i++) {
+            if (g_nr.rx_psd_256_dbm[i] > g_psd_peak_hold[i]) g_psd_peak_hold[i] = g_nr.rx_psd_256_dbm[i];
+            else g_psd_peak_hold[i] = g_psd_peak_hold[i] * 0.992f + g_nr.rx_psd_256_dbm[i] * 0.008f;
+        }
+    }
+
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x;
-    float h = (h_px > 10.0f) ? h_px : S(84.0f);
-    dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(8, 14, 24, 240), S(5.0f));
+    float h = (h_px > 10.0f) ? std::max(h_px, S(96.0f)) : S(118.0f);
 
-    /* 找动态范围并绘制网格参考线 */
-    float pmin = 1e9f, pmax = -1e9f;
-    for (int i = 0; i < 128; i++) {
-        float v = g_nr.rx_psd_db[i];
-        if (v < pmin) pmin = v;
-        if (v > pmax) pmax = v;
+    /* 深空频谱仪背景与微边框 */
+    dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(6, 12, 22, 248), S(6.0f));
+    dl->AddRect(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(36, 68, 102, 180), S(6.0f));
+
+    float pmin = -135.0f, pmax = -45.0f;
+    float dmax = -1e9f, dmin = 1e9f;
+    for (int i = 0; i < 256; i++) {
+        float v = g_nr.rx_psd_256_dbm[i];
+        if (v > dmax) dmax = v;
+        if (v < dmin) dmin = v;
     }
-    if (pmax - pmin < 10.0f) { pmin = pmax - 40.0f; }
-    pmax += 4.0f; pmin -= 4.0f;
-    float pad_l = S(34.0f), pad_r = S(8.0f), pad_t = S(8.0f), pad_b = S(16.0f);
+    if (dmax > -160.0f) {
+        pmax = ceilf((dmax + 8.0f) / 10.0f) * 10.0f;
+        pmin = floorf((std::min(dmin, g_nr.rx_psd_noise_dbm) - 8.0f) / 10.0f) * 10.0f;
+        if (pmax - pmin < 40.0f) pmin = pmax - 50.0f;
+    }
+
+    float pad_l = S(42.0f), pad_r = S(10.0f), pad_t = S(10.0f), pad_b = S(18.0f);
     float gx0 = p0.x + pad_l, gx1 = p0.x + w - pad_r;
     float gy0 = p0.y + pad_t, gy1 = p0.y + h - pad_b;
     float gw = std::max(10.0f, gx1 - gx0), gh = std::max(10.0f, gy1 - gy0);
 
-    for (int g = 0; g <= 3; g++) {
-        float fy = gy0 + gh * ((float)g / 3.0f);
-        dl->AddLine(ImVec2(gx0, fy), ImVec2(gx1, fy), IM_COL32(45, 68, 98, 130), 1.0f);
-        char dbs[16]; snprintf(dbs, sizeof(dbs), "%.0f", pmax - (pmax - pmin) * ((float)g / 3.0f));
-        dl->AddText(ImVec2(p0.x + S(3), fy - S(6)), IM_COL32(145, 175, 210, 210), dbs);
-    }
-    /* 标出受色噪干扰 RB 频段 (红色半透明带) */
-    for (int rb = 0; rb < nrb && rb < 24; rb++) {
-        if (g_nr.ne_rb_interf[rb]) {
-            float rx0 = gx0 + gw * ((float)rb / (float)nrb);
-            float rx1 = gx0 + gw * ((float)(rb + 1) / (float)nrb);
-            dl->AddRectFilled(ImVec2(rx0, gy0), ImVec2(rx1, gy1), IM_COL32(235, 55, 65, 55));
-        }
-    }
-    /* DC 中心频点虚线 */
-    float x_dc = gx0 + gw * 0.5f;
-    dl->AddLine(ImVec2(x_dc, gy0), ImVec2(x_dc, gy1), IM_COL32(251, 191, 36, 140), 1.0f);
+    /* 1. 绘制占用带宽 (OBW) 淡青背景 & 左右邻道 (ACLR-L / ACLR-R) 保护带标识 */
+    float obw_frac = clampf(obw_mhz / std::max(0.05f, span_mhz), 0.15f, 0.85f);
+    float ox0 = gx0 + gw * (0.5f - obw_frac * 0.5f);
+    float ox1 = gx0 + gw * (0.5f + obw_frac * 0.5f);
+    dl->AddRectFilled(ImVec2(ox0, gy0), ImVec2(ox1, gy1), IM_COL32(18, 92, 128, 34));
+    dl->AddLine(ImVec2(ox0, gy0), ImVec2(ox0, gy1), IM_COL32(56, 200, 240, 110), 1.0f);
+    dl->AddLine(ImVec2(ox1, gy0), ImVec2(ox1, gy1), IM_COL32(56, 200, 240, 110), 1.0f);
+    dl->AddText(ImVec2(gx0 + S(4), gy0 + S(2)), IM_COL32(235, 165, 75, 190), "带外/左邻道");
+    dl->AddText(ImVec2(ox1 + S(4), gy0 + S(2)), IM_COL32(235, 165, 75, 190), "带外/右邻道");
 
-    /* 绘制 128 点 PSD 折线与半透明填充 */
-    ImVec2 pts[128];
-    for (int i = 0; i < 128; i++) {
-        float fx = gx0 + gw * ((float)i / 127.0f);
-        float norm = clampf((g_nr.rx_psd_db[i] - pmin) / std::max(1e-3f, pmax - pmin), 0.0f, 1.0f);
-        float fy = gy1 - norm * gh;
-        pts[i] = ImVec2(fx, fy);
+    /* 2. 经纬刻度网格 (4 水平 dBm 格 + 8 垂直频率格) */
+    for (int g = 0; g <= 4; g++) {
+        float fy = gy0 + gh * ((float)g / 4.0f);
+        dl->AddLine(ImVec2(gx0, fy), ImVec2(gx1, fy), IM_COL32(36, 58, 86, 125), 1.0f);
+        char dbs[16]; snprintf(dbs, sizeof(dbs), "%.0f", pmax - (pmax - pmin) * ((float)g / 4.0f));
+        dl->AddText(ImVec2(p0.x + S(4), fy - S(6)), IM_COL32(140, 175, 210, 220), dbs);
+    }
+    for (int v = 1; v < 8; v++) {
+        float fx = gx0 + gw * ((float)v / 8.0f);
+        dl->AddLine(ImVec2(fx, gy0), ImVec2(fx, gy1), (v == 4) ? IM_COL32(251, 191, 36, 130) : IM_COL32(32, 52, 78, 95), 1.0f);
+    }
+
+    /* 3. 噪声底噪参考水平线 (随「噪声功率」滑块实时上下移动) */
+    float nf_norm = clampf((g_nr.rx_psd_noise_dbm - pmin) / std::max(1e-3f, pmax - pmin), 0.0f, 1.0f);
+    float y_nf = gy1 - nf_norm * gh;
+    for (float x = gx0; x < gx1 - S(6); x += S(10)) {
+        dl->AddLine(ImVec2(x, y_nf), ImVec2(std::min(gx1, x + S(5)), y_nf), IM_COL32(250, 204, 21, 185), 1.2f);
+    }
+
+    /* 4. 绘制 Peak-Hold 琥珀色包络线 + 256 点真实 FFT 频谱渐变填充与主曲线 */
+    ImVec2 pts[256], pk_pts[256];
+    for (int i = 0; i < 256; i++) {
+        float fx = gx0 + gw * ((float)i / 255.0f);
+        float n_cur = clampf((g_nr.rx_psd_256_dbm[i] - pmin) / std::max(1e-3f, pmax - pmin), 0.0f, 1.0f);
+        float n_pk  = clampf((g_psd_peak_hold[i]     - pmin) / std::max(1e-3f, pmax - pmin), 0.0f, 1.0f);
+        pts[i]    = ImVec2(fx, gy1 - n_cur * gh);
+        pk_pts[i] = ImVec2(fx, gy1 - n_pk  * gh);
         if (i > 0) {
-            dl->AddQuadFilled(ImVec2(pts[i - 1].x, gy1), pts[i - 1], pts[i], ImVec2(pts[i].x, gy1), IM_COL32(34, 185, 238, 42));
+            bool in_obw = (fx >= ox0 && fx <= ox1);
+            ImU32 fill_col = in_obw ? IM_COL32(34, 211, 238, 52) : IM_COL32(248, 113, 113, 46);
+            dl->AddQuadFilled(ImVec2(pts[i - 1].x, gy1), pts[i - 1], pts[i], ImVec2(pts[i].x, gy1), fill_col);
         }
     }
-    dl->AddPolyline(pts, 128, IM_COL32(56, 225, 255, 245), 0, 1.8f);
+    dl->AddPolyline(pk_pts, 256, IM_COL32(251, 191, 36, 150), 0, 1.1f);
+    dl->AddPolyline(pts,    256, IM_COL32(45, 240, 215, 250), 0, 1.8f);
+
+    /* 5. 底部频率刻度 (-Span/2, 0 MHz, +Span/2) */
     char fl[32], fc[32], fr[32];
-    snprintf(fl, sizeof(fl), "-%.1fMHz", bw_mhz * 0.5f);
-    snprintf(fc, sizeof(fc), "DC(%.2fGHz)", g_cfg.freq_ghz);
-    snprintf(fr, sizeof(fr), "+%.1fMHz", bw_mhz * 0.5f);
-    dl->AddText(ImVec2(gx0, gy1 + S(2)), IM_COL32(155, 185, 220, 220), fl);
-    dl->AddText(ImVec2(x_dc - S(30), gy1 + S(2)), IM_COL32(251, 210, 90, 235), fc);
-    dl->AddText(ImVec2(gx1 - S(46), gy1 + S(2)), IM_COL32(155, 185, 220, 220), fr);
-    ImGui::Dummy(ImVec2(w, h + S(2.0f)));
+    snprintf(fl, sizeof(fl), "-%.1fMHz", span_mhz * 0.5f);
+    snprintf(fc, sizeof(fc), "0 MHz (%.2fGHz)", g_cfg.freq_ghz);
+    snprintf(fr, sizeof(fr), "+%.1fMHz", span_mhz * 0.5f);
+    dl->AddText(ImVec2(gx0, gy1 + S(2)), IM_COL32(150, 182, 215, 230), fl);
+    dl->AddText(ImVec2(gx0 + gw * 0.5f - S(42), gy1 + S(2)), IM_COL32(251, 191, 36, 230), fc);
+    dl->AddText(ImVec2(gx1 - S(48), gy1 + S(2)), IM_COL32(150, 182, 215, 230), fr);
+    ImGui::Dummy(ImVec2(w, h));
     ImGui::EndChild();
 }
 

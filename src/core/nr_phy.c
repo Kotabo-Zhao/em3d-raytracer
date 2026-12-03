@@ -38,6 +38,40 @@ static NrLdpc *nrldpc_get_cached(int bg, int iLS, int zc) {
 }
 
 
+/* 真实 256 点 Radix-2 FFT (用于 2x~4x 过采样带内+带外保护带真实频谱仪计算) */
+static void fft256_radix2(double *re, double *im, int inverse) {
+    const int N = 256;
+    for (int i = 1, j = 0; i < N; i++) {
+        int bit = N >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            double tr = re[i]; re[i] = re[j]; re[j] = tr;
+            double ti = im[i]; im[i] = im[j]; im[j] = ti;
+        }
+    }
+    for (int len = 2; len <= N; len <<= 1) {
+        double ang = (inverse ? 2.0 : -2.0) * PI3 / (double)len;
+        double wlen_r = cos(ang), wlen_i = sin(ang);
+        for (int i = 0; i < N; i += len) {
+            double wr = 1.0, wi = 0.0;
+            for (int j = 0; j < len / 2; j++) {
+                int u = i + j, v = i + j + len / 2;
+                double vr = re[v] * wr - im[v] * wi;
+                double vi = re[v] * wi + im[v] * wr;
+                re[v] = re[u] - vr; im[v] = im[u] - vi;
+                re[u] += vr;        im[u] += vi;
+                double nwr = wr * wlen_r - wi * wlen_i;
+                wi = wr * wlen_i + wi * wlen_r;
+                wr = nwr;
+            }
+        }
+    }
+    if (inverse) {
+        for (int i = 0; i < N; i++) { re[i] /= (double)N; im[i] /= (double)N; }
+    }
+}
+
 static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                            NrLdpc *ldpc_cached, uint64_t seed, NrResult *out) {
     memset(out, 0, sizeof(*out));
@@ -265,6 +299,12 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
     static const int rv_ir[4] = { 0, 2, 3, 1 };
     int max_tx = (cfg->harq_mode == NR_HARQ_NONE) ? 1 : (cfg->max_retx > 0 && cfg->max_retx <= 4 ? cfg->max_retx : 4);
     double eff_snr_db = cfg->snr_db;
+    if (cfg->noise_floor_dbm < -10.0) {
+        double rx_sig_dbm = (pl && pl->n > 0 && isfinite(pl->total_dbm)) ? pl->total_dbm : -75.0;
+        eff_snr_db = rx_sig_dbm - cfg->noise_floor_dbm;
+        if (eff_snr_db < -15.0) eff_snr_db = -15.0;
+        if (eff_snr_db > 45.0)  eff_snr_db = 45.0;
+    }
     if (cfg->snr_from_rt3 && pl && pl->n > 0 && isfinite(pl->total_dbm)) {
         /* 3GPP TS 38.101/38.104 精确热噪声与载波 PSD 链路预算:
          * N0(dBm) = -174 + 10*log10(BW_alloc_Hz) + NF(7 dB),
@@ -1550,6 +1590,123 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             out->sc_sinr_db[sc] = (float)(10.0 * log10(fmax(1e-4, h2 / fmax(1e-6, rb_n + err2))));
         }
 
+        /* 3b. 真实 256 点过采样 Hann 窗 Welch FFT 接收端基带频谱 (含保护带、PA带外再生、可配噪声底噪与带外邻道干扰!) */
+        {
+            const int N = 256;
+            int n_act = (n_sc < 112) ? n_sc : 112;
+            int half_act = n_act / 2;
+            double obw_mhz  = (double)n_sc * scs_hz * 1e-6;
+            double bin_mhz  = (n_act > 0) ? (obw_mhz / (double)n_act) : (scs_hz * 1e-6);
+            double span_mhz = (double)N * bin_mhz;
+            out->rx_psd_span_mhz = (float)span_mhz;
+            out->rx_psd_obw_mhz  = (float)obw_mhz;
+
+            double sig_tot_dbm = (pl && pl->n > 0 && isfinite(pl->total_dbm)) ? pl->total_dbm : -75.0;
+            double noise_tot_dbm = (cfg->noise_floor_dbm < -10.0) ? cfg->noise_floor_dbm : (sig_tot_dbm - eff_snr_db);
+            double sig_lin_tot   = pow(10.0, sig_tot_dbm / 10.0);
+            double noise_bin_mw  = pow(10.0, noise_tot_dbm / 10.0) / (double)n_act;
+            out->rx_psd_noise_dbm = (float)(10.0 * log10(fmax(1e-18, noise_bin_mw)));
+
+            double psd_acc[256] = {0};
+            const int n_welch = 4;
+            Em3dRng sp_rng = { (seed ? seed : 0x517CC1B7ULL) ^ 0xA5A5F0F0ULL };
+            double pa_sat_s = (cfg->pa_ibo_db > 0.05) ? pow(10.0, cfg->pa_ibo_db / 20.0) : 0.0;
+            double iq_g_s = (fabs(cfg->iq_gain_imb_db) > 1e-4) ? pow(10.0, cfg->iq_gain_imb_db / 20.0) : 1.0;
+            double iq_p_s = cfg->iq_phase_imb_deg * PI3 / 180.0;
+            int has_iq_s  = (fabs(cfg->iq_gain_imb_db) > 1e-4 || fabs(cfg->iq_phase_imb_deg) > 1e-4);
+
+            double h_pwr_avg = 0.0;
+            for (int k = 0; k < n_act; k++) {
+                int sc_src = (k * n_sc) / n_act;
+                int idx0 = (sc_src * n_rx + 0) * n_lay + 0;
+                h_pwr_avg += (double)hTrueI[idx0] * (double)hTrueI[idx0] + (double)hTrueQ[idx0] * (double)hTrueQ[idx0];
+            }
+            h_pwr_avg = fmax(1e-6, h_pwr_avg / (double)n_act);
+            double sig_amp_scale = sqrt(sig_lin_tot / ((double)n_act * h_pwr_avg));
+            double noise_td_std  = sqrt(noise_bin_mw * 0.5 / (double)N);
+
+            int has_oob = (cfg->oob_interf_dbm < -1.0 && cfg->oob_interf_dbm > -130.0);
+            double oob_mw_bin = has_oob ? (pow(10.0, cfg->oob_interf_dbm / 10.0) / 14.0) : 0.0;
+            double oob_off_mhz = (fabs(cfg->oob_interf_offset_mhz) > 0.05) ? cfg->oob_interf_offset_mhz : (0.34 * span_mhz);
+            int oob_center_bin = (int)llround((oob_off_mhz / fmax(1e-6, span_mhz)) * (double)N) + N / 2;
+
+            for (int w = 0; w < n_welch; w++) {
+                double fre[256] = {0}, fim[256] = {0};
+                for (int k = -half_act; k < half_act; k++) {
+                    if (k == 0) continue;
+                    int bin_raw = (k < 0) ? (N + k) : k;
+                    int sc_src = ((k + half_act) * n_sc) / n_act;
+                    if (sc_src >= n_sc) sc_src = n_sc - 1;
+                    int idx0 = (sc_src * n_rx + 0) * n_lay + 0;
+                    double g0, g1; em3d_rng_gauss2(&sp_rng, &g0, &g1);
+                    double sym_r = (g0 >= 0.0 ? 0.7071 : -0.7071);
+                    double sym_i = (g1 >= 0.0 ? 0.7071 : -0.7071);
+                    double hr = (double)hTrueI[idx0], hi = (double)hTrueQ[idx0];
+                    fre[bin_raw] = (hr * sym_r - hi * sym_i) * sig_amp_scale * (double)N;
+                    fim[bin_raw] = (hr * sym_i + hi * sym_r) * sig_amp_scale * (double)N;
+                }
+                fft256_radix2(fre, fim, 1);
+                double p_td_avg = 0.0;
+                for (int n = 0; n < N; n++) p_td_avg += fre[n] * fre[n] + fim[n] * fim[n];
+                double rms_td = sqrt(fmax(1e-18, p_td_avg / (double)N));
+                for (int n = 0; n < N; n++) {
+                    double xr = fre[n] / rms_td, xi = fim[n] / rms_td;
+                    if (cfg->cfr_en) {
+                        double mag = hypot(xr, xi);
+                        if (mag > 1.85) { double sc_c = 1.85 / mag; xr *= sc_c; xi *= sc_c; }
+                    }
+                    if (pa_sat_s > 0.0) {
+                        double mag = hypot(xr, xi);
+                        double r4 = pow(mag / pa_sat_s, 4.0);
+                        double gn = 1.0 / pow(1.0 + r4, 0.25);
+                        xr *= gn; xi *= gn;
+                    }
+                    if (has_iq_s) {
+                        xi = iq_g_s * (xi * cos(iq_p_s) + xr * sin(iq_p_s));
+                    }
+                    double ng0, ng1; em3d_rng_gauss2(&sp_rng, &ng0, &ng1);
+                    fre[n] = xr * rms_td + noise_td_std * ng0 * sqrt((double)N);
+                    fim[n] = xi * rms_td + noise_td_std * ng1 * sqrt((double)N);
+                }
+                double win_norm = 0.0;
+                for (int n = 0; n < N; n++) {
+                    double wn = 0.5 * (1.0 - cos(2.0 * PI3 * (double)n / (double)(N - 1)));
+                    fre[n] *= wn; fim[n] *= wn;
+                    win_norm += wn * wn;
+                }
+                fft256_radix2(fre, fim, 0);
+                double inv_wn = 1.0 / fmax(1e-9, win_norm * (double)N);
+                for (int k = 0; k < N; k++) {
+                    int sidx = (k + N / 2) & 255;
+                    double pk = (fre[k] * fre[k] + fim[k] * fim[k]) * inv_wn;
+                    psd_acc[sidx] += pk;
+                }
+            }
+            double inband_int_mw = (cfg->interf_inr_db > -50.0) ? (noise_bin_mw * pow(10.0, cfg->interf_inr_db / 10.0)) : 0.0;
+            for (int b = 0; b < N; b++) {
+                double p_mw = psd_acc[b] / (double)n_welch;
+                int rel_k = b - N / 2;
+                if (rel_k >= -half_act && rel_k < half_act && inband_int_mw > 0.0) {
+                    int sc_src = ((rel_k + half_act) * n_sc) / n_act;
+                    int rb = sc_src / 12;
+                    if (rb >= 0 && rb < 24 && out->ne_rb_interf[rb]) p_mw += inband_int_mw;
+                }
+                if (has_oob) {
+                    double db_off = (double)(b - oob_center_bin);
+                    double shape = exp(-0.5 * (db_off / 5.0) * (db_off / 5.0));
+                    if (shape > 1e-4) p_mw += oob_mw_bin * shape;
+                }
+                out->rx_psd_256_dbm[b] = (float)(10.0 * log10(fmax(1e-18, p_mw)));
+            }
+            double p_main = 0.0, p_adj_l = 0.0, p_adj_r = 0.0;
+            int b_lo = N / 2 - half_act, b_hi = N / 2 + half_act;
+            for (int b = b_lo; b < b_hi; b++) p_main += pow(10.0, (double)out->rx_psd_256_dbm[b] / 10.0);
+            for (int b = 4; b < b_lo - 4; b++) p_adj_l += pow(10.0, (double)out->rx_psd_256_dbm[b] / 10.0);
+            for (int b = b_hi + 4; b < N - 4; b++) p_adj_r += pow(10.0, (double)out->rx_psd_256_dbm[b] / 10.0);
+            out->aclr_left_db  = (float)(10.0 * log10(fmax(1e-9, p_main / fmax(1e-18, p_adj_l))));
+            out->aclr_right_db = (float)(10.0 * log10(fmax(1e-9, p_main / fmax(1e-18, p_adj_r))));
+        }
+
         /* 4. DFT-RAWCE 时域 IFFT 脉冲响应功率谱 (Radix-2 O(N log N) 加速) */
         double cir_re[128] = {0}, cir_im[128] = {0};
         for (int k = 0; k < nvis; k++) {
@@ -2006,6 +2163,10 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     out->pa_aclr_db = last.pa_aclr_db; out->cpe_est_deg = last.cpe_est_deg;
     out->ici_power_db = last.ici_power_db; out->auto_ri_dropped = last.auto_ri_dropped;
     out->lte_crs_ic_gain_db = last.lte_crs_ic_gain_db;
+    memcpy(out->rx_psd_256_dbm, last.rx_psd_256_dbm, sizeof(out->rx_psd_256_dbm));
+    out->rx_psd_span_mhz = last.rx_psd_span_mhz; out->rx_psd_obw_mhz = last.rx_psd_obw_mhz;
+    out->rx_psd_noise_dbm = last.rx_psd_noise_dbm;
+    out->aclr_left_db = last.aclr_left_db; out->aclr_right_db = last.aclr_right_db;
     memcpy(out->csi_pmi_w4_re, last.csi_pmi_w4_re, sizeof(out->csi_pmi_w4_re));
     memcpy(out->csi_pmi_w4_im, last.csi_pmi_w4_im, sizeof(out->csi_pmi_w4_im));
     out->cfo_est_hz = last.cfo_est_hz; out->cfo_res_hz = last.cfo_res_hz;

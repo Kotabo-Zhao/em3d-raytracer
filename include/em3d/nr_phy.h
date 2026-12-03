@@ -65,6 +65,8 @@ typedef struct {
     float  ldpc_offset;    /* Layered OMS offset (默认 0.5) */
     int    ldpc_q_bits;    /* 0 = 浮点; >0 = 定点信道 LLR 位宽 (如 4/6/8 bit) */
     int    ldpc_q_frac;    /* 定点小数位宽 (默认 2) */
+    int    ldpc_algo;      /* NrLdpcAlgo: 0=OMS, 1=NMS, 2=MSA, 3=SPA */
+    int    polar_algo;     /* 0=SC 连续消除, 1=CA-SCL (L=8 + CRC24C) */
 
     /* 真实射频/数字前端损伤与闭环补偿 (RF / DFE) */
     double ue_speed_kmh;   /* UE 移动速度 (km/h), 产生真实多普勒频移 f_d = v*f_c/c */
@@ -205,6 +207,19 @@ typedef struct {
     int    pdcch_fa_ibc;           /* FA Checker 虚警不一致比特数 IBC */
     int    pdcch_crc_ok;           /* 1 = PDCCH 独立 DCI Polar 译码 CRC24C 通过 */
     int    pdcch_bit_errors;       /* PDCCH DCI 译码误比特数 */
+    /* 3GPP TS 38.211 SSB 小区搜索 (PSS/SSS) + van de Beek 三曲线 + 发端分段/环形缓冲遥测 */
+    float  pss_corr[3];    /* PSS 3 组 m-序列相关峰 (N_ID^(2) = 0, 1, 2) */
+    int    pss_nid2_est;   /* 检测出的 N_ID^(2) */
+    int    sss_nid1_est;   /* 检测出的 N_ID^(1) */
+    int    pci_est;        /* 检测出的物理小区 ID = 3*N_ID^(1) + N_ID^(2) */
+    int    pci_ok;         /* 1 = 与配置 n_id 完全一致 */
+    float  cp_gamma[64];   /* van de Beek 共轭相关幅值 |gamma(d)| */
+    float  cp_phi[64];     /* van de Beek 窗口能量归一化 Phi(d) */
+    float  cp_phase_rad;   /* 峰值处相角 angle(gamma(d*)) -> 小数倍频偏 FFO */
+    int    tx_cb_k;        /* LDPC 编码信息位长 K = Kb * Zc */
+    int    tx_cb_kp;       /* 码块实际有效比特 K' (含 CRC24B, 不含 Filler) */
+    int    tx_cb_ncb;      /* 环形缓冲区长度 N_cb = (nb-2)*Zc */
+    int    tx_rm_k0[4];    /* RV0/RV1/RV2/RV3 在环形缓冲区中的起始读指针 k_0 */
     NrScProbe sc_probe;            /* 指定子载波 k 的全链路逐级算子追踪 */
     /* 教学增强遥测: 奇异值 / 逐RB块浮点 / Polar比特图 / HARQ逐次LLR能量 */
     float  singular_s1, singular_s2;

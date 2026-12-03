@@ -364,3 +364,118 @@ void pdcch_polar_bit_roles(int N, int E, int K, PolarRmMode mode,
     memset(roles_out, 0, 256);
     memcpy(roles_out, roles_full, (size_t)n_copy);
 }
+
+/* ==================== 真实 Polar CA-SCL (List <= 8 + CRC24C 路径择优) ==================== */
+static void polar_scl_leaf_llr(const float *llr_n, const uint8_t *u_prev, int N, int target_bit, float *out_llr) {
+    /* 迭代计算第 target_bit 个信息比特的条件 LLR (利用已知 u_prev[0..target_bit-1]) */
+    float cur[512];
+    memcpy(cur, llr_n, (size_t)N * sizeof(float));
+    int len = N, idx = target_bit;
+    uint8_t u_sub[512];
+    memcpy(u_sub, u_prev, (size_t)N);
+    int base = 0;
+    while (len > 1) {
+        int half = len >> 1;
+        if (idx < half) {
+            for (int i = 0; i < half; i++) cur[i] = polar_f_minsum(cur[i], cur[i + half]);
+        } else {
+            uint8_t beta_l[256];
+            polar_butterfly_encode(&u_sub[base], half, beta_l);
+            for (int i = 0; i < half; i++)
+                cur[i] = (beta_l[i] ? -cur[i] : cur[i]) + cur[i + half];
+            base += half;
+            idx -= half;
+        }
+        len = half;
+    }
+    *out_llr = cur[0];
+}
+
+void pdcch_polar_cascl_decode(const float *llr_n, int N, int E, int K, PolarRmMode mode,
+                              int list_size, uint16_t rnti,
+                              uint8_t *k_hat_out, uint8_t *rebuild_code_n) {
+    if (N > 512) N = 512;
+    if (list_size < 1) list_size = 1;
+    if (list_size > 8) list_size = 8;
+    if (list_size == 1) {
+        pdcch_polar_sc_decode(llr_n, N, E, K, mode, k_hat_out, rebuild_code_n);
+        return;
+    }
+    uint8_t frozen[512];
+    polar_build_frozen_mask(N, E, K, mode, frozen);
+
+    /* 维护最多 L=8 条幸存路径 (u_path[l][512], pm[l]) */
+    uint8_t u_path[8][512];
+    float   pm[8];
+    memset(u_path, 0, sizeof(u_path));
+    pm[0] = 0.0f;
+    int n_act = 1;
+
+    uint8_t cand_u[16][512];
+    float   cand_pm[16];
+
+    for (int i = 0; i < N; i++) {
+        if (frozen[i]) {
+            for (int l = 0; l < n_act; l++) {
+                float lv = 0.0f;
+                polar_scl_leaf_llr(llr_n, u_path[l], N, i, &lv);
+                u_path[l][i] = 0u;
+                if (lv < 0.0f) pm[l] += fabsf(lv);
+            }
+        } else {
+            int nc = 0;
+            for (int l = 0; l < n_act; l++) {
+                float lv = 0.0f;
+                polar_scl_leaf_llr(llr_n, u_path[l], N, i, &lv);
+                /* 分支 0 */
+                memcpy(cand_u[nc], u_path[l], (size_t)N);
+                cand_u[nc][i] = 0u;
+                cand_pm[nc] = pm[l] + (lv < 0.0f ? fabsf(lv) : 0.0f);
+                nc++;
+                /* 分支 1 */
+                memcpy(cand_u[nc], u_path[l], (size_t)N);
+                cand_u[nc][i] = 1u;
+                cand_pm[nc] = pm[l] + (lv >= 0.0f ? fabsf(lv) : 0.0f);
+                nc++;
+            }
+            /* 按 Path Metric 升序保留最优 list_size 条路径 */
+            int keep = nc < list_size ? nc : list_size;
+            for (int k = 0; k < keep; k++) {
+                int best = k;
+                for (int j = k + 1; j < nc; j++) if (cand_pm[j] < cand_pm[best]) best = j;
+                if (best != k) {
+                    float tp = cand_pm[k]; cand_pm[k] = cand_pm[best]; cand_pm[best] = tp;
+                    uint8_t tu[512];
+                    memcpy(tu, cand_u[k], (size_t)N);
+                    memcpy(cand_u[k], cand_u[best], (size_t)N);
+                    memcpy(cand_u[best], tu, (size_t)N);
+                }
+                memcpy(u_path[k], cand_u[k], (size_t)N);
+                pm[k] = cand_pm[k];
+            }
+            n_act = keep;
+        }
+    }
+
+    /* CRC24C 辅助择优: 从最优 PM 到最差 PM 依次校验 CRC24C，首个通过者即胜出! */
+    int pick = 0;
+    if (K > 24) {
+        int a_len = K - 24;
+        for (int l = 0; l < n_act; l++) {
+            uint8_t kb[128]; int pos = 0;
+            for (int i = 0; i < N && pos < K; i++) if (!frozen[i]) kb[pos++] = u_path[l][i];
+            uint32_t calc = pdcch_crc24c(kb, a_len, rnti);
+            uint32_t rxb = 0u;
+            for (int b = 0; b < 24; b++) rxb = (rxb << 1) | (kb[a_len + b] & 1u);
+            if (calc == rxb) { pick = l; break; }
+        }
+    }
+    int pos = 0;
+    for (int i = 0; i < N && pos < K; i++) {
+        if (!frozen[i]) {
+            if (k_hat_out) k_hat_out[pos] = u_path[pick][i];
+            pos++;
+        }
+    }
+    if (rebuild_code_n) polar_butterfly_encode(u_path[pick], N, rebuild_code_n);
+}

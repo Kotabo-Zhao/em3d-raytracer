@@ -81,4 +81,16 @@ int nrldpc_decode_fixed(NrLdpc *g, const float *llr, int max_iter, float offset,
                         unsigned char *out, int *iters,
                         int *synd_hist, int synd_cap);
 
+
+typedef enum {
+    NR_LDPC_OMS = 0,  /* 分层 Offset Min-Sum (offset = 0.5) */
+    NR_LDPC_NMS = 1,  /* 分层 Normalized Min-Sum (alpha = 0.75) */
+    NR_LDPC_MSA = 2,  /* 纯 Min-Sum (无修正) */
+    NR_LDPC_SPA = 3   /* 精确和积算法 Sum-Product (tanh/atanh) */
+} NrLdpcAlgo;
+
+int nrldpc_decode_algo(NrLdpc *g, const float *llr, int max_iter, int algo, float param,
+                       unsigned char *out, int *iters_out,
+                       int *synd_hist, int synd_cap);
+
 #endif

@@ -493,7 +493,7 @@ void pds_mimo_detect_re(const MimoCfg *cfg,
     /* 3. 流排序 (2层用 Hnorm 列范数升序 -> 最强层放在顶层 nt-1 先解) */
     int perm[MIMO_MAX_LAYERS];
     for (int l = 0; l < nt; l++) perm[l] = l;
-    if (cfg->algo == MIMO_ALG_RML) {
+    if (cfg->algo == MIMO_ALG_RML || cfg->algo == MIMO_ALG_MMSE_SIC || cfg->algo == MIMO_ALG_MLD) {
         double cnorm[MIMO_MAX_LAYERS];
         for (int l = 0; l < nt; l++) {
             double s = 0.0;
@@ -553,8 +553,78 @@ void pds_mimo_detect_re(const MimoCfg *cfg,
         s_mmse_hd[i] = c2((double)li * c, (double)lq * c);
     }
 
-    /* 若非 RML，直接输出 ZF / MMSE-LLR */
-    if (cfg->algo != MIMO_ALG_RML) {
+    /* 5b. V-BLAST MMSE-SIC 串行干扰抵消 (按流排序从顶层 nt-1 逐层检测 -> 切片 -> 扣除干扰) */
+    if (cfg->algo == MIMO_ALG_MMSE_SIC) {
+        C2 s_sic_hd[MIMO_MAX_LAYERS];
+        for (int i = nt - 1; i >= 0; i--) {
+            C2 e_ic = z[i];
+            for (int m = i + 1; m < nt; m++)
+                e_ic = c2sub(e_ic, c2mul(R[i][m], s_sic_hd[m]));
+            double rii = R[i][i].re > 1e-9 ? R[i][i].re : 1e-9;
+            double ab = alpha_bar[i] > 1e-6 ? alpha_bar[i] : rii;
+            C2 s_est = c2scale(e_ic, 1.0 / ab);
+            int li = slice_1d_3gpp(s_est.re / c, nb, NULL);
+            int lq = slice_1d_3gpp(s_est.im / c, nb, NULL);
+            s_sic_hd[i] = c2((double)li * c, (double)lq * c);
+            int orig = perm[i];
+            if (s_hat_out) s_hat_out[orig] = s_est;
+            pds_mimo_folding_llr(e_ic, ab, sigma2_bar[i], qm, cfg->quantize_s8_3,
+                                 &llr_out[orig * qm]);
+        }
+        return;
+    }
+
+    /* 5c. 精确穷举 Max-Log-MAP MLD (2层 QPSK=16 组合 / 16QAM=256 组合直接全遍历, 64/256QAM 退化至深度 RML) */
+    if (cfg->algo == MIMO_ALG_MLD && nt == 2 && qm <= 4) {
+        int nlev = 1 << nb;
+        C2 pts[16]; int pbits[16]; int np = 0;
+        for (int bi = 0; bi < nlev; bi++) {
+            int li = gray_pam_level_3gpp(bi, nb);
+            for (int bq = 0; bq < nlev; bq++) {
+                int lq = gray_pam_level_3gpp(bq, nb);
+                pts[np] = c2((double)li * c, (double)lq * c);
+                int pk = 0;
+                for (int j = 0; j < nb; j++) {
+                    int ib = (bi >> (nb - 1 - j)) & 1;
+                    int qb = (bq >> (nb - 1 - j)) & 1;
+                    pk |= (ib << (2 * j)) | (qb << (2 * j + 1));
+                }
+                pbits[np++] = pk;
+            }
+        }
+        double d_min = 1e30;
+        double d0[2][8], d1[2][8];
+        for (int l = 0; l < 2; l++) for (int b = 0; b < 8; b++) d0[l][b] = d1[l][b] = 1e30;
+        C2 best_s[2] = { pts[0], pts[0] };
+        for (int i0 = 0; i0 < np; i0++) {
+            for (int i1 = 0; i1 < np; i1++) {
+                double dist = 0.0;
+                for (int r = 0; r < nr; r++) {
+                    C2 pred = c2add(c2mul(Hw[r][0], pts[i0]), c2mul(Hw[r][1], pts[i1]));
+                    dist += c2abs2(c2sub(yw[r], pred));
+                }
+                if (dist < d_min) { d_min = dist; best_s[0] = pts[i0]; best_s[1] = pts[i1]; }
+                int pk0 = pbits[i0], pk1 = pbits[i1];
+                for (int b = 0; b < qm; b++) {
+                    if ((pk0 >> b) & 1) { if (dist < d1[0][b]) d1[0][b] = dist; }
+                    else                { if (dist < d0[0][b]) d0[0][b] = dist; }
+                    if ((pk1 >> b) & 1) { if (dist < d1[1][b]) d1[1][b] = dist; }
+                    else                { if (dist < d0[1][b]) d0[1][b] = dist; }
+                }
+            }
+        }
+        for (int l = 0; l < 2; l++) {
+            if (s_hat_out) s_hat_out[l] = best_s[l];
+            for (int b = 0; b < qm; b++) {
+                double llr = clampd(d1[l][b] - d0[l][b], -16.0, 16.0);
+                llr_out[l * qm + b] = cfg->quantize_s8_3 ? quant_s8_3(llr) : (float)llr;
+            }
+        }
+        return;
+    }
+
+    /* 若非 RML/MLD，直接输出 ZF / MMSE-LLR */
+    if (cfg->algo != MIMO_ALG_RML && cfg->algo != MIMO_ALG_MLD) {
         for (int i = 0; i < nt; i++) {
             int orig = perm[i];
             if (s_hat_out) s_hat_out[orig] = c2scale(s_mmse[i], 1.0 / alpha[i]);

@@ -104,6 +104,12 @@ void pdcch_polar_bit_roles(int N, int E, int K, PolarRmMode mode,
                            const float *llr_n, const uint8_t *rebuild_bits,
                            uint8_t *roles_out);
 
+
+/* 10. Polar CA-SCL (CRC24C-Aided Successive Cancellation List, L <= 8) 译码器 */
+void pdcch_polar_cascl_decode(const float *llr_n, int N, int E, int K, PolarRmMode mode,
+                              int list_size, uint16_t rnti,
+                              uint8_t *k_hat_out, uint8_t *rebuild_code_n);
+
 #ifdef __cplusplus
 }
 #endif

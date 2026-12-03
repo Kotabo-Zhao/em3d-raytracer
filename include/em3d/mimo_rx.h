@@ -13,9 +13,11 @@ extern "C" {
 #define MIMO_MAX_LAYERS 4
 
 typedef enum {
-    MIMO_ALG_ZF   = 0,  /* 线性迫零 (教学对比基线) */
-    MIMO_ALG_MMSE = 1,  /* 增广 QRD 线性 MMSE + 无偏折叠 LLR */
-    MIMO_ALG_RML  = 2   /* 融合基带 化简最大似然树搜索 (SD-LLR + SIC-LLR) */
+    MIMO_ALG_ZF       = 0,  /* 线性迫零 (教学对比基线) */
+    MIMO_ALG_MMSE     = 1,  /* 增广 QRD 线性 MMSE + 无偏折叠 LLR */
+    MIMO_ALG_RML      = 2,  /* 融合基带 化简最大似然树搜索 (SD-LLR + SIC-LLR) */
+    MIMO_ALG_MMSE_SIC = 3,  /* V-BLAST 串行干扰抵消 (MMSE-SIC) */
+    MIMO_ALG_MLD      = 4   /* 精确穷举最大似然检测 (Max-Log-MAP MLD) */
 } MimoAlgo;
 
 typedef struct {

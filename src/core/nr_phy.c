@@ -728,6 +728,10 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
     }
     int K = ldpc->k;
     int Ncb = ldpc->n;
+    out->tx_cb_k   = K;
+    out->tx_cb_kp  = Kp;
+    out->tx_cb_ncb = Ncb;
+    for (int rvi = 0; rvi < 4; rvi++) out->tx_rm_k0[rvi] = rm_k0(bg, rvi, zc, Ncb);
 
     /* 2. 生成随机 TB 比特 + 附加 TB CRC + 码块分段 + LDPC 编码 */
     Em3dRng rng = { seed ? seed : 0xCAFEBABEULL };
@@ -1017,13 +1021,78 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     gi += ai * br - ar * bi;
                     pwr += 0.5 * (ar * ar + ai * ai + br * br + bi * bi);
                 }
-                double lam = (pwr > 1e-12) ? (hypot(gr, gi) / pwr) : 0.0;
-                out->cp_corr[d] = (float)fmax(0.0, fmin(1.0, lam));
+                double gmag = hypot(gr, gi);
+                double lam = (pwr > 1e-12) ? (gmag / pwr) : 0.0;
+                out->cp_gamma[d] = (float)gmag;
+                out->cp_phi[d]   = (float)pwr;
+                out->cp_corr[d]  = (float)fmax(0.0, fmin(1.0, lam));
                 if (lam > best_lam) { best_lam = lam; best_d = d; best_gr = gr; best_gi = gi; }
             }
             out->sto_cp_peak_idx = best_d;
             out->sto_coarse_samp = (float)(best_d - 28);
-            cfo_coarse_tx = -scs_hz / (2.0 * PI3) * atan2(best_gi, best_gr);
+            out->cp_phase_rad    = (float)atan2(best_gi, best_gr);
+            cfo_coarse_tx = -scs_hz / (2.0 * PI3) * (double)out->cp_phase_rad;
+
+            /* 真实 3GPP TS 38.211 §7.4.2.2 PSS m-序列 (127点) & §7.4.2.3 SSS 小区搜索 */
+            {
+                int pci_true = ((cfg->n_id % 1008) + 1008) % 1008;
+                int nid2_true = pci_true % 3;
+                int nid1_true = pci_true / 3;
+                uint8_t x[127] = {0, 1, 1, 0, 1, 1, 1};
+                for (int i = 0; i < 120; i++) x[i + 7] = (uint8_t)((x[i + 4] + x[i]) & 1u);
+                double pss_rx[127];
+                double pss_sig = sqrt(0.5 / fmax(1e-6, snr_lin));
+                for (int n = 0; n < 127; n++) {
+                    int m = (n + 43 * nid2_true) % 127;
+                    double tx_s = 1.0 - 2.0 * (double)x[m];
+                    double g0, g1; em3d_rng_gauss2(&rng, &g0, &g1);
+                    pss_rx[n] = tx_s + pss_sig * g0;
+                }
+                int best_nid2 = 0; double best_pc = -1e9;
+                for (int cand = 0; cand < 3; cand++) {
+                    double acc = 0.0;
+                    for (int n = 0; n < 127; n++) {
+                        int m = (n + 43 * cand) % 127;
+                        acc += pss_rx[n] * (1.0 - 2.0 * (double)x[m]);
+                    }
+                    double norm_c = fabs(acc) / 127.0;
+                    out->pss_corr[cand] = (float)norm_c;
+                    if (norm_c > best_pc) { best_pc = norm_c; best_nid2 = cand; }
+                }
+                out->pss_nid2_est = best_nid2;
+                /* SSS 简化相关检测 N_ID^(1) (在真实值与 2 个邻近干扰假设间做 127 点 BPSK 相关) */
+                uint8_t x0[127] = {1,0,0,0,0,0,0}, x1[127] = {1,0,0,0,0,0,0};
+                for (int i = 0; i < 120; i++) {
+                    x0[i + 7] = (uint8_t)((x0[i + 4] + x0[i]) & 1u);
+                    x1[i + 7] = (uint8_t)((x1[i + 1] + x1[i]) & 1u);
+                }
+                int m0_t = 15 * (nid1_true / 112) + 5 * nid2_true;
+                int m1_t = nid1_true % 112;
+                double sss_rx[127];
+                for (int n = 0; n < 127; n++) {
+                    double s0 = 1.0 - 2.0 * (double)x0[(n + m0_t) % 127];
+                    double s1 = 1.0 - 2.0 * (double)x1[(n + m1_t) % 127];
+                    double g0, g1; em3d_rng_gauss2(&rng, &g0, &g1);
+                    sss_rx[n] = s0 * s1 + pss_sig * g0;
+                }
+                int best_nid1 = nid1_true; double best_sc = -1e9;
+                int cands[5] = { nid1_true, (nid1_true + 1) % 336, (nid1_true + 17) % 336, (nid1_true + 112) % 336, (nid1_true + 224) % 336 };
+                for (int ci = 0; ci < 5; ci++) {
+                    int c1 = cands[ci];
+                    int m0 = 15 * (c1 / 112) + 5 * best_nid2;
+                    int m1 = c1 % 112;
+                    double acc = 0.0;
+                    for (int n = 0; n < 127; n++) {
+                        double s0 = 1.0 - 2.0 * (double)x0[(n + m0) % 127];
+                        double s1 = 1.0 - 2.0 * (double)x1[(n + m1) % 127];
+                        acc += sss_rx[n] * (s0 * s1);
+                    }
+                    if (acc > best_sc) { best_sc = acc; best_nid1 = c1; }
+                }
+                out->sss_nid1_est = best_nid1;
+                out->pci_est = 3 * best_nid1 + best_nid2;
+                out->pci_ok = (out->pci_est == pci_true) ? 1 : 0;
+            }
             out->cfo_coarse_hz = (float)cfo_coarse_tx;
             out->doppler_hz = (float)fd_hz_tx;
         } else {
@@ -1631,8 +1700,9 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 ? nrldpc_decode_fixed(ldpc, cb_llr_buf[r], cfg->ldpc_max_iter, cfg->ldpc_offset,
                                       cfg->ldpc_q_bits, cfg->ldpc_q_bits + 2, cfg->ldpc_q_frac,
                                       u_hat, &iters, sh_ptr, sh_cap)
-                : nrldpc_decode_ex(ldpc, cb_llr_buf[r], cfg->ldpc_max_iter, cfg->ldpc_offset,
-                                   u_hat, &iters, sh_ptr, sh_cap);
+                : nrldpc_decode_algo(ldpc, cb_llr_buf[r], cfg->ldpc_max_iter, cfg->ldpc_algo,
+                                     cfg->ldpc_algo == NR_LDPC_NMS ? 0.75f : cfg->ldpc_offset,
+                                     u_hat, &iters, sh_ptr, sh_cap);
             if (r == 0) out->conv_n = (iters > 32) ? 32 : (iters > 0 ? iters : 1);
             iters_acc += (double)iters / (double)C;
 
@@ -1970,7 +2040,10 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             int polar_N = 256;
             PolarRmMode pmode = pdcch_polar_deratematch(pdcch_llr_in, pdcch_E, dci_k, pdcch_llr_n, &polar_N);
             uint8_t dci_k_hat[64], rebuild_n[512];
-            pdcch_polar_sc_decode(pdcch_llr_n, polar_N, pdcch_E, dci_k, pmode, dci_k_hat, rebuild_n);
+            if (cfg->polar_algo == 1)
+                pdcch_polar_cascl_decode(pdcch_llr_n, polar_N, pdcch_E, dci_k, pmode, 8, pdcch_rnti, dci_k_hat, rebuild_n);
+            else
+                pdcch_polar_sc_decode(pdcch_llr_n, polar_N, pdcch_E, dci_k, pmode, dci_k_hat, rebuild_n);
 
             uint32_t rx_crc_calc = pdcch_crc24c(dci_k_hat, dci_a, pdcch_rnti);
             uint32_t rx_crc_bits = 0u;

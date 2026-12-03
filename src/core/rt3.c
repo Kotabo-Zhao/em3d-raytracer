@@ -874,6 +874,60 @@ static int diff_collect(const Rt3 *r, V3 rx, const DiffEdge *edges, int ne, Path
             }
         }
     }
+    /* 若 max_diff >= 2 且单刃未覆盖或存在多楼连续遮挡, 执行 Deygout 双刃级联绕射 (TX -> E1 -> E2 -> RX) */
+    int eff_md = (r->cfg.max_diff > 0) ? r->cfg.max_diff : (r->cfg.diffraction ? 1 : 0);
+    if (eff_md >= 2 && nb < DIFF_MAXPATH && ne >= 2 && nh >= 2) {
+        /* 寻找两个不同建筑上的主导屋顶费马点 E1, E2 组成双刃级联路径 */
+        V3 top_e[2] = {{0,0,0},{0,0,0}}; int top_bld[2] = { -1, -1 }; double top_v[2] = { -1e9, -1e9 };
+        for (int i = 0; i < ne; i++) {
+            const DiffEdge *e = &edges[i];
+            if (e->vert || e->len < 1.0) continue;
+            double d1, d2;
+            V3 E = diff_fermat(tx, rx, e, &d1, &d2);
+            if (E.z < 1.5f || d1 < 1.0 || d2 < 1.0) continue;
+            V3 w = sb(E, tx);
+            double pr = dt(w, uL);
+            if (pr <= 1.0 || pr >= dLOS - 1.0) continue;
+            V3 perp = sb(w, ml(uL, (float)pr));
+            double h = ln(perp);
+            double v = h * sqrt(2.0 * (d1 + d2) / (r->lambda * d1 * d2));
+            if (v > top_v[0]) {
+                if (e->bld != top_bld[0]) { top_v[1] = top_v[0]; top_e[1] = top_e[0]; top_bld[1] = top_bld[0]; }
+                top_v[0] = v; top_e[0] = E; top_bld[0] = e->bld;
+            } else if (v > top_v[1] && e->bld != top_bld[0]) {
+                top_v[1] = v; top_e[1] = E; top_bld[1] = e->bld;
+            }
+        }
+        if (top_bld[0] >= 0 && top_bld[1] >= 0) {
+            /* 按沿 TX->RX 投影顺序排列 E1, E2 */
+            V3 E1 = top_e[0], E2 = top_e[1];
+            if (dt(sb(E2, tx), uL) < dt(sb(E1, tx), uL)) { V3 tmp = E1; E1 = E2; E2 = tmp; }
+            double d_a = ln(sb(E1, tx)), d_b = ln(sb(E2, E1)), d_c = ln(sb(rx, E2));
+            if (d_a > 0.5 && d_b > 0.5 && d_c > 0.5) {
+                double L = d_a + d_b + d_c;
+                double v1 = fmax(0.0, top_v[0]), v2 = fmax(0.0, top_v[1]) * 0.72;
+                double vv1 = v1 - 0.1, vv2 = v2 - 0.1;
+                double J1 = (v1 > -0.78) ? (6.9 + 20.0 * log10(sqrt(vv1 * vv1 + 1.0) + vv1)) : 0.0;
+                double J2 = (v2 > -0.78) ? (6.9 + 20.0 * log10(sqrt(vv2 * vv2 + 1.0) + vv2)) : 0.0;
+                double fspl = 20.0 * log10(4.0 * PI3 * L / r->lambda);
+                PathRec drec; memset(&drec, 0, sizeof(drec));
+                drec.delay_ns = L / C0 * 1e9;
+                drec.amp_db   = -(fspl + J1 + J2);
+                double phs = fmod(-r->k0 * L, 2.0 * PI3);
+                if (phs > PI3) phs -= 2.0 * PI3;
+                if (phs < -PI3) phs += 2.0 * PI3;
+                drec.phase_rad = phs;
+                V3 aoa = nm(sb(rx, E2));
+                drec.aoa_az = atan2f(aoa.y, aoa.x);
+                drec.aoa_el = asinf(clampf(aoa.z, -1.0f, 1.0f));
+                drec.ndiff = 2; drec.npts = 4;
+                drec.pts[0] = tx; drec.pts[1] = E1; drec.pts[2] = E2; drec.pts[3] = rx;
+                best[nb].pw = pow(10.0, drec.amp_db / 10.0);
+                best[nb].rec = drec;
+                nb++;
+            }
+        }
+    }
     for (int k = 0; k < nb; k++) out[k] = best[k].rec;
     return nb;
 }

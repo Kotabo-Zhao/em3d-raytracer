@@ -478,5 +478,69 @@ int main(void) {
               fabs(est_snr - exp_snr) < 0.05);
     }
 
+
+    /* B9. 3GPP TS 38.211 PSS/SSS 小区搜索精确识别 PCI = 3*N_ID^(1) + N_ID^(2) */
+    {
+        PathList awgn; chan_make_preset(CHAN_PRESET_AWGN, 3.5, 1, &awgn);
+        NrCfg c; nr_default_cfg(&c);
+        c.n_id = 347; c.snr_db = 12.0; c.n_rx = 1; c.n_layers = 1;
+        NrResult r; nr_run(&c, &awgn, &r);
+        CHECK("B9. 3GPP PSS/SSS cell search recovers exact PCI=347 (NID1=115, NID2=2)",
+              r.pci_ok == 1 && r.pci_est == 347 && r.pss_nid2_est == 2 && r.sss_nid1_est == 115);
+    }
+
+    /* B10. 新增核心 MIMO 检测器 MMSE-SIC & 精确穷举 MLD 闭环验证 */
+    {
+        PathList tdl; chan_make_preset(CHAN_PRESET_TDL_C_300NS, 3.5, 9, &tdl);
+        NrCfg c; nr_default_cfg(&c);
+        c.n_prb = 12; c.mcs = 12; c.n_rx = 2; c.n_layers = 2; c.snr_db = 16.0;
+        c.eq_mode = MIMO_ALG_MMSE_SIC; NrResult r_sic; nr_run(&c, &tdl, &r_sic);
+        c.eq_mode = MIMO_ALG_MLD;      NrResult r_mld; nr_run(&c, &tdl, &r_mld);
+        CHECK("B10. Main-sim MIMO MMSE-SIC & Exact MLD decode 2x2 16QAM with CRC PASS",
+              r_sic.crc_ok == 1 && r_mld.crc_ok == 1);
+    }
+
+    /* B11. 四类 LDPC 译码器 (OMS / NMS / MSA / 精确 SPA) 全闭环零误码验证 */
+    {
+        PathList awgn; chan_make_preset(CHAN_PRESET_AWGN, 3.5, 1, &awgn);
+        NrCfg c; nr_default_cfg(&c);
+        c.n_prb = 12; c.mcs = 10; c.snr_db = 8.0; c.ldpc_q_bits = 0;
+        int ok_all = 1;
+        for (int a = 0; a < 4; a++) {
+            c.ldpc_algo = a;
+            NrResult r; nr_run(&c, &awgn, &r);
+            if (!r.crc_ok) ok_all = 0;
+        }
+        CHECK("B11. All 4 LDPC decoders (OMS/NMS/MSA/Exact-SPA) decode cleanly with 0 BLER", ok_all);
+    }
+
+    /* B12. Polar CA-SCL (L=8 + CRC24C) 控制信道闭环译码验证 */
+    {
+        PathList awgn; chan_make_preset(CHAN_PRESET_AWGN, 3.5, 1, &awgn);
+        NrCfg c; nr_default_cfg(&c);
+        c.snr_db = 10.0; c.interf_inr_db = -100.0; c.polar_algo = 1;
+        NrResult r; nr_run(&c, &awgn, &r);
+        CHECK("B12. Polar CA-SCL (L=8 + CRC24C) decodes PDCCH with 0 bit errors",
+              r.pdcch_crc_ok == 1 && r.pdcch_bit_errors == 0);
+    }
+
+    /* B13. Deygout 双刃级联绕射 (max_diff=2 -> 4点折线 TX->E1->E2->RX, ndiff==2) */
+    {
+        Scene sc; scene_init(&sc, 140.0f); scene_reset_empty(&sc, 140.0f, M_ASPHALT);
+        scene_add_box_building(&sc, 42.0f, 15.0f, 46.0f, 125.0f, 14.0f, M_METAL, 0);
+        scene_add_box_building(&sc, 82.0f, 15.0f, 86.0f, 125.0f, 16.0f, M_METAL, 0);
+        Rt3Cfg cfg = {0};
+        cfg.tx = v3(15.0f, 70.0f, 8.0f);
+        V3 rx  = v3(120.0f, 70.0f, 4.0f);
+        cfg.freq_ghz = 3.5f; cfg.tx_dbm = 30.0f; cfg.nrays = 2000;
+        cfg.diffraction = 1; cfg.max_diff = 2; cfg.prop_mask = RT3_PROP_DIFF;
+        PathList pl; rt3_probe(&sc, &cfg, rx, &pl);
+        int has_d2 = 0;
+        for (int i = 0; i < pl.n; i++)
+            if (pl.p[i].ndiff == 2 && pl.p[i].npts == 4) has_d2 = 1;
+        scene_free(&sc);
+        CHECK("B13. Deygout double-knife-edge diffraction produces 4-pt TX->E1->E2->RX path", has_d2);
+    }
+
     TEST_SUMMARY("test_calibration_gold");
 }

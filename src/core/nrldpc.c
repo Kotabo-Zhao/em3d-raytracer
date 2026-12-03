@@ -480,3 +480,97 @@ int nrldpc_decode_fixed(NrLdpc *g, const float *llr, int max_iter, float offset,
     free(app); free(c2v); free(hard); free(synd);
     return ok;
 }
+
+int nrldpc_decode_algo(NrLdpc *g, const float *llr, int max_iter, int algo, float param,
+                       unsigned char *out, int *iters_out,
+                       int *synd_hist, int synd_cap) {
+    if (algo == NR_LDPC_OMS)
+        return nrldpc_decode_ex(g, llr, max_iter, param > 0.0f ? param : 0.5f, out, iters_out, synd_hist, synd_cap);
+    if (algo == NR_LDPC_MSA)
+        return nrldpc_decode_ex(g, llr, max_iter, 0.0f, out, iters_out, synd_hist, synd_cap);
+    if (!g || !llr) return 0;
+
+    int zc = g->zc, nv = g->nb * zc, ne = g->nedge * zc;
+    float *app = (float *)malloc((size_t)nv * sizeof(float));
+    float *msg = (float *)calloc((size_t)ne, sizeof(float));
+    unsigned char *hard = (unsigned char *)malloc((size_t)nv);
+    unsigned char *synd = (unsigned char *)malloc((size_t)g->mb * (size_t)zc);
+    if (!app || !msg || !hard || !synd) {
+        free(app); free(msg); free(hard); free(synd); return 0;
+    }
+    for (int v = 0; v < 2 * zc; v++) app[v] = 0.0f;
+    for (int v = 2 * zc; v < nv; v++) app[v] = llr[v - 2 * zc];
+    if (max_iter < 1) max_iter = 1;
+    float nms_alpha = (param > 0.1f && param <= 1.0f) ? param : 0.75f;
+
+    int ok = 0, used = 0;
+    for (int it = 0; it < max_iter && !ok; it++) {
+        for (int r = 0; r < g->mb; r++) {
+            int e0 = g->row_off[r], e1 = g->row_off[r + 1];
+            int deg = e1 - e0;
+            if (deg <= 0) continue;
+            for (int a = 0; a < zc; a++) {
+                if (algo == NR_LDPC_SPA) {
+                    /* 精确和积 SPA: L_c2v = 2 * atanh( prod_{j!=i} tanh(q_j / 2) ) */
+                    double tvals[32];
+                    double prod_all = 1.0;
+                    int zero_cnt = 0;
+                    for (int k = 0; k < deg && k < 32; k++) {
+                        int b = e0 + k, e = b * zc + a;
+                        int v = var_of(g, g->ec[b], g->es[b], a);
+                        double q = (double)(app[v] - msg[e]);
+                        if (q > 18.0) q = 18.0; else if (q < -18.0) q = -18.0;
+                        double th = tanh(0.5 * q);
+                        tvals[k] = th;
+                        if (fabs(th) < 1e-12) zero_cnt++;
+                        else prod_all *= th;
+                    }
+                    for (int k = 0; k < deg && k < 32; k++) {
+                        int b = e0 + k, e = b * zc + a;
+                        int v = var_of(g, g->ec[b], g->es[b], a);
+                        double p = 0.0;
+                        if (zero_cnt == 0) p = prod_all / tvals[k];
+                        else if (zero_cnt == 1 && fabs(tvals[k]) < 1e-12) p = prod_all;
+                        if (p > 0.9999999) p = 0.9999999; else if (p < -0.9999999) p = -0.9999999;
+                        float ns = (float)(2.0 * atanh(p));
+                        app[v] += ns - msg[e];
+                        msg[e] = ns;
+                    }
+                } else {
+                    /* 分层 Normalized Min-Sum (NMS) */
+                    float min1 = INFINITY, min2 = INFINITY;
+                    int nmin1 = 0, sgn = 0;
+                    for (int b = e0; b < e1; b++) {
+                        int e = b * zc + a, v = var_of(g, g->ec[b], g->es[b], a);
+                        float q = app[v] - msg[e], aq = fabsf(q);
+                        if (q < 0.0f) sgn ^= 1;
+                        if (aq < min1) { min2 = min1; min1 = aq; nmin1 = 1; }
+                        else if (aq == min1) nmin1++;
+                        else if (aq < min2) min2 = aq;
+                    }
+                    for (int b = e0; b < e1; b++) {
+                        int e = b * zc + a, v = var_of(g, g->ec[b], g->es[b], a);
+                        float q = app[v] - msg[e];
+                        float mag = (fabsf(q) == min1 && nmin1 == 1) ? min2 : min1;
+                        if (!isfinite(mag)) mag = 0.0f;
+                        mag *= nms_alpha;
+                        int sb = sgn ^ ((q < 0.0f) ? 1 : 0);
+                        float ns = sb ? -mag : mag;
+                        app[v] += ns - msg[e];
+                        msg[e] = ns;
+                    }
+                }
+            }
+        }
+        for (int v = 0; v < nv; v++) hard[v] = (app[v] < 0.0f) ? 1 : 0;
+        nrldpc_syndrome(g, hard, synd);
+        ok = 1; int wsum = 0;
+        for (int i = 0; i < g->mb * zc; i++) if (synd[i]) { ok = 0; wsum++; }
+        used = it + 1;
+        if (synd_hist && it < synd_cap) synd_hist[it] = wsum;
+    }
+    if (iters_out) *iters_out = used;
+    if (out) memcpy(out, hard, (size_t)nv);
+    free(app); free(msg); free(hard); free(synd);
+    return ok;
+}

@@ -1453,7 +1453,7 @@ static void draw_studio_ui() {
             }
             bool t0 = g_nrcfg.remove_tau0 != 0;
             if (ImGui::Checkbox("首径同步 (remove_tau0)", &t0)) { g_nrcfg.remove_tau0 = t0 ? 1 : 0; rebuild_cfr(); nr_chg = true; }
-            const char *mimos[4] = { "1×1 SISO (单发单收)", "2×2 MIMO (双流)", "4×2 MIMO (4收2流)", "4×4 MIMO (4收4流 CDM4)" };
+            const char *mimos[4] = { "1×1 SISO (单发单收)", "2×2 MIMO (双流)", "4×2 MIMO (4收2流)", "4×4 MIMO (4收4流 Type1双CDM)" };
             int mimo_idx = (g_nrcfg.n_rx == 4 && g_nrcfg.n_layers == 4) ? 3
                          : ((g_nrcfg.n_rx == 4) ? 2
                          : ((g_nrcfg.n_rx == 2 && g_nrcfg.n_layers == 2) ? 1 : 0));

@@ -132,6 +132,11 @@ typedef struct {
     float  llr_raw[16];        /* 均衡输出软 LLR (解扰前) */
     float  llr_descr[16];      /* Gold 解扰后送入 HARQ/LDPC 的软 LLR */
     uint8_t hard_bits[16];     /* 解扰后硬判决比特 (比对 tx_coded_bits) */
+    /* 完整 4x4 MIMO 扩展探针 (供 4x2 / 4x4 教学公式与单子载波审计使用) */
+    float  h_est4_re[16], h_est4_im[16];   /* row-major [r*4 + l] */
+    float  rn4_re[16],    rn4_im[16];      /* 4x4 噪声协方差 R_nn */
+    float  chol4_re[16],  chol4_im[16];    /* 4x4 Cholesky 下三角 L */
+    float  s_hat4_re[4],  s_hat4_im[4];    /* 4 层均衡输出符号 */
 } NrScProbe;
 
 typedef struct {
@@ -226,6 +231,7 @@ typedef struct {
     NrScProbe sc_probe;            /* 指定子载波 k 的全链路逐级算子追踪 */
     /* 教学增强遥测: 奇异值 / 逐RB块浮点 / Polar比特图 / HARQ逐次LLR能量 */
     float  singular_s1, singular_s2;
+    float  singular_s[4];          /* 真实 1..4 阶 Jacobi SVD 奇异值 σ1 >= σ2 >= σ3 >= σ4 */
     int    ctp_rb_shift_r[24];
     int    ctp_rb_exp_hw[24];
     uint8_t polar_bit_role[256];   /* 0=冻结 1=信息 2=打孔/缩短 3=FA错位 */

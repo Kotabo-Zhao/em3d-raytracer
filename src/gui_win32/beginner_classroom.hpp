@@ -542,9 +542,9 @@ static const TeachInsight g_teach_insights[10] = {
       "CFO 引起的相位旋转 Δφ = 2π·Δf·Δt，双 DM-RS 间隔 9 个符号（远大于单符号 FFT 时长），同样的相位测量噪声除以更大的 Δt，频率估计方差显著降低。" },
     { "RAWCE 解扰像拿标准密码本还原导频色卡；FD-CDM2/CDM4 像用 [+1,+1]/[+1,-1]（或 4阶 Walsh 码）让多路天线叠在同一组 RE 上，收端靠加减蝶形瞬间拆分且单端口功率翻倍！",
       "芯片实坑：在 2 层 FD-CDM2（或 4 层 FD-CDM4）中同组导频解扩后值相同，若直接按步长 1 做二阶差分估噪，会把噪声方差低估 3~4 倍！必须按 CDM 步长采样并乘 n_lay 补偿。",
-      "5G NR 中，4×4 MIMO 使用 FD-CDM4 Walsh-Hadamard 码分正交导频分离 4 个端口的核心前提是？",
-      { "A. 连续 4 个导频子载波上的信道近似平坦（需先完成粗 STO 去旋转）", "B. 必须关闭 CP 循环前缀", "C. 只能用于 QPSK" }, 0,
-      "FD-CDM2/CDM4 依靠相邻 2 或 4 个导频上信道响应近似相等来让正交码相互抵消；若存在未补偿的大 STO 相位斜坡，正交性被破坏会产生严重层间导频泄漏。" },
+      "5G NR TS 38.211 Type 1 DM-RS 如何正交复用 4×4 MIMO 的 4 个天线端口 (Port 1000~1003)？",
+      { "A. 分为 CDM Group 0 (偶数 SC) 与 Group 1 (奇数 SC) 频分正交，每组内做 2 点 FD-CDM2", "B. 必须关闭 CP 循环前缀", "C. 只能用于 QPSK" }, 0,
+      "TS 38.211 §7.4.1.1.2 规定 Type 1 单符号最多支持 4 端口：CDM0 (偶SC) 承载 P1000/1001，CDM1 (奇SC) 承载 P1002/1003，每组仅跨 2 个相邻偶/奇子载波做 FD-CDM2，极大降低了频率选择性泄漏！" },
     { "LS 估计像用粗糙渔网直接捞信号（连噪声一起捞）；2D Wiener/LMMSE 像懂多径与多普勒规律的专家，结合信道相关矩阵和噪声大小平滑还原真实时频信道面。",
       "芯片实坑：LMMSE 权重依赖信道延迟扩展 τ_rms 与 SNR；若严重低估 τ_rms（滤波器过窄），高速大时延多径边缘会出现不可逆的估计失真平台。",
       "在多径时延扩展较大的 TDL-C (300ns) 信道下，哪种信道估计算法的 NMSE 精度最高？",
@@ -882,12 +882,16 @@ static void draw_beginner_classroom_view() {
             if (g_quest_idx == 3)
                 ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f),
                     is_lte_r ? "⚡ 当前为 %d×%d 4收模式: LTE 4Tx 在 l=1,8 追加 Port 2/3 CRS，频分+DTX正交分离全部 4 端口。"
-                             : "⚡ 当前为 %d×%d 4收模式: 5G NR 启用 4点 Walsh-Hadamard FD-CDM4 正交解扩 (W0..W3)，4 路导频功率+6dB！",
+                             : "⚡ 当前为 %d×%d 4收模式: 5G NR 按 TS 38.211 §7.4.1.1.2 启用 Type 1 双 CDM 组 (CDM0 偶SC: P1000/1001 + CDM1 奇SC: P1002/1003)，组内各做 FD-CDM2！",
                     g_nrcfg.n_rx, g_nrcfg.n_layers);
-            else if (g_quest_idx == 5)
+            else if (g_quest_idx == 5) {
+                const NrScProbe &sp4 = g_nr.sc_probe;
                 ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f),
-                    "⚡ 当前为 %d×%d 4收模式: 空间协方差矩阵升维至 R_nn ∈ C^{4×4}，4×4 Cholesky L^-1 拥有 3 个空间自由度，可同时零陷最多 3 路定向干扰！",
-                    g_nrcfg.n_rx, g_nrcfg.n_layers);
+                    "⚡ 当前为 %d×%d 4收模式: R_nn ∈ C^{4×4} (diag=[%.3f, %.3f, %.3f, %.3f])，4×4 Cholesky L diag=[%.3f, %.3f, %.3f, %.3f]，可同时零陷 3 路干扰！",
+                    g_nrcfg.n_rx, g_nrcfg.n_layers,
+                    sp4.rn4_re[0], sp4.rn4_re[5], sp4.rn4_re[10], sp4.rn4_re[15],
+                    sp4.chol4_re[0], sp4.chol4_re[5], sp4.chol4_re[10], sp4.chol4_re[15]);
+            }
             else if (g_quest_idx == 6)
                 ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f),
                     g_nrcfg.n_layers == 4
@@ -895,8 +899,10 @@ static void draw_beginner_classroom_view() {
                     : "⚡ 当前为 4×2 MIMO (4收2流): 4 根接收天线解调 2 路数据流 (H_w ∈ C^{4×2})，具备 2 阶额外接收分集与极强抗干扰余量！");
             else
                 ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f),
-                    "⚡ 当前为 %d×%d 4收模式: 信道奇异值展开为 σ1 ≥ σ2 ≥ σ3 ≥ σ4，支持最高 Rank-%d RI 反馈与 4Tx 16 阶码本。",
-                    g_nrcfg.n_rx, g_nrcfg.n_layers, g_nrcfg.n_layers);
+                    "⚡ 当前为 %d×%d 4收模式: 实测 Jacobi SVD σ=[%.2f, %.2f, %.2f, %.2f] | κ=%.1f | 3GPP 推荐秩 RI=%d。",
+                    g_nrcfg.n_rx, g_nrcfg.n_layers,
+                    g_nr.singular_s[0], g_nr.singular_s[1], g_nr.singular_s[2], g_nr.singular_s[3],
+                    g_nr.mimo_cond_num, g_nr.csi_ri);
             ImGui::EndChild();
             ImGui::PopStyleColor();
         }

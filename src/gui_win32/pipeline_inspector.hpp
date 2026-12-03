@@ -1,6 +1,5 @@
-/* pipeline_inspector.hpp — 融合进「② 10关原理推导」的阶段感知 14×N 资源网格标注 + 5G NR / 4G LTE 双制式全算法 60FPS 动画模块
- * 设计原则: 物理与共性算法(3D射线、2D插值框架、Cholesky白化、QR/RML、CSI波束扫描)复用参数化组件;
- *          制式本质差异算法(LTE Type-1帧/Turbo子块交织、63点ZC-PSS、CRS菱形打孔、TM2/TM3/TM4、Turbo双BCJR+QPP、TBCC环绕维特比)单独独立实现。
+/* pipeline_inspector.hpp — 融合进「② 10关原理推导」的 3GPP 精确 RE 级 (14符号×24子载波=2PRB) 资源网格 + 5G NR / 4G LTE & 1×1/2×2/4×2/4×4 全算法 60FPS 动画模块
+ * 严格遵循 3GPP TS 38.211 (NR Type 1 CDM0/CDM1、CORESET DM-RS、4符号 SSB) 与 TS 36.211 (LTE l=0 混合控制+CRS、l=4/7/11 2/12 CRS、4Tx l=1/8、SF0 SSS/PSS 避让 DC)
  */
 #ifndef EM3D_PIPELINE_INSPECTOR_HPP
 #define EM3D_PIPELINE_INSPECTOR_HPP
@@ -25,35 +24,37 @@ static void pi_draw_pulse(ImDrawList *dl, ImVec2 a, ImVec2 b, float u, ImU32 col
     dl->AddCircleFilled(p, S(3.8f), col);
 }
 
-/* ==================== 阶段感知 14 符号 × N PRB 交互资源网格 (NR/LTE 双制式自适应标注) ==================== */
+/* ==================== 3GPP 精确 RE 级资源网格 (14 OFDM 符号 × 24 子载波 = 2 PRB 精确展开) ==================== */
 static void draw_stage_re_grid_annotated(int q) {
     static const char *stage_res_title_nr[10] = {
-        "5G NR 网格 [第1关 发端]: 蓝=PDSCH | 黄=DM-RS(l=2,11) | 紫=PDCCH | 白闪=当前发射符号",
-        "5G NR 网格 [第2关 3D信道]: 按各RB实测|H(f)|着色 | 脉冲青框=当前追踪子载波所在RB",
-        "5G NR 网格 [第3关 同步]: 绿框=SSB(127点m-PSS/SSS)中心RB | 黄框=双DM-RS(l=2,11)细同步",
-        "5G NR 网格 [第4关 RAWCE]: 黄框=全带DM-RS导频 | 亮青框=当前RB配对FD-CDM2/4解扩导频",
-        "5G NR 网格 [第5关 2D CE]: 黄框=DM-RS(l=2,11)导频窗 | 绿框=2D插值目标RE (含插值连线)",
-        "5G NR 网格 [第6关 NE白化]: 黄=DM-RS残差提取 | 红框=检出色噪干扰RB | 青=洁净宽带RB",
-        "5G NR 网格 [第7关 MIMO]: 蓝=参与MIMO均衡PDSCH RE | 亮青框=当前白化检测子载波RB",
-        "5G NR 网格 [第8关 LDPC]: 亮绿=参与解扰/QC-LDPC译码PDSCH RE | 脉冲框=当前审计RE",
-        "5G NR 网格 [第9关 HARQ/Polar]: 紫框=PDCCH(l=0,1) Polar盲检RE | 青=HARQ-IR软合并PDSCH",
-        "5G NR 网格 [第10关 闭环CSI]: 全带宽扫频高亮=参与SVD/Type I PMI/CQI宽带测量的PRB"
+        "3GPP TS 38.211 RE网格 [第1关 发端]: 紫=PDCCH+DM-RS(k=1,5,9) | 黄/橙=Type1 DM-RS(CDM0偶/CDM1奇) | 蓝=PDSCH",
+        "3GPP TS 38.211 RE网格 [第2关 3D信道]: 按子载波实测 |H(f_k)| 着色 | 亮青框=当前追踪子载波",
+        "3GPP TS 38.211 RE网格 [第3关 SSB]: 精确4符号SSB (l=4:PSS | l=5:PBCH | l=6:PBCH+SSS+PBCH | l=7:PBCH)",
+        "3GPP TS 38.211 RE网格 [第4关 RAWCE]: 黄=CDM0(偶SC,P1000/1001) | 4层橙=CDM1(奇SC,P1002/1003) 组内FD-CDM2",
+        "3GPP TS 38.211 RE网格 [第5关 2D CE]: 脉冲黄框=l=2,11 参算DM-RS | 绿框=2D插值目标RE (含插值流光)",
+        "3GPP TS 38.211 RE网格 [第6关 NE白化]: 黄=DM-RS残差提取R_nn | 红框=受色噪干扰PRB | 蓝=洁净PRB",
+        "3GPP TS 38.211 RE网格 [第7关 MIMO]: 蓝=参与MIMO均衡PDSCH RE | 亮青框=当前均衡审计RE",
+        "3GPP TS 38.211 RE网格 [第8关 LDPC]: 亮绿=参与解扰/QC-LDPC译码PDSCH RE | 脉冲框=审计RE",
+        "3GPP TS 38.211 RE网格 [第9关 Polar]: 亮紫=CORESET(l=0,1) PDCCH(避让k=1,5,9 DM-RS) | 青=HARQ PDSCH",
+        "3GPP TS 38.211 RE网格 [第10关 CSI]: 全子载波扫频高亮=参与SVD(σ1..σ4)/PMI/CQI测量RE"
     };
     static const char *stage_res_title_lte[10] = {
-        "4G LTE 子帧网格 [第1关 发端]: 固定15kHz | 紫=PCFICH/PDCCH | 黄=CRS(l=0,4,7,11) | 蓝=Turbo PDSCH",
-        "4G LTE 子帧网格 [第2关 3D信道]: 按各RB实测|H(f)|着色 | 脉冲青框=当前追踪子载波所在RB",
-        "4G LTE 子帧网格 [第3关 同步]: 绿框=SSS(l=5)+ZC-PSS(l=6)中心6RB | 青=PBCH(l=7..10) | 黄=CRS",
-        "4G LTE 子帧网格 [第4关 CRS]: 黄框=Port0/1 CRS(l=0,4,7,11) | 4Tx含Port2/3(l=1,8) | 频移v_shift",
-        "4G LTE 子帧网格 [第5关 2D CE]: 黄框=4符号CRS(l=0,4,7,11)导频窗 | 绿框=4路菱形插值目标RE",
-        "4G LTE 子帧网格 [第6关 CRS-IC/IRC]: 黄=CRS残差提取R_nn | 红框=色噪/邻区CRS碰撞干扰RB",
-        "4G LTE 子帧网格 [第7关 TM2/3/4]: 蓝=参与SFBC/CDD/TM4双码字检测PDSCH | 亮青框=当前RB",
-        "4G LTE 子帧网格 [第8关 Turbo]: 亮绿=参与解扰/Turbo双RSC迭代译码PDSCH | 脉冲框=审计RE",
-        "4G LTE 子帧网格 [第9关 TBCC]: 紫框=PDCCH(l=0,1) TBCC咬尾卷积码盲检 | 青=HARQ软合并PDSCH",
-        "4G LTE 子帧网格 [第10关 LTE CSI]: 全带CRS扫频测量=参与Householder码本PMI/4-bit CQI反馈PRB"
+        "3GPP TS 36.211 RE网格 [第1关 LTE]: l=0控制+CRS混合 | 黄=P0/1 CRS(l=0,4,7,11,仅2/12) | 4Tx橙=P2/3(l=1,8)",
+        "3GPP TS 36.211 RE网格 [第2关 3D信道]: 15kHz 子载波实测 |H(f_k)| 着色 | 亮青框=当前追踪子载波",
+        "3GPP TS 36.211 RE网格 [第3关 SF0同步]: l=5 SSS | l=6 62-SC ZC-PSS (均跳过DC k=12!) | l=7..10 PBCH(避让CRS)",
+        "3GPP TS 36.211 RE网格 [第4关 CRS]: 精确频移 v_shift=PCI mod 6 | 黄=P0/1(l=0,4,7,11) | 4Tx橙=P2/3(l=1,8)",
+        "3GPP TS 36.211 RE网格 [第5关 2D CE]: 4列菱形CRS(l=0,4,7,11) Comb-6 频域→时域4路脉冲插值目标RE",
+        "3GPP TS 36.211 RE网格 [第6关 CRS-IC]: 黄=CRS残差提取R_nn | 红框=受邻区色噪/CRS碰撞干扰PRB",
+        "3GPP TS 36.211 RE网格 [第7关 TM2/3/4]: 蓝=严格避让CRS后的PDSCH数据RE | 亮青框=当前检测RE",
+        "3GPP TS 36.211 RE网格 [第8关 Turbo]: 亮绿=避让CRS后送入Turbo双BCJR译码的PDSCH RE",
+        "3GPP TS 36.211 RE网格 [第9关 TBCC]: 亮紫=l=0,1 PCFICH/PDCCH (严格避让l=0/1 CRS) | 青=HARQ PDSCH",
+        "3GPP TS 36.211 RE网格 [第10关 CSI]: 全子载波CRS测量=参与SVD/Householder PMI/4-bit CQI反馈"
     };
 
     bool is_lte_g = (g_nr.rat_mode == 1 || g_nrcfg.rat_mode == 1);
+    bool is_4lay  = (g_nrcfg.n_layers >= 4);
     int qi = (q >= 0 && q < 10) ? q : 0;
+    int v_shift = g_nr.pci_est % 6;
 
     ImGui::BeginChild("##StageReGrid", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::TextColored(is_lte_g ? ImVec4(0.98f, 0.78f, 0.30f, 1.0f) : ImVec4(0.38f, 0.94f, 0.78f, 1.0f),
@@ -62,130 +63,158 @@ static void draw_stage_re_grid_annotated(int q) {
         ImDrawList *dl = ImGui::GetWindowDrawList();
         ImVec2 p0 = ImGui::GetCursorScreenPos();
         float w = ImGui::GetContentRegionAvail().x;
-        int nrb = g_nr.n_rb_vis > 0 ? g_nr.n_rb_vis : 12;
-        float h = clampf(S(112.0f), S(96.0f), S(140.0f));
-        float cw = w / 14.0f, ch = h / (float)nrb;
+        const int n_sc_grid = 24; /* 精确展示 2 个连续 PRB = 24 个子载波 (k=0..23)，彻底告别整列涂黄! */
+        float h = clampf(S(136.0f), S(120.0f), S(162.0f));
+        float cw = w / 14.0f, ch = h / (float)n_sc_grid;
         float pulse = 0.55f + 0.45f * sinf(g_pi_anim_t * 5.0f);
         int anim_sym = ((int)(g_pi_anim_t * 4.0f)) % 14;
-        int anim_rb  = ((int)(g_pi_anim_t * 6.0f)) % nrb;
-        int probe_rb = (g_nr.sc_probe.valid && g_nr.sc_probe.rb >= 0 && g_nr.sc_probe.rb < nrb) ? g_nr.sc_probe.rb : (nrb / 2);
-        int ssb_lo = std::max(0, nrb / 2 - 2), ssb_hi = std::min(nrb - 1, nrb / 2 + 2);
-        int lte_sync_lo = std::max(0, nrb / 2 - 3), lte_sync_hi = std::min(nrb - 1, nrb / 2 + 2);
-        bool is_4tx = (g_nrcfg.n_layers >= 4);
-
-        /* 计算第 5 关导频窗覆盖的 RB 区间 */
-        int ce_rb_lo = std::max(0, probe_rb - 1), ce_rb_hi = std::min(nrb - 1, probe_rb + 1);
-        if (g_nr.ce_w_n > 0) {
-            ce_rb_lo = g_nr.ce_w_pil_sc[0] / 12;
-            ce_rb_hi = g_nr.ce_w_pil_sc[g_nr.ce_w_n - 1] / 12;
-        }
+        int anim_k   = ((int)(g_pi_anim_t * 10.0f)) % n_sc_grid;
+        int probe_k  = (g_nr.sc_probe.valid) ? (g_nr.sc_probe.sc % n_sc_grid) : 10;
+        int probe_rb = (g_nr.sc_probe.valid) ? g_nr.sc_probe.rb : 0;
 
         ImVec2 mp = ImGui::GetIO().MousePos;
         ImVec2 ce_tgt_pos(0, 0);
-        for (int s = 0; s < 14; s++) {
-            for (int rb = 0; rb < nrb; rb++) {
-                float x0 = p0.x + (float)s * cw, y0 = p0.y + (float)(nrb - 1 - rb) * ch;
-                bool is_pdcch = (s <= 1);
-                bool is_crs01 = is_lte_g && (s == 0 || s == 4 || s == 7 || s == 11);
-                bool is_crs23 = is_lte_g && is_4tx && (s == 1 || s == 8);
-                bool is_dmrs  = is_lte_g ? (is_crs01 || is_crs23) : (s == 2 || s == 11);
-                bool is_intf  = (g_nr.ne_rb_interf[rb] != 0);
-                bool is_ssb   = !is_lte_g && (s >= 4 && s <= 7 && rb >= ssb_lo && rb <= ssb_hi);
-                bool is_lte_sss = is_lte_g && (s == 5 && rb >= lte_sync_lo && rb <= lte_sync_hi);
-                bool is_lte_pss = is_lte_g && (s == 6 && rb >= lte_sync_lo && rb <= lte_sync_hi);
-                bool is_lte_pbch = is_lte_g && (s >= 7 && s <= 10 && rb >= lte_sync_lo && rb <= lte_sync_hi);
 
-                /* 决定底色与参与高亮 */
-                ImU32 col = is_crs01 ? IM_COL32(232, 168, 24, 195)
-                          : is_crs23 ? IM_COL32(235, 128, 38, 190)
-                          : is_pdcch ? IM_COL32(130, 68, 195, 165)
-                          : is_dmrs  ? IM_COL32(225, 168, 28, 185)
-                          : is_intf  ? IM_COL32(205, 58, 58, 175)
-                                     : IM_COL32(24, 98, 145, 160);
+        for (int s = 0; s < 14; s++) {
+            for (int k = 0; k < n_sc_grid; k++) {
+                float x0 = p0.x + (float)s * cw, y0 = p0.y + (float)(n_sc_grid - 1 - k) * ch;
+                int k12 = k % 12;
+                int rb_loc = (probe_rb & ~1) + (k / 12);
+                bool is_intf = (rb_loc >= 0 && rb_loc < 24 && g_nr.ne_rb_interf[rb_loc] != 0);
+
+                /* 按 3GPP TS 38.211 / TS 36.211 精确判定单个 RE (s, k) 的物理角色 */
+                enum ReRole {
+                    RE_PDSCH = 0, RE_PDCCH, RE_PDCCH_DMRS,
+                    RE_DMRS_G0, RE_DMRS_G1,
+                    RE_CRS_P0, RE_CRS_P1, RE_CRS_P23,
+                    RE_PSS, RE_SSS, RE_PBCH, RE_DC_NULL
+                };
+                ReRole role = RE_PDSCH;
+
+                if (!is_lte_g) {
+                    /* ---- 5G NR (TS 38.211) 精确 RE 映射 ---- */
+                    if (s <= 1) {
+                        /* CORESET: TS 38.211 §7.4.1.3.2 PDCCH DM-RS 在 k = 1, 5, 9 */
+                        role = ((k12 % 4) == 1) ? RE_PDCCH_DMRS : RE_PDCCH;
+                    } else if (qi == 2 && s >= 4 && s <= 7 && k >= 2 && k <= 21) {
+                        /* TS 38.211 §7.4.3.1 4符号 SSB 精确内部结构 */
+                        if (s == 4)      role = (k >= 5 && k <= 18) ? RE_PSS : RE_DC_NULL;
+                        else if (s == 5) role = RE_PBCH;
+                        else if (s == 6) role = (k >= 5 && k <= 18) ? RE_SSS : RE_PBCH;
+                        else             role = RE_PBCH;
+                    } else if (s == 2 || s == 11) {
+                        /* TS 38.211 Table 7.4.1.1.2-1 Type 1 DM-RS: CDM0=偶SC, 4层加CDM1=奇SC */
+                        if ((k12 & 1) == 0)      role = RE_DMRS_G0;
+                        else if (is_4lay)        role = RE_DMRS_G1;
+                        else                     role = RE_PDSCH;
+                    } else {
+                        role = RE_PDSCH;
+                    }
+                } else {
+                    /* ---- 4G LTE (TS 36.211) 精确 RE 映射 ---- */
+                    bool p0_crs = ((s == 0 || s == 7)  && ((k12 - v_shift + 12) % 6 == 0)) ||
+                                  ((s == 4 || s == 11) && ((k12 - (3 + v_shift) + 12) % 6 == 0));
+                    bool p1_crs = (g_nrcfg.n_layers >= 2) &&
+                                  (((s == 0 || s == 7)  && ((k12 - (3 + v_shift) + 12) % 6 == 0)) ||
+                                   ((s == 4 || s == 11) && ((k12 - v_shift + 12) % 6 == 0)));
+                    bool p23_crs = is_4lay &&
+                                  ((s == 1 && (((k12 - v_shift + 12) % 6 == 0) || ((k12 - (3 + v_shift) + 12) % 6 == 0))) ||
+                                   (s == 8 && (((k12 - (3 + v_shift) + 12) % 6 == 0) || ((k12 - v_shift + 12) % 6 == 0))));
+                    if (p0_crs)       role = RE_CRS_P0;
+                    else if (p1_crs)  role = RE_CRS_P1;
+                    else if (p23_crs) role = RE_CRS_P23;
+                    else if (s <= 1)  role = RE_PDCCH; /* l=0,1 剩余 RE 为 PCFICH/PHICH/PDCCH */
+                    else if (qi == 2 && s == 5) role = (k == 12) ? RE_DC_NULL : ((k >= 2 && k <= 21) ? RE_SSS : RE_PDSCH);
+                    else if (qi == 2 && s == 6) role = (k == 12) ? RE_DC_NULL : ((k >= 2 && k <= 21) ? RE_PSS : RE_PDSCH);
+                    else if (qi == 2 && s >= 7 && s <= 10 && k >= 2 && k <= 21) role = (k == 12) ? RE_DC_NULL : RE_PBCH;
+                    else role = RE_PDSCH;
+                }
+
+                bool is_pilot = (role == RE_DMRS_G0 || role == RE_DMRS_G1 || role == RE_CRS_P0 || role == RE_CRS_P1 || role == RE_CRS_P23);
+                bool is_ctrl  = (role == RE_PDCCH || role == RE_PDCCH_DMRS);
+
+                ImU32 col = IM_COL32(24, 96, 148, 175);
+                if (role == RE_PDCCH)          col = IM_COL32(132, 68, 198, 185);
+                else if (role == RE_PDCCH_DMRS)col = IM_COL32(198, 118, 245, 225);
+                else if (role == RE_DMRS_G0 || role == RE_CRS_P0) col = IM_COL32(238, 182, 26, 225);
+                else if (role == RE_DMRS_G1 || role == RE_CRS_P1) col = IM_COL32(242, 132, 34, 225);
+                else if (role == RE_CRS_P23)   col = IM_COL32(228, 86, 52, 225);
+                else if (role == RE_PSS)       col = IM_COL32(16, 212, 142, 240);
+                else if (role == RE_SSS)       col = IM_COL32(34, 172, 240, 235);
+                else if (role == RE_PBCH)      col = IM_COL32(92, 118, 218, 210);
+                else if (role == RE_DC_NULL)   col = IM_COL32(36, 42, 54, 210);
+                else if (is_intf)              col = IM_COL32(205, 58, 58, 185);
+
                 bool participating = false;
                 ImU32 hi_col = IM_COL32(255, 255, 255, 220);
 
                 if (qi == 0) {
                     participating = (s == anim_sym);
-                    hi_col = IM_COL32(255, 255, 255, 180);
                 } else if (qi == 1) {
-                    int sc_mid = rb * 12 + 6;
-                    float hm = (sc_mid < g_nr.n_sc_vis) ? clampf(g_nr.h_true_mag[sc_mid] * 0.65f, 0.15f, 1.0f) : 0.6f;
-                    col = IM_COL32((int)(25 + 35 * hm), (int)(70 + 145 * hm), (int)(120 + 125 * hm), 215);
-                    if (rb == probe_rb) { participating = true; hi_col = IM_COL32(56, 235, 255, (int)(180 + 75 * pulse)); }
+                    int sc_v = (rb_loc * 12 + k12) % std::max(1, g_nr.n_sc_vis);
+                    float hm = (g_nr.n_sc_vis > 0) ? clampf(g_nr.h_true_mag[sc_v] * 0.65f, 0.15f, 1.0f) : 0.6f;
+                    col = IM_COL32((int)(22 + 36 * hm), (int)(68 + 148 * hm), (int)(118 + 128 * hm), 220);
+                    if (k == probe_k) { participating = true; hi_col = IM_COL32(56, 235, 255, (int)(180 + 75 * pulse)); }
                 } else if (qi == 2) {
-                    if (is_lte_g) {
-                        if (is_lte_pss) { col = IM_COL32(16, 205, 138, 240); participating = true; hi_col = IM_COL32(95, 255, 200, (int)(175 + 80 * pulse)); }
-                        else if (is_lte_sss) { col = IM_COL32(34, 168, 235, 235); participating = true; hi_col = IM_COL32(110, 225, 255, (int)(170 + 85 * pulse)); }
-                        else if (is_lte_pbch) { col = IM_COL32(95, 118, 215, 190); }
-                        else if (is_dmrs) { participating = true; hi_col = IM_COL32(255, 215, 50, (int)(140 + 75 * pulse)); }
-                    } else {
-                        if (is_ssb) { col = IM_COL32(22, 185, 128, 225); participating = true; hi_col = IM_COL32(80, 255, 195, (int)(170 + 85 * pulse)); }
-                        else if (is_dmrs) { participating = true; hi_col = IM_COL32(255, 215, 50, (int)(175 + 80 * pulse)); }
-                    }
+                    if (role == RE_PSS || role == RE_SSS) { participating = true; hi_col = IM_COL32(110, 255, 210, (int)(170 + 85 * pulse)); }
+                    else if (is_pilot) { participating = true; hi_col = IM_COL32(255, 215, 50, (int)(150 + 75 * pulse)); }
                 } else if (qi == 3) {
-                    if (is_dmrs) {
-                        participating = true;
-                        hi_col = (rb == probe_rb) ? IM_COL32(56, 235, 255, 255) : IM_COL32(255, 205, 45, (int)(150 + 80 * pulse));
-                    } else col = IM_COL32(22, 34, 52, 130);
+                    if (is_pilot) { participating = true; hi_col = IM_COL32(255, 225, 70, (int)(160 + 85 * pulse)); }
+                    else col = IM_COL32(18, 28, 44, 145);
                 } else if (qi == 4) {
-                    if (is_dmrs && rb >= ce_rb_lo && rb <= ce_rb_hi) {
-                        col = IM_COL32(248, 195, 32, 240); participating = true; hi_col = IM_COL32(255, 235, 90, 255);
-                    } else if (s == 6 && rb == probe_rb) {
-                        col = IM_COL32(24, 215, 145, 245); participating = true; hi_col = IM_COL32(110, 255, 205, 255);
+                    if (is_pilot) { participating = true; hi_col = IM_COL32(255, 230, 80, 240); }
+                    else if (s == 6 && k == probe_k) {
+                        col = IM_COL32(24, 220, 148, 250); participating = true; hi_col = IM_COL32(120, 255, 210, 255);
                         ce_tgt_pos = ImVec2(x0 + cw * 0.5f, y0 + ch * 0.5f);
-                    } else if (!is_dmrs) col = IM_COL32(22, 36, 56, 135);
+                    } else col = IM_COL32(18, 30, 48, 145);
                 } else if (qi == 5) {
-                    if (is_intf) { col = IM_COL32(235, 58, 58, 235); participating = true; hi_col = IM_COL32(255, 110, 110, (int)(160 + 95 * pulse)); }
-                    else if (is_dmrs) { participating = true; hi_col = IM_COL32(251, 191, 36, 210); }
+                    if (is_intf && role == RE_PDSCH) { col = IM_COL32(235, 58, 58, 235); participating = true; hi_col = IM_COL32(255, 110, 110, (int)(160 + 95 * pulse)); }
+                    else if (is_pilot) { participating = true; hi_col = IM_COL32(251, 191, 36, 225); }
                 } else if (qi == 6) {
-                    if (!is_pdcch && !is_dmrs) {
-                        if (rb == probe_rb) { col = IM_COL32(36, 185, 238, 235); participating = true; hi_col = IM_COL32(110, 245, 255, (int)(175 + 80 * pulse)); }
-                    } else col = IM_COL32(24, 34, 52, 130);
+                    if (role == RE_PDSCH && k == probe_k) { col = IM_COL32(36, 190, 242, 240); participating = true; hi_col = IM_COL32(115, 245, 255, (int)(175 + 80 * pulse)); }
+                    else if (role != RE_PDSCH) col = IM_COL32(20, 30, 46, 145);
                 } else if (qi == 7) {
-                    if (!is_pdcch && !is_dmrs) {
-                        col = is_lte_g ? IM_COL32(168, 128, 28, 205) : IM_COL32(20, 148, 118, 205);
-                        if (rb == probe_rb && s == 3) { participating = true; hi_col = IM_COL32(110, 255, 195, 255); }
-                    } else col = IM_COL32(24, 34, 52, 130);
+                    if (role == RE_PDSCH) {
+                        col = is_lte_g ? IM_COL32(175, 132, 28, 210) : IM_COL32(20, 152, 120, 210);
+                        if (k == probe_k && s == 3) { participating = true; hi_col = IM_COL32(120, 255, 200, 255); }
+                    } else col = IM_COL32(20, 30, 46, 145);
                 } else if (qi == 8) {
-                    if (is_pdcch) { col = IM_COL32(175, 85, 248, 235); participating = true; hi_col = IM_COL32(220, 150, 255, (int)(170 + 85 * pulse)); }
-                    else if (!is_dmrs) { col = IM_COL32(24, 135, 165, 190); }
+                    if (is_ctrl) { participating = true; hi_col = IM_COL32(220, 150, 255, (int)(170 + 85 * pulse)); }
+                    else if (role == RE_PDSCH) col = IM_COL32(24, 135, 165, 190);
                 } else if (qi == 9) {
-                    if (rb == anim_rb) { participating = true; hi_col = IM_COL32(56, 235, 255, 235); }
+                    if (k == anim_k) { participating = true; hi_col = IM_COL32(56, 235, 255, 235); }
                 }
 
-                dl->AddRectFilled(ImVec2(x0 + 0.7f, y0 + 0.7f), ImVec2(x0 + cw - 0.7f, y0 + ch - 0.7f), col, 1.5f);
+                dl->AddRectFilled(ImVec2(x0 + 0.5f, y0 + 0.5f), ImVec2(x0 + cw - 0.5f, y0 + ch - 0.5f), col, 1.0f);
                 if (participating)
-                    dl->AddRect(ImVec2(x0 + 0.5f, y0 + 0.5f), ImVec2(x0 + cw - 0.5f, y0 + ch - 0.5f), hi_col, 1.5f, 0, 1.6f);
+                    dl->AddRect(ImVec2(x0 + 0.3f, y0 + 0.3f), ImVec2(x0 + cw - 0.3f, y0 + ch - 0.3f), hi_col, 1.0f, 0, 1.3f);
 
                 if (mp.x >= x0 && mp.x <= x0 + cw && mp.y >= y0 && mp.y <= y0 + ch) {
-                    dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + cw, y0 + ch), IM_COL32(255, 255, 255, 255), 1.5f, 0, 2.0f);
-                    const char *role = "PDSCH 数据 RE";
-                    if (is_lte_g) {
-                        if (qi == 2 && is_lte_pss) role = "4G LTE PSS (63点 Zadoff-Chu, l=6)";
-                        else if (qi == 2 && is_lte_sss) role = "4G LTE SSS (双31点 m-序列, l=5)";
-                        else if (qi == 2 && is_lte_pbch) role = "4G LTE PBCH 广播信道 (MIB, l=7..10)";
-                        else if (is_crs01) role = "4G LTE CRS Port 0/1 (TS 36.211 l=0,4,7,11)";
-                        else if (is_crs23) role = "4G LTE CRS Port 2/3 (4Tx 附加导频 l=1,8)";
-                        else if (is_pdcch) role = "4G LTE PCFICH/PHICH/PDCCH (TBCC 咬尾卷积码)";
-                        else if (is_intf)  role = "4G LTE PDSCH (受邻区色噪/CRS碰撞干扰 RB)";
-                        else role = "4G LTE PDSCH 数据 RE (1/3 Turbo 码)";
-                    } else {
-                        if (is_pdcch) role = "5G NR PDCCH 控制信道 (Polar 码)";
-                        else if (is_dmrs) role = "5G NR DM-RS 导频 (l=2,11, FD-CDM2/4)";
-                        else if (qi == 2 && is_ssb) role = "5G NR SSB 同步块 (127点 m-PSS/SSS)";
-                        else if (is_intf) role = "5G NR PDSCH 数据 (受色噪干扰 RB)";
-                        else role = "5G NR PDSCH 数据 RE (QC-LDPC)";
+                    dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + cw, y0 + ch), IM_COL32(255, 255, 255, 255), 1.0f, 0, 1.8f);
+                    const char *rstr = "PDSCH 数据 RE";
+                    switch (role) {
+                        case RE_PDCCH:      rstr = is_lte_g ? "LTE PCFICH/PHICH/PDCCH (TBCC, 避让CRS)" : "NR CORESET PDCCH (Polar, 避让DM-RS)"; break;
+                        case RE_PDCCH_DMRS: rstr = "NR PDCCH DM-RS (TS 38.211 §7.4.1.3.2, k=1,5,9)"; break;
+                        case RE_DMRS_G0:    rstr = "NR Type 1 DM-RS CDM Group 0 (偶SC, Port 1000/1001, FD-CDM2)"; break;
+                        case RE_DMRS_G1:    rstr = "NR Type 1 DM-RS CDM Group 1 (奇SC, Port 1002/1003, FD-CDM2)"; break;
+                        case RE_CRS_P0:     rstr = "LTE CRS Port 0 (TS 36.211 §6.10.1, 其余端口该RE静默DTX)"; break;
+                        case RE_CRS_P1:     rstr = "LTE CRS Port 1 (频移+3 SC, 其余端口该RE静默DTX)"; break;
+                        case RE_CRS_P23:    rstr = "LTE 4Tx CRS Port 2/3 (l=1,8, 其余端口静默DTX)"; break;
+                        case RE_PSS:        rstr = is_lte_g ? "LTE PSS (l=6, 62-SC Zadoff-Chu, 跳过DC)" : "NR SSB sym0: 127-SC m-序列 PSS"; break;
+                        case RE_SSS:        rstr = is_lte_g ? "LTE SSS (l=5, 双31点 m-序列, 跳过DC)" : "NR SSB sym2: 127-SC SSS"; break;
+                        case RE_PBCH:       rstr = is_lte_g ? "LTE PBCH MIB (SF0 l=7..10, 避让CRS)" : "NR SSB PBCH 广播信道"; break;
+                        case RE_DC_NULL:    rstr = is_lte_g ? "LTE DC 直流空子载波 (跳过发射)" : "NR SSB 保护/空子载波"; break;
+                        default:            rstr = is_lte_g ? "LTE PDSCH 数据 RE (Turbo 1/3码)" : "NR PDSCH 数据 RE (QC-LDPC)"; break;
                     }
-                    int sc_mid = rb * 12 + 6;
-                    float hmag = (sc_mid < g_nr.n_sc_vis) ? g_nr.h_true_mag[sc_mid] : 1.0f;
-                    float sinr = (sc_mid < g_nr.n_sc_vis) ? g_nr.sc_sinr_db[sc_mid] : (float)g_nr.post_sinr_db;
-                    ImGui::SetTooltip("符号 l=%d | PRB=%d (子载波 %d..%d) | 制式=%s\n资源角色: %s\n实测 |H|=%.3f | 局部SINR=%+.1f dB | RB噪声=%.1f dB",
-                                      s, rb, rb*12, rb*12+11, is_lte_g ? "4G LTE (15kHz)" : "5G NR", role, hmag, sinr, g_nr.ne_rb_var[rb]);
+                    ImGui::SetTooltip("OFDM 符号 l=%d | PRB#%d 子载波 k=%d (RB内 #%d) | %s\n3GPP RE 角色: %s",
+                                      s, rb_loc, rb_loc * 12 + k12, k12, is_lte_g ? "4G LTE (15kHz)" : "5G NR", rstr);
                 }
             }
         }
-        /* 第 5 关 2D CE 动画: NR 从 l=2,11 两符号流出; LTE 从 l=0,4,7,11 四符号 CRS 同时流出 */
+        /* PRB 分隔白虚线 (k=12) */
+        dl->AddLine(ImVec2(p0.x, p0.y + 12.0f * ch), ImVec2(p0.x + w, p0.y + 12.0f * ch), IM_COL32(255, 255, 255, 110), 1.2f);
+
+        /* 第 5 关 2D CE 动画: NR 从 l=2,11 流出; LTE 从 l=0,4,7,11 四列 CRS 流出 */
         if (qi == 4 && ce_tgt_pos.x > 0.0f) {
             float u = fmodf(g_pi_anim_t * 0.85f, 1.0f);
             static const int nr_psyms[2]  = { 2, 11 };
@@ -193,7 +222,7 @@ static void draw_stage_re_grid_annotated(int q) {
             int np = is_lte_g ? 4 : 2;
             const int *ps = is_lte_g ? lte_psyms : nr_psyms;
             for (int i = 0; i < np; i++) {
-                ImVec2 src(p0.x + ((float)ps[i] + 0.5f) * cw, p0.y + ((float)(nrb - 1 - probe_rb) + 0.5f) * ch);
+                ImVec2 src(p0.x + ((float)ps[i] + 0.5f) * cw, p0.y + ((float)(n_sc_grid - 1 - probe_k) + 0.5f) * ch);
                 dl->AddLine(src, ce_tgt_pos, IM_COL32(255, 220, 60, 200), 1.6f);
                 pi_draw_pulse(dl, src, ce_tgt_pos, u, IM_COL32(100, 255, 190, 255));
             }
@@ -203,9 +232,8 @@ static void draw_stage_re_grid_annotated(int q) {
     ImGui::EndChild();
 }
 
-/* ==================== 共性/参数化动画辅助 (NR 与 LTE 复用) ==================== */
+/* ==================== 共性/参数化动画辅助 (NR 与 LTE 复用，且 100% 同步 1×1/2×2/4×2/4×4) ==================== */
 
-/* 共用 Q2: 3D 射线逐跳波前动画 (物理定律通用，区分 LTE/NR CP 裕量标注) */
 static void pi_anim_ray_trace_hop(bool is_lte) {
     ImGui::BeginChild("##AnimQ2", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     float bvh_est = (g_sc.ntri > 1) ? (2.2f * log2f((float)g_sc.ntri) + 4.0f) : 1.0f;
@@ -255,7 +283,6 @@ static void pi_anim_ray_trace_hop(bool is_lte) {
     ImGui::EndChild();
 }
 
-/* 参数化 Q5: 2D 信道估计插值动画 (LTE=4符号CRS Comb-6双级菱形插值; NR=2符号DM-RS Comb-2 12-Tap Wiener) */
 static void pi_anim_2d_ce(bool is_lte) {
     ImGui::BeginChild("##AnimQ5", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::TextColored(is_lte ? ImVec4(0.98f, 0.80f, 0.30f, 1.0f) : ImVec4(0.35f, 0.92f, 0.82f, 1.0f),
@@ -266,11 +293,10 @@ static void pi_anim_2d_ce(bool is_lte) {
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x, h = S(96.0f);
     dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(12, 18, 30, 235), S(5.0f));
-    float ph = fmodf(g_pi_anim_t * 0.65f, 2.0f); /* 0..1 频域阶段, 1..2 时域阶段 */
+    float ph = fmodf(g_pi_anim_t * 0.65f, 2.0f);
     bool stage_time = (ph >= 1.0f);
     float u = stage_time ? (ph - 1.0f) : ph;
 
-    /* 左侧: 频域滤波节点; 右侧: 时域符号内插节点 */
     float lx0 = p0.x + S(14), lx1 = p0.x + w * 0.46f;
     float rx0 = p0.x + w * 0.54f, rx1 = p0.x + w - S(14);
     float ym = p0.y + h * 0.56f;
@@ -279,7 +305,6 @@ static void pi_anim_2d_ce(bool is_lte) {
     dl->AddText(ImVec2(rx0, p0.y + S(4)), stage_time ? IM_COL32(80, 245, 195, 255) : IM_COL32(150, 175, 200, 200),
                 is_lte ? "② 时域 4-CRS (l=0,4,7,11) 内插" : "② 时域双 DM-RS (l=2,11) 内插");
 
-    /* 频域导频点与目标点 */
     int nfp = is_lte ? 4 : 6;
     ImVec2 ftgt(0.5f * (lx0 + lx1), ym + S(16));
     for (int i = 0; i < nfp; i++) {
@@ -291,7 +316,6 @@ static void pi_anim_2d_ce(bool is_lte) {
     }
     dl->AddCircleFilled(ftgt, S(6.5f), IM_COL32(56, 189, 248, 245));
 
-    /* 时域导频符号与数据符号 */
     static const int lte_ts[4] = { 0, 4, 7, 11 };
     static const int nr_ts[2]  = { 2, 11 };
     int ntp = is_lte ? 4 : 2;
@@ -312,59 +336,126 @@ static void pi_anim_2d_ce(bool is_lte) {
     ImGui::EndChild();
 }
 
-/* 复用 Q6: 残差 R_nn + Cholesky L^-1 空间白化动画 (LTE=CRS残差+CRS-IC; NR=DM-RS残差+Fused NE) */
+/* 复用 Q6: 支持 2×2 / 4×4 实时矩阵热图 + Cholesky L^-1 空间白化动画 */
 static void pi_anim_ne_cholesky(bool is_lte) {
     ImGui::BeginChild("##AnimQ6", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     int n_ir = 0;
     for (int r = 0; r < (g_nr.n_rb_vis > 0 ? g_nr.n_rb_vis : 12) && r < 24; r++)
         if (g_nr.ne_rb_interf[r] != 0) n_ir++;
-    int nrx_q6 = g_nrcfg.n_rx;
+    int nrx = g_nrcfg.n_rx;
     ImGui::TextColored(ImVec4(0.98f, 0.55f, 0.45f, 1.0f),
-        is_lte ? "▶ [LTE %dRx] CRS 残差 %d×%d R_nn + CRS-IC & Cholesky 白化 (受扰RB=%d, 可零陷%d干扰)"
-               : "▶ [%dRx] Fused NE 残差 %d×%d R_nn + Cholesky L^-1 白化 (受扰RB=%d, 可零陷%d干扰)",
-        nrx_q6, nrx_q6, nrx_q6, n_ir, std::max(0, nrx_q6 - 1));
+        is_lte ? "▶ [LTE %dRx] 实测 %d×%d R_nn + Cholesky L^-1 白化 (受扰RB=%d, 可零陷%d干扰)"
+               : "▶ [%dRx] Fused NE 实测 %d×%d R_nn + Cholesky L^-1 白化 (受扰RB=%d, 可零陷%d干扰)",
+        nrx, nrx, nrx, n_ir, std::max(0, nrx - 1));
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p0 = ImGui::GetCursorScreenPos();
-    float w = ImGui::GetContentRegionAvail().x, h = S(88.0f);
+    float w = ImGui::GetContentRegionAvail().x, h = (nrx >= 4) ? S(112.0f) : S(88.0f);
     dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(12, 18, 30, 235), S(5.0f));
     float morph = 0.5f - 0.5f * cosf(g_pi_anim_t * 2.2f);
-    ImVec2 c1(p0.x + w * 0.22f, p0.y + h * 0.54f), c2(p0.x + w * 0.78f, p0.y + h * 0.54f);
-    float r0 = S(22.0f);
-    /* 左: 有色干扰倾斜椭圆; 右: 经 L^-1 实时变形为正圆 */
-    for (int k = 0; k < 2; k++) {
-        ImVec2 cc = (k == 0) ? c1 : c2;
-        float t = (k == 0) ? 0.0f : morph;
-        float a = r0 * (1.55f - 0.55f * t), b = r0 * (0.48f + 0.52f * t);
-        float rot = 0.62f * (1.0f - t);
-        ImVec2 pts[33];
-        for (int i = 0; i <= 32; i++) {
-            float th = 6.2831853f * (float)i / 32.0f;
-            float ex = a * cosf(th), ey = b * sinf(th);
-            pts[i] = ImVec2(cc.x + ex * cosf(rot) - ey * sinf(rot), cc.y + ex * sinf(rot) + ey * cosf(rot));
+    if (nrx >= 4) {
+        /* 4×4 模式: 左侧绘制实测 4×4 R_nn 热图，中间发光箭头 L^-1，右侧绘制 4×4 下三角 Cholesky L 热图 */
+        float box = S(76.0f), cell = box / 4.0f;
+        float x1 = p0.x + S(16), y1 = p0.y + S(24);
+        float x2 = p0.x + w - box - S(16);
+        dl->AddText(ImVec2(x1, p0.y + S(4)), IM_COL32(252, 130, 130, 250), "实测 4×4 R_nn (色噪协方差)");
+        dl->AddText(ImVec2(x2 - S(18), p0.y + S(4)), IM_COL32(95, 245, 190, 250), "4×4 下三角 Cholesky L");
+        const NrScProbe &sp = g_nr.sc_probe;
+        float max_r = 1e-4f, max_l = 1e-4f;
+        for (int i = 0; i < 16; i++) {
+            max_r = std::max(max_r, hypotf(sp.rn4_re[i], sp.rn4_im[i]));
+            max_l = std::max(max_l, hypotf(sp.chol4_re[i], sp.chol4_im[i]));
         }
-        ImU32 ec = (k == 0) ? IM_COL32(248, 113, 113, 235) : IM_COL32(52, 235, 165, 240);
-        dl->AddPolyline(pts, 33, ec, 0, 2.2f);
+        for (int r = 0; r < 4; r++) {
+            for (int c = 0; c < 4; c++) {
+                float vr = hypotf(sp.rn4_re[r * 4 + c], sp.rn4_im[r * 4 + c]) / max_r;
+                float vl = hypotf(sp.chol4_re[r * 4 + c], sp.chol4_im[r * 4 + c]) / max_l;
+                ImU32 cr = (r == c) ? IM_COL32(235, 145, 38, (int)(90 + 165 * vr))
+                                    : IM_COL32(235, 68, 78, (int)(40 + 210 * vr));
+                ImU32 cl = (c > r)  ? IM_COL32(20, 30, 46, 150)
+                                    : IM_COL32(34, 215, 155, (int)(65 + 185 * vl));
+                dl->AddRectFilled(ImVec2(x1 + c * cell + 1, y1 + r * cell + 1), ImVec2(x1 + (c + 1) * cell - 1, y1 + (r + 1) * cell - 1), cr, 2.0f);
+                dl->AddRectFilled(ImVec2(x2 + c * cell + 1, y1 + r * cell + 1), ImVec2(x2 + (c + 1) * cell - 1, y1 + (r + 1) * cell - 1), cl, 2.0f);
+            }
+        }
+        ImVec2 ma(x1 + box + S(8), y1 + box * 0.5f), mb(x2 - S(8), y1 + box * 0.5f);
+        dl->AddLine(ma, mb, IM_COL32(56, 189, 248, 225), 2.2f);
+        pi_draw_pulse(dl, ma, mb, fmodf(g_pi_anim_t * 0.85f, 1.0f), IM_COL32(251, 215, 70, 255));
+        dl->AddText(ImVec2(0.5f * (ma.x + mb.x) - S(34), ma.y - S(22)), IM_COL32(110, 225, 255, 255), "4×4 Cholesky");
+        dl->AddText(ImVec2(0.5f * (ma.x + mb.x) - S(36), ma.y + S(8)), IM_COL32(180, 220, 245, 235), "3自由度零陷");
+    } else {
+        ImVec2 c1(p0.x + w * 0.22f, p0.y + h * 0.54f), c2(p0.x + w * 0.78f, p0.y + h * 0.54f);
+        float r0 = S(22.0f);
+        for (int k = 0; k < 2; k++) {
+            ImVec2 cc = (k == 0) ? c1 : c2;
+            float t = (k == 0) ? 0.0f : morph;
+            float a = r0 * (1.55f - 0.55f * t), b = r0 * (0.48f + 0.52f * t);
+            float rot = 0.62f * (1.0f - t);
+            ImVec2 pts[33];
+            for (int i = 0; i <= 32; i++) {
+                float th = 6.2831853f * (float)i / 32.0f;
+                float ex = a * cosf(th), ey = b * sinf(th);
+                pts[i] = ImVec2(cc.x + ex * cosf(rot) - ey * sinf(rot), cc.y + ex * sinf(rot) + ey * cosf(rot));
+            }
+            dl->AddPolyline(pts, 33, (k == 0) ? IM_COL32(248, 113, 113, 235) : IM_COL32(52, 235, 165, 240), 0, 2.2f);
+        }
+        ImVec2 mid_a(c1.x + S(38), c1.y), mid_b(c2.x - S(38), c2.y);
+        dl->AddLine(mid_a, mid_b, IM_COL32(56, 189, 248, 220), 2.0f);
+        pi_draw_pulse(dl, mid_a, mid_b, fmodf(g_pi_anim_t * 0.85f, 1.0f), IM_COL32(251, 215, 70, 255));
+        dl->AddText(ImVec2(p0.x + w * 0.42f, c1.y - S(22)), IM_COL32(110, 225, 255, 255), "左乘 L^-1");
+        dl->AddText(ImVec2(c1.x - S(36), p0.y + S(4)), IM_COL32(252, 130, 130, 245), is_lte ? "邻区CRS色噪椭圆" : "有色干扰 R_nn");
+        dl->AddText(ImVec2(c2.x - S(36), p0.y + S(4)), IM_COL32(95, 245, 190, 245), "白化后 σ²I 正圆");
     }
-    ImVec2 mid_a(c1.x + S(38), c1.y), mid_b(c2.x - S(38), c2.y);
-    dl->AddLine(mid_a, mid_b, IM_COL32(56, 189, 248, 220), 2.0f);
-    pi_draw_pulse(dl, mid_a, mid_b, fmodf(g_pi_anim_t * 0.85f, 1.0f), IM_COL32(251, 215, 70, 255));
-    dl->AddText(ImVec2(p0.x + w * 0.42f, c1.y - S(22)), IM_COL32(110, 225, 255, 255), "左乘 L^-1");
-    dl->AddText(ImVec2(c1.x - S(36), p0.y + S(4)), IM_COL32(252, 130, 130, 245), is_lte ? "邻区CRS色噪椭圆" : "有色干扰 R_nn");
-    dl->AddText(ImVec2(c2.x - S(36), p0.y + S(4)), IM_COL32(95, 245, 190, 245), "白化后 σ²I 正圆");
     ImGui::Dummy(ImVec2(w, h + S(2.0f)));
     ImGui::EndChild();
 }
 
-/* 复用核心: Givens QR + RML 球形树搜索剪枝动画 (NR Q7 与 LTE TM4 共用) */
+/* 复用核心: Givens QR + RML 球形树搜索剪枝动画 (2层=2级树, 4×4=真实4级树 s3→s2→s1→s0!) */
 static void pi_anim_mimo_rml_tree(bool is_lte_tm4) {
+    int nrx = g_nrcfg.n_rx, nlay = g_nrcfg.n_layers;
     ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f),
-        is_lte_tm4 ? "▶ LTE TM4 [%d×%d MIMO] 双码字 (CW0+CW1) Givens QR + RML 球形树搜索与剪枝"
-                   : "▶ 5G NR [%d×%d MIMO] Givens QR + RML 球形树搜索遍历与剪枝动画",
-        g_nrcfg.n_rx, g_nrcfg.n_layers);
-    MimoTeachCalc mc; compute_mimo_teach(mc);
+        is_lte_tm4 ? "▶ LTE TM4 [%d×%d MIMO] 增广[%d×%d] QRD + %d层 RML 球形树剪枝"
+                   : "▶ 5G NR [%d×%d MIMO] 增广[%d×%d] QRD + %d层 RML 球形树剪枝",
+        nrx, nlay, nrx + nlay, nlay, nlay);
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p0 = ImGui::GetCursorScreenPos();
-    float w = ImGui::GetContentRegionAvail().x, h = S(114.0f);
+    float w = ImGui::GetContentRegionAvail().x;
+    if (nlay >= 4) {
+        /* 真正的 4 层球形树搜索动画: Root → Layer3(s3) → Layer2(s2) → Layer1(s1) → Layer0(s0) */
+        float h = S(136.0f);
+        dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(12, 18, 30, 235), S(5.0f));
+        float ys[5] = { p0.y + S(14), p0.y + S(40), p0.y + S(66), p0.y + S(92), p0.y + S(118) };
+        const char *lv_lbl[5] = { "Root", "L3(s3)", "L2(s2)", "L1(s1)", "L0(s0)" };
+        for (int lv = 0; lv < 5; lv++)
+            dl->AddText(ImVec2(p0.x + S(6), ys[lv] - S(6)), IM_COL32(145, 185, 225, 220), lv_lbl[lv]);
+        ImVec2 root(p0.x + w * 0.54f, ys[0]);
+        dl->AddCircleFilled(root, S(6.5f), IM_COL32(56, 189, 248, 245));
+        int act_b = ((int)(g_pi_anim_t * 0.9f)) & 3;
+        float pf = fmodf(g_pi_anim_t * 0.9f, 1.0f) * 4.0f;
+        int act_lv = std::min(3, (int)pf);
+        float lv_u = pf - (float)act_lv;
+        static const bool pruned_lv[4] = { false, true, false, true }; /* 分支1在第2层剪枝, 分支3在第1层剪枝 */
+        for (int b = 0; b < 4; b++) {
+            float xb = p0.x + w * (0.24f + 0.20f * (float)b);
+            bool best = (b == 2), act = (b == act_b);
+            int max_lv = best ? 4 : (b == 0 ? 4 : (b == 1 ? 2 : 1));
+            ImU32 col = best ? IM_COL32(52, 235, 165, 255) : (pruned_lv[b] ? IM_COL32(130, 145, 165, 175) : IM_COL32(251, 191, 36, 225));
+            ImVec2 prev = root;
+            for (int lv = 1; lv <= max_lv; lv++) {
+                ImVec2 cur(xb + (lv == 1 ? 0.0f : (float)((lv & 1) ? -8 : 8)), ys[lv]);
+                dl->AddLine(prev, cur, col, (best || act) ? 2.2f : 1.2f);
+                if (act && act_lv == lv - 1) pi_draw_pulse(dl, prev, cur, lv_u, IM_COL32(255, 240, 110, 255));
+                dl->AddCircleFilled(cur, (best && lv == 4) ? S(6.5f) : S(4.8f), col);
+                prev = cur;
+            }
+            if (max_lv < 4) dl->AddText(ImVec2(prev.x - S(16), prev.y + S(6)), IM_COL32(248, 113, 113, 240), "✂剪枝");
+            else if (best)  dl->AddText(ImVec2(prev.x + S(8), prev.y - S(6)), IM_COL32(80, 255, 195, 255), "★最优4流解");
+        }
+        ImGui::Dummy(ImVec2(w, h + S(2.0f)));
+        return;
+    }
+
+    MimoTeachCalc mc; compute_mimo_teach(mc);
+    float h = S(114.0f);
     dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(12, 18, 30, 235), S(5.0f));
     ImVec2 root(p0.x + w * 0.5f, p0.y + S(16.0f));
     float y1 = p0.y + h * 0.46f, y0 = p0.y + h * 0.80f;
@@ -393,21 +484,26 @@ static void pi_anim_mimo_rml_tree(bool is_lte_tm4) {
     ImGui::Dummy(ImVec2(w, h + S(2.0f)));
 }
 
-/* 参数化 Q10: 闭环 CSI / PMI 码本波束扫描动画 (LTE Householder 码本 vs NR Type I 码本) */
+/* 参数化 Q10: 闭环 CSI / PMI 码本波束扫描 + 实时 1..4 阶 SVD 奇异值柱状图 + 纯 LOS 秩受限告警 */
 static void pi_anim_csi_pmi(bool is_lte) {
     ImGui::BeginChild("##AnimQ10", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     int n_cb = (is_lte && g_nrcfg.n_layers >= 4) ? 16 : 4;
     ImGui::TextColored(is_lte ? ImVec4(0.98f, 0.80f, 0.30f, 1.0f) : ImVec4(0.35f, 0.92f, 0.82f, 1.0f),
-        is_lte ? "▶ LTE TS 36.211 %s码本 PMI 波束扫描 & 4-bit CQI 反馈 (RI=%d, CQI=%d)"
-               : "▶ 5G NR Type I 单面板码本 PMI 波束扫描 & 256QAM CQI 反馈 (RI=%d, CQI=%d)",
+        is_lte ? "▶ LTE TS 36.211 %s码本 PMI & 真实 Jacobi SVD (RI=%d, CQI=%d, κ=%.1f)"
+               : "▶ 5G NR Type I 码本 PMI & 真实 Jacobi SVD (RI=%d, CQI=%d, κ=%.1f)",
         is_lte ? (n_cb == 16 ? "4Tx Householder 16阶" : "2Tx 4阶") : "",
-        g_nr.csi_ri, g_nr.csi_cqi);
+        g_nr.csi_ri, g_nr.csi_cqi, g_nr.mimo_cond_num);
+    if (g_nrcfg.n_layers >= 4 && g_nr.csi_ri < 4) {
+        ImGui::TextColored(ImVec4(0.98f, 0.55f, 0.32f, 1.0f),
+            "⚠ 物理秩告警: 远场纯LOS下 4×4 信道仅 Rank-%d (σ3=%.2f, σ4=%.2f≈0)，强发4流必然掉SINR，真实3GPP会降秩至RI=%d！",
+            g_nr.csi_ri, g_nr.singular_s[2], g_nr.singular_s[3], g_nr.csi_ri);
+    }
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p0 = ImGui::GetCursorScreenPos();
-    float w = ImGui::GetContentRegionAvail().x, h = S(92.0f);
+    float w = ImGui::GetContentRegionAvail().x, h = S(96.0f);
     dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(12, 18, 30, 235), S(5.0f));
-    ImVec2 orig(p0.x + w * 0.24f, p0.y + h * 0.82f);
-    float rad = S(58.0f);
+    ImVec2 orig(p0.x + w * 0.22f, p0.y + h * 0.82f);
+    float rad = S(56.0f);
     int cur_i = ((int)(g_pi_anim_t * 2.2f)) % n_cb;
     int best_i = g_nr.csi_pmi % n_cb;
     for (int i = 0; i < n_cb; i++) {
@@ -419,19 +515,28 @@ static void pi_anim_csi_pmi(bool is_lte) {
         if (is_c) pi_draw_pulse(dl, orig, tip, fmodf(g_pi_anim_t * 2.2f, 1.0f), IM_COL32(255, 230, 90, 255));
     }
     dl->AddCircleFilled(orig, S(6.0f), IM_COL32(56, 189, 248, 255));
-    char info[180];
-    snprintf(info, sizeof(info), "%s\n当前轮询: W_%d  |  最优反馈: PMI=%d★\n秩指示 RI=%d  |  CQI=%d (推荐MCS=%d)",
-             is_lte ? (n_cb == 16 ? "W_n = I - 2·u_n·u_n^H / ||u_n||²" : "TS 36.211 Table 6.3.4.2.3-1")
-                    : "TS 38.214 Type I Single-Panel",
-             cur_i, best_i, g_nr.csi_ri, g_nr.csi_cqi, g_nr.csi_rec_mcs);
-    dl->AddText(ImVec2(p0.x + w * 0.48f, p0.y + S(14)), IM_COL32(215, 235, 255, 245), info);
+
+    /* 右侧: 实时 1..4 阶 SVD 奇异值 σ1..σ4 柱状图 */
+    float bx0 = p0.x + w * 0.46f, bw = w * 0.50f;
+    int nsv = g_nrcfg.n_layers;
+    float smax = std::max(0.5f, g_nr.singular_s[0]);
+    dl->AddText(ImVec2(bx0, p0.y + S(4)), IM_COL32(180, 225, 255, 245), "实测 SVD 奇异值 (判断物理秩):");
+    for (int k = 0; k < nsv && k < 4; k++) {
+        float y = p0.y + S(22) + k * S(18);
+        float frac = clampf(g_nr.singular_s[k] / smax, 0.02f, 1.0f);
+        bool strong = (g_nr.singular_s[k] > 0.16f * smax);
+        dl->AddRectFilled(ImVec2(bx0, y), ImVec2(bx0 + bw * 0.64f, y + S(13)), IM_COL32(24, 38, 58, 220), S(2));
+        dl->AddRectFilled(ImVec2(bx0, y), ImVec2(bx0 + bw * 0.64f * frac, y + S(13)),
+                          strong ? IM_COL32(52, 235, 165, 240) : IM_COL32(235, 78, 78, 230), S(2));
+        char sl[36]; snprintf(sl, sizeof(sl), "σ%d=%.2f%s", k + 1, g_nr.singular_s[k], strong ? "" : " 秩亏");
+        dl->AddText(ImVec2(bx0 + bw * 0.67f, y), strong ? IM_COL32(185, 245, 215, 245) : IM_COL32(252, 125, 125, 250), sl);
+    }
     ImGui::Dummy(ImVec2(w, h + S(2.0f)));
     ImGui::EndChild();
 }
 
-/* ==================== 4G LTE 专属独立算法动画 (与 5G NR 本质不同，单独实现) ==================== */
+/* ==================== 4G LTE 专属独立算法动画 ==================== */
 
-/* LTE 专属 Q1: Type-1 10ms FDD 无线帧 (10×1ms 子帧) + 1/3 码率 Turbo 3路子块交织环形缓冲动画 */
 static void pi_anim_lte_q1_frame_turbo() {
     ImGui::BeginChild("##AnimLTEQ1", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.30f, 1.0f),
@@ -439,7 +544,6 @@ static void pi_anim_lte_q1_frame_turbo() {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x, h = S(142.0f);
-    /* 顶部: 10个 1ms 子帧 (SF0..SF9), 高亮 SF0/SF5 (PSS/SSS) + 当前扫过子帧 */
     float bh = S(24.0f), sfw = w / 10.0f;
     int cur_sf = ((int)(g_pi_anim_t * 2.5f)) % 10;
     for (int sf = 0; sf < 10; sf++) {
@@ -451,7 +555,6 @@ static void pi_anim_lte_q1_frame_turbo() {
         char sfl[12]; snprintf(sfl, sizeof(sfl), has_sync ? "SF%d*" : "SF%d", sf);
         dl->AddText(ImVec2(x + S(4), p0.y + S(4)), IM_COL32(255, 255, 255, 245), sfl);
     }
-    /* 下左: Turbo 3路子块交织 (Sys d0 + P1 d1 + P2 d2) 流向环形缓冲 */
     float y_mid = p0.y + bh + S(14);
     const char *st_n[3] = { "d(0) 系统位", "d(1) RSC1校验", "d(2) RSC2校验" };
     ImU32 st_c[3] = { IM_COL32(52, 211, 153, 225), IM_COL32(251, 191, 36, 225), IM_COL32(56, 189, 248, 225) };
@@ -466,7 +569,6 @@ static void pi_anim_lte_q1_frame_turbo() {
         dl->AddLine(box_r, ImVec2(cb_c.x - R, cb_c.y), st_c[k], 1.6f);
         pi_draw_pulse(dl, box_r, ImVec2(cb_c.x - R, cb_c.y), u, st_c[k]);
     }
-    /* 下中: 32列子块交织虚拟环形缓冲旋转读指针 */
     dl->AddCircle(cb_c, R, IM_COL32(60, 88, 128, 220), 40, S(6.5f));
     static const int rv_seq[4] = { 0, 2, 3, 1 };
     ImU32 rvc[4] = { IM_COL32(52,211,153,255), IM_COL32(248,113,113,255), IM_COL32(56,189,248,255), IM_COL32(251,191,36,255) };
@@ -483,11 +585,10 @@ static void pi_anim_lte_q1_frame_turbo() {
     ImGui::EndChild();
 }
 
-/* LTE 专属 Q3: 63点 Zadoff-Chu 复平面单位圆相位轨迹 + 3根序列相关柱 + FDD SSS(l=5)/PSS(l=6) 同步 */
 static void pi_anim_lte_q3_zc_pss() {
     ImGui::BeginChild("##AnimLTEQ3", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::TextColored(g_nr.pci_ok ? ImVec4(0.32f, 0.96f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
-        "▶ [LTE 专属] 63点 Zadoff-Chu PSS 复平面相位 & PCI=%d (N2=%d, N1=%d) [%s]",
+        "▶ [LTE 专属] 62-SC Zadoff-Chu PSS 复平面相位 & PCI=%d (N2=%d, N1=%d) [%s]",
         g_nr.pci_est, g_nr.pss_nid2_est, g_nr.sss_nid1_est, g_nr.pci_ok ? "锁定" : "失锁");
     ImGui::SetNextItemWidth(clampf(ImGui::GetContentRegionAvail().x * 0.50f, S(110.0f), S(210.0f)));
     ImGui::SliderInt("FFT 窗偏置 Δn", &g_pi_fft_win_off, -12, 12);
@@ -500,7 +601,6 @@ static void pi_anim_lte_q3_zc_pss() {
     float w = ImGui::GetContentRegionAvail().x, h = S(116.0f);
     dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(12, 18, 30, 235), S(5.0f));
 
-    /* 左侧: Zadoff-Chu 复平面单位圆 CAZAC 恒包络轨迹 (u=25/29/34) */
     static const int zc_roots[3] = { 25, 29, 34 };
     int u_idx = (g_nr.pss_nid2_est >= 0 && g_nr.pss_nid2_est < 3) ? g_nr.pss_nid2_est : 0;
     int u_root = zc_roots[u_idx];
@@ -526,7 +626,6 @@ static void pi_anim_lte_q3_zc_pss() {
     char zlb[48]; snprintf(zlb, sizeof(zlb), "ZC u=%d (n=%d)", u_root, n_cur);
     dl->AddText(ImVec2(p0.x + S(8), p0.y + S(4)), IM_COL32(100, 245, 195, 250), zlb);
 
-    /* 右侧上: 3 根序列 (u=25, 29, 34) 实时相关峰柱状图 */
     float bx0 = p0.x + w * 0.42f, bw = w * 0.54f;
     dl->AddText(ImVec2(bx0, p0.y + S(4)), IM_COL32(251, 215, 100, 245), "3 根序列 ZC-PSS 匹配滤波相关峰:");
     for (int i = 0; i < 3; i++) {
@@ -539,7 +638,6 @@ static void pi_anim_lte_q3_zc_pss() {
         char cl[40]; snprintf(cl, sizeof(cl), "u=%d: %.2f%s", zc_roots[i], g_nr.pss_corr[i], win ? "★" : "");
         dl->AddText(ImVec2(bx0 + bw * 0.68f, y), win ? IM_COL32(95, 255, 195, 255) : IM_COL32(190, 210, 235, 220), cl);
     }
-    /* 右侧下: FDD Slot0 SSS(l=5) → PSS(l=6) 锁定条 */
     float sy = p0.y + S(82);
     float sw = bw / 7.0f;
     for (int s = 0; s < 7; s++) {
@@ -553,7 +651,6 @@ static void pi_anim_lte_q3_zc_pss() {
     ImGui::EndChild();
 }
 
-/* LTE 专属 Q4: 1 PRB (14×12) CRS 菱形时频图样 + 频移 v_shift = PCI mod 6 + 端口正交 DTX 打孔动画 */
 static void pi_anim_lte_q4_crs_grid() {
     ImGui::BeginChild("##AnimLTEQ4", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     int v_shift = g_nr.pci_est % 6;
@@ -561,7 +658,7 @@ static void pi_anim_lte_q4_crs_grid() {
     int n_ports = is_4tx ? 4 : (g_nrcfg.n_layers >= 2 ? 2 : 1);
     int act_port = ((int)(g_pi_anim_t * 0.8f)) % n_ports;
     ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.30f, 1.0f),
-        "▶ [LTE 专属] 1 PRB CRS 菱形图样 (v_shift=%d, 当前高亮发射端口=Port %d, 其他端口该RE静默DTX)",
+        "▶ [LTE 专属] 1 PRB CRS 菱形图样 (v_shift=%d, 当前发射=Port %d, 其他端口该RE静默DTX)",
         v_shift, act_port);
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -574,7 +671,6 @@ static void pi_anim_lte_q4_crs_grid() {
         for (int k = 0; k < 12; k++) {
             float x0 = gx0 + s * cw, y0 = gy0 + (11 - k) * ch;
             int owner = -1;
-            /* TS 36.211 §6.10.1.2 精确 CRS 映射 */
             if (s == 0 || s == 7) {
                 if ((k - v_shift + 12) % 6 == 0) owner = 0;
                 else if ((k - (3 + v_shift) + 12) % 6 == 0 && n_ports >= 2) owner = 1;
@@ -590,7 +686,7 @@ static void pi_anim_lte_q4_crs_grid() {
             }
             ImU32 c = IM_COL32(22, 42, 68, 175);
             if (owner == act_port) c = IM_COL32(52, 235, 165, (int)(185 + 70 * pulse));
-            else if (owner >= 0)   c = IM_COL32(180, 52, 52, 210); /* DTX 静默打孔! */
+            else if (owner >= 0)   c = IM_COL32(180, 52, 52, 210);
             dl->AddRectFilled(ImVec2(x0 + 0.6f, y0 + 0.6f), ImVec2(x0 + cw - 0.6f, y0 + ch - 0.6f), c, 1.0f);
         }
     }
@@ -602,7 +698,6 @@ static void pi_anim_lte_q4_crs_grid() {
     ImGui::EndChild();
 }
 
-/* LTE 专属 Q7: TM2 (SFBC Alamouti) / TM3 (大延迟 CDD) / TM4 (闭环双码字码本 + 复用 QR/RML 树) */
 static void pi_anim_lte_q7_tm_mimo() {
     ImGui::BeginChild("##AnimLTEQ7", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.30f, 1.0f), "▶ [LTE 专属] 传输模式 (Transmission Mode) 动画:");
@@ -612,10 +707,8 @@ static void pi_anim_lte_q7_tm_mimo() {
     ImGui::RadioButton("TM4 闭环码本", &g_pi_lte_tm, 2);
 
     if (g_pi_lte_tm == 2) {
-        /* TM4 复用 Givens QR + RML 树搜索核心! */
         pi_anim_mimo_rml_tree(true);
     } else if (g_pi_lte_tm == 0) {
-        /* TM2: Alamouti 2x2 空频分组码 SFBC 正交合并动画 */
         ImDrawList *dl = ImGui::GetWindowDrawList();
         ImVec2 p0 = ImGui::GetCursorScreenPos();
         float w = ImGui::GetContentRegionAvail().x, h = S(98.0f);
@@ -637,7 +730,6 @@ static void pi_anim_lte_q7_tm_mimo() {
                     "Alamouti 正交合并:\nŝ0 = h0*·y0 + h1·y1*\nŝ1 = h1*·y0 - h0·y1*\n满2阶发送分集 (无需PMI)");
         ImGui::Dummy(ImVec2(w, h + S(2.0f)));
     } else {
-        /* TM3: 开环大延迟 CDD 相位旋转动画 */
         ImDrawList *dl = ImGui::GetWindowDrawList();
         ImVec2 p0 = ImGui::GetCursorScreenPos();
         float w = ImGui::GetContentRegionAvail().x, h = S(98.0f);
@@ -663,7 +755,6 @@ static void pi_anim_lte_q7_tm_mimo() {
     ImGui::EndChild();
 }
 
-/* LTE 专属 Q8: 1/3 码率 Turbo 译码器双 BCJR (Max-Log-MAP) 软外信息乒乓迭代 + QPP 交织器动画 */
 static void pi_anim_lte_q8_turbo_bcjr() {
     ImGui::BeginChild("##AnimLTEQ8", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     int half_it = ((int)(g_pi_anim_t * 1.1f)) % 8;
@@ -676,23 +767,18 @@ static void pi_anim_lte_q8_turbo_bcjr() {
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x, h = S(116.0f);
     dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(12, 18, 30, 235), S(5.0f));
-
     ImVec2 d1_min(p0.x + S(12), p0.y + S(26)), d1_max(p0.x + w * 0.28f, p0.y + h - S(26));
     ImVec2 d2_min(p0.x + w * 0.72f, p0.y + S(26)), d2_max(p0.x + w - S(12), p0.y + h - S(26));
     ImVec2 q1_min(p0.x + w * 0.38f, p0.y + S(12)), q1_max(p0.x + w * 0.62f, p0.y + S(40));
     ImVec2 q2_min(p0.x + w * 0.38f, p0.y + h - S(40)), q2_max(p0.x + w * 0.62f, p0.y + h - S(12));
-
     dl->AddRectFilled(d1_min, d1_max, top_pass ? IM_COL32(28, 155, 195, 240) : IM_COL32(34, 72, 110, 210), S(5));
     dl->AddRectFilled(d2_min, d2_max, !top_pass ? IM_COL32(16, 175, 128, 240) : IM_COL32(34, 72, 110, 210), S(5));
     dl->AddRectFilled(q1_min, q1_max, IM_COL32(215, 150, 24, 230), S(4));
     dl->AddRectFilled(q2_min, q2_max, IM_COL32(150, 82, 225, 230), S(4));
-
     dl->AddText(ImVec2(d1_min.x + S(8), d1_min.y + S(14)), IM_COL32(255,255,255,255), "DEC1 (RSC1)\nMax-Log-MAP");
     dl->AddText(ImVec2(d2_min.x + S(8), d2_min.y + S(14)), IM_COL32(255,255,255,255), "DEC2 (RSC2)\nMax-Log-MAP");
     dl->AddText(ImVec2(q1_min.x + S(8), q1_min.y + S(6)), IM_COL32(10,18,28,255), "QPP交织 Π(i)");
     dl->AddText(ImVec2(q2_min.x + S(8), q2_min.y + S(6)), IM_COL32(255,255,255,255), "QPP解交织 Π^-1");
-
-    /* 顺时针外信息流光连线 */
     ImVec2 t1(d1_max.x, q1_min.y + S(14)), t2(q1_min.x, q1_min.y + S(14));
     ImVec2 t3(q1_max.x, q1_min.y + S(14)), t4(d2_min.x, q1_min.y + S(14));
     ImVec2 b1(d2_min.x, q2_min.y + S(14)), b2(q2_max.x, q2_min.y + S(14));
@@ -711,10 +797,9 @@ static void pi_anim_lte_q8_turbo_bcjr() {
     ImGui::EndChild();
 }
 
-/* LTE 专属 Q9: PDCCH 咬尾卷积码 (TBCC, K=7, G=133/171/165) 网格图 + 环绕式维特比 (Wrap-Around Viterbi) 动画 */
 static void pi_anim_lte_q9_tbcc_viterbi() {
     ImGui::BeginChild("##AnimLTEQ9", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
-    int ph = ((int)(g_pi_anim_t * 0.85f)) % 3; /* 0=首轮ACS前向, 1=咬尾环绕第2轮, 2=绿线幸存回溯+CRC16-RNTI */
+    int ph = ((int)(g_pi_anim_t * 0.85f)) % 3;
     float u = fmodf(g_pi_anim_t * 0.85f, 1.0f);
     const char *pstr[3] = { "① 第1轮 ACS 加比选前向", "② 咬尾环绕 (S_end→S_start) 第2轮", "③ 幸存路径回溯 + CRC16-RNTI 解掩码" };
     ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.30f, 1.0f),
@@ -723,11 +808,10 @@ static void pi_anim_lte_q9_tbcc_viterbi() {
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x, h = S(112.0f);
     dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(12, 18, 30, 235), S(5.0f));
-
     const int cols = 6, rows = 4;
     float x0 = p0.x + S(32), dx = (w - S(64)) / (float)(cols - 1);
     float y0 = p0.y + S(20), dy = (h - S(42)) / (float)(rows - 1);
-    static const int surv[6] = { 1, 2, 0, 3, 2, 1 }; /* S_start=1 == S_end=1 (咬尾闭环!) */
+    static const int surv[6] = { 1, 2, 0, 3, 2, 1 };
     for (int c = 0; c < cols - 1; c++) {
         for (int r = 0; r < rows; r++) {
             ImVec2 a(x0 + c * dx, y0 + r * dy);
@@ -736,7 +820,6 @@ static void pi_anim_lte_q9_tbcc_viterbi() {
             dl->AddLine(a, ImVec2(x0 + (c + 1) * dx, y0 + n1 * dy), IM_COL32(60, 88, 125, 130), 1.0f);
         }
     }
-    /* 绘制幸存路径与环绕闭环线 */
     for (int c = 0; c < cols - 1; c++) {
         ImVec2 a(x0 + c * dx, y0 + surv[c] * dy), b(x0 + (c + 1) * dx, y0 + surv[c + 1] * dy);
         ImU32 sc = (ph == 2) ? IM_COL32(52, 235, 165, 255) : IM_COL32(251, 191, 36, 215);
@@ -749,7 +832,6 @@ static void pi_anim_lte_q9_tbcc_viterbi() {
         pi_draw_pulse(dl, ImVec2(x0 + ci * dx, y0 + surv[ci] * dy), ImVec2(x0 + (ci + 1) * dx, y0 + surv[ci + 1] * dy), cu,
                       ph == 0 ? IM_COL32(56, 220, 255, 255) : IM_COL32(251, 200, 60, 255));
     } else {
-        /* 从右向左绿色幸存回溯 */
         float cf = (1.0f - u) * (float)(cols - 1);
         int ci = std::min(cols - 2, std::max(0, (int)cf));
         float cu = 1.0f - (cf - (float)ci);
@@ -768,11 +850,10 @@ static void pi_anim_lte_q9_tbcc_viterbi() {
     ImGui::EndChild();
 }
 
-/* ==================== 每关专属 60FPS 动画统一分发入口 (自动按 5G NR / 4G LTE 切换) ==================== */
+/* ==================== 每关专属 60FPS 动画统一分发入口 ==================== */
 static void draw_stage_anim_embed(int q) {
     bool is_lte = (g_nr.rat_mode == 1 || g_nrcfg.rat_mode == 1);
 
-    /* ---- 1. 优先处理 4G LTE 专属独立动画 + 共用参数化动画 ---- */
     if (is_lte) {
         if (q == 0)      { pi_anim_lte_q1_frame_turbo(); return; }
         else if (q == 1) { pi_anim_ray_trace_hop(true);  return; }
@@ -787,9 +868,7 @@ static void draw_stage_anim_embed(int q) {
         return;
     }
 
-    /* ---- 2. 5G NR 全 10 关 60FPS 动画 ---- */
     if (q == 0) {
-        /* NR 第 1 关: TB->CRC->CB 分段流光条 + 旋转环形缓冲速率匹配 (RV0->RV2->RV3->RV1) 动画 */
         ImGui::BeginChild("##AnimQ1", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
         int crc_b = (g_nr.tbs <= 3824) ? 16 : 24;
         ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.30f, 1.0f),
@@ -840,7 +919,6 @@ static void draw_stage_anim_embed(int q) {
     } else if (q == 1) {
         pi_anim_ray_trace_hop(false);
     } else if (q == 2) {
-        /* NR 第 3 关: SSB PSS/SSS 锁定 + van de Beek 双相关窗扫过 CP 爆峰动画 + FFT 窗偏置 */
         ImGui::BeginChild("##AnimQ3", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
         ImGui::TextColored(g_nr.pci_ok ? ImVec4(0.32f, 0.96f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
             "▶ 5G NR SSB 小区搜索 (127点m-PSS, PCI 0..1007) [%s] PCI=%d (N2=%d: [%.2f, %.2f, %.2f] | N1=%d)",
@@ -884,64 +962,37 @@ static void draw_stage_anim_embed(int q) {
         }
         ImGui::EndChild();
     } else if (q == 3) {
-        /* NR 第 4 关: RAWCE FD-CDM2 / FD-CDM4 蝶形正交解扩发光信号球动画 */
+        /* NR 第 4 关: 3GPP TS 38.211 §7.4.1.1.2 Type 1 (2层=CDM Group 0; 4层=CDM Group 0偶SC + CDM Group 1奇SC 独立双蝶形!) */
         ImGui::BeginChild("##AnimQ4", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
         const NrScProbe &sp = g_nr.sc_probe;
-        bool cdm4 = (g_nrcfg.n_layers >= 4);
+        bool dual_cdm = (g_nrcfg.n_layers >= 4);
         ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.30f, 1.0f),
-            "▶ RAWCE %s 蝶形正交解扩实时动画 (导频 p=%d)", cdm4 ? "FD-CDM4 (4×4 Walsh)" : "FD-CDM2 (2×2)", sp.pil_sc);
+            dual_cdm ? "▶ TS 38.211 Type 1 双 CDM 组 (CDM0 偶SC: P1000/1001 + CDM1 奇SC: P1002/1003)"
+                     : "▶ TS 38.211 Type 1 CDM Group 0 FD-CDM2 蝶形正交解扩 (导频 p=%d)", sp.pil_sc);
         ImDrawList *dl = ImGui::GetWindowDrawList();
         ImVec2 p0 = ImGui::GetCursorScreenPos();
-        float w = ImGui::GetContentRegionAvail().x, h = cdm4 ? S(116.0f) : S(86.0f);
+        float w = ImGui::GetContentRegionAvail().x, h = dual_cdm ? S(124.0f) : S(86.0f);
         dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(12, 18, 30, 235), S(5.0f));
         float u = fmodf(g_pi_anim_t * 0.75f, 1.0f);
-        if (cdm4) {
-            /* 真正 4×4 Walsh-Hadamard FD-CDM4 4点蝶形解扩动画 */
-            const char *in_l[4]  = { "d0(p)", "d1(p+1)", "d2(p+2)", "d3(p+3)" };
-            const char *out_l[4] = { "P0:[++++]/4", "P1:[+-+-]/4", "P2:[++--]/4", "P3:[+--+]/4" };
-            ImU32 oc[4] = { IM_COL32(52,235,165,255), IM_COL32(56,200,248,255), IM_COL32(251,191,36,255), IM_COL32(192,132,252,255) };
-            int act_l = ((int)(g_pi_anim_t * 0.75f)) & 3;
-            ImVec2 ins[4], outs[4];
-            for (int k = 0; k < 4; k++) {
-                float yk = p0.y + S(16) + (h - S(32)) * ((float)k / 3.0f);
-                ins[k]  = ImVec2(p0.x + S(64), yk);
-                outs[k] = ImVec2(p0.x + w - S(94), yk);
-            }
-            for (int i = 0; i < 4; i++) {
-                for (int j = 0; j < 4; j++) {
-                    bool hi = (j == act_l);
-                    dl->AddLine(ins[i], outs[j], hi ? oc[j] : IM_COL32(70, 95, 130, 90), hi ? 2.0f : 1.0f);
-                    if (hi) pi_draw_pulse(dl, ins[i], outs[j], u, oc[j]);
-                }
-            }
-            for (int k = 0; k < 4; k++) {
-                dl->AddCircleFilled(ins[k], S(5.5f), IM_COL32(251, 191, 36, 240));
-                dl->AddCircleFilled(outs[k], S(6.0f), oc[k]);
-                dl->AddText(ImVec2(p0.x + S(6), ins[k].y - S(7)), IM_COL32(251, 215, 110, 245), in_l[k]);
-                dl->AddText(ImVec2(outs[k].x + S(10), outs[k].y - S(7)), oc[k], out_l[k]);
-            }
-        } else {
-            ImVec2 in0(p0.x + S(72), p0.y + h * 0.28f), in1(p0.x + S(72), p0.y + h * 0.72f);
-            ImVec2 out0(p0.x + w - S(98), p0.y + h * 0.28f), out1(p0.x + w - S(98), p0.y + h * 0.72f);
-            dl->AddLine(in0, out0, IM_COL32(52, 211, 153, 210), 2.0f);
-            dl->AddLine(in1, out0, IM_COL32(52, 211, 153, 180), 1.6f);
-            dl->AddLine(in0, out1, IM_COL32(56, 189, 248, 210), 2.0f);
-            dl->AddLine(in1, out1, IM_COL32(248, 113, 113, 210), 1.6f);
-            pi_draw_pulse(dl, in0, out0, u, IM_COL32(52, 235, 165, 255));
-            pi_draw_pulse(dl, in1, out0, u, IM_COL32(52, 235, 165, 255));
-            pi_draw_pulse(dl, in0, out1, u, IM_COL32(56, 200, 248, 255));
-            pi_draw_pulse(dl, in1, out1, u, IM_COL32(252, 115, 115, 255));
-            dl->AddCircleFilled(in0, S(7), IM_COL32(251, 191, 36, 240));
-            dl->AddCircleFilled(in1, S(7), IM_COL32(251, 191, 36, 240));
-            dl->AddCircleFilled(out0, S(7), IM_COL32(52, 211, 153, 240));
-            dl->AddCircleFilled(out1, S(7), IM_COL32(56, 189, 248, 240));
-            dl->AddText(ImVec2(p0.x + S(6), in0.y - S(7)), IM_COL32(251, 215, 110, 255), "d0=H0+H1");
-            dl->AddText(ImVec2(p0.x + S(6), in1.y - S(7)), IM_COL32(251, 215, 110, 255), "d1=H0-H1");
-            char o0[48], o1[48];
-            snprintf(o0, sizeof(o0), "P0:%+.2f%+.2fj", sp.pil_raw_re[0], sp.pil_raw_im[0]);
-            snprintf(o1, sizeof(o1), "P1:%+.2f%+.2fj", sp.pil_raw_re[1], sp.pil_raw_im[1]);
-            dl->AddText(ImVec2(out0.x + S(10), out0.y - S(7)), IM_COL32(95, 250, 190, 255), o0);
-            dl->AddText(ImVec2(out1.x + S(10), out1.y - S(7)), IM_COL32(115, 215, 255, 255), o1);
+        int n_grp = dual_cdm ? 2 : 1;
+        for (int g = 0; g < n_grp; g++) {
+            float gy = p0.y + (dual_cdm ? (g == 0 ? S(8) : S(66)) : S(6));
+            float gh = dual_cdm ? S(50) : S(74);
+            ImVec2 in0(p0.x + S(78), gy + gh * 0.25f), in1(p0.x + S(78), gy + gh * 0.75f);
+            ImVec2 out0(p0.x + w - S(98), gy + gh * 0.25f), out1(p0.x + w - S(98), gy + gh * 0.75f);
+            ImU32 c0 = (g == 0) ? IM_COL32(52, 235, 165, 240) : IM_COL32(251, 191, 36, 240);
+            ImU32 c1 = (g == 0) ? IM_COL32(56, 200, 248, 240) : IM_COL32(192, 132, 252, 240);
+            dl->AddLine(in0, out0, c0, 1.8f); dl->AddLine(in1, out0, c0, 1.4f);
+            dl->AddLine(in0, out1, c1, 1.8f); dl->AddLine(in1, out1, IM_COL32(248, 113, 113, 200), 1.4f);
+            pi_draw_pulse(dl, in0, out0, u, c0); pi_draw_pulse(dl, in1, out0, u, c0);
+            pi_draw_pulse(dl, in0, out1, u, c1); pi_draw_pulse(dl, in1, out1, u, IM_COL32(252, 115, 115, 255));
+            dl->AddCircleFilled(in0, S(5.5f), (g == 0) ? IM_COL32(251, 191, 36, 240) : IM_COL32(242, 132, 34, 240));
+            dl->AddCircleFilled(in1, S(5.5f), (g == 0) ? IM_COL32(251, 191, 36, 240) : IM_COL32(242, 132, 34, 240));
+            dl->AddCircleFilled(out0, S(5.5f), c0); dl->AddCircleFilled(out1, S(5.5f), c1);
+            dl->AddText(ImVec2(p0.x + S(6), in0.y - S(7)), IM_COL32(251, 215, 110, 250), g == 0 ? "偶SC k=0" : "奇SC k=1");
+            dl->AddText(ImVec2(p0.x + S(6), in1.y - S(7)), IM_COL32(251, 215, 110, 250), g == 0 ? "偶SC k=2" : "奇SC k=3");
+            dl->AddText(ImVec2(out0.x + S(8), out0.y - S(7)), c0, g == 0 ? "P1000 [+ +]" : "P1002 [+ +]");
+            dl->AddText(ImVec2(out1.x + S(8), out1.y - S(7)), c1, g == 0 ? "P1001 [+ -]" : "P1003 [+ -]");
         }
         ImGui::Dummy(ImVec2(w, h + S(2.0f)));
         ImGui::EndChild();
@@ -954,7 +1005,6 @@ static void draw_stage_anim_embed(int q) {
         pi_anim_mimo_rml_tree(false);
         ImGui::EndChild();
     } else if (q == 7) {
-        /* NR 第 8 关: LDPC Tanner 因子图 60FPS 消息传递动画 */
         ImGui::BeginChild("##AnimQ8", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
         int auto_st = g_pi_anim_play ? (((int)(g_pi_anim_t * 0.75f)) & 3) : g_pi_tanner_step;
         float sub_u = fmodf(g_pi_anim_t * 0.75f, 1.0f);
@@ -983,7 +1033,6 @@ static void draw_stage_anim_embed(int q) {
         ImGui::Dummy(ImVec2(w, h + S(2.0f)));
         ImGui::EndChild();
     } else if (q == 8) {
-        /* NR 第 9 关: Polar 二叉递归树 f/g/beta 波浪动画 */
         ImGui::BeginChild("##AnimQ9", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
         ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.30f, 1.0f), "▶ Polar 二叉递归树动画 (%s, N=%d, FA-IBC=%d)",
             g_nrcfg.polar_algo == 1 ? "CA-SCL L=8" : "SC", g_nr.pdcch_polar_N, g_nr.pdcch_fa_ibc);

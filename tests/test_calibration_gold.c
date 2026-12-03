@@ -585,5 +585,25 @@ int main(void) {
               rcl == 0 && rl.rat_mode == 1 && rl.pci_ok == 1 && rl.pci_est == 389 && rl.pdcch_crc_ok == 1 && rl.pdcch_bit_errors == 0 && rl.pdcch_polar_N == 144);
     }
 
+    /* B17. 真实 4x4 Jacobi SVD (纯 LOS 物理 Rank-2 识别) + TS 38.211 Type 1 双 CDM 组 4x4 高精度 CE/SINR 验证 */
+    {
+        PathList los; memset(&los, 0, sizeof(los));
+        los.n = 1; los.p[0].amp_db = -70.0f; los.p[0].delay_ns = 100.0f;
+        los.p[0].aoa_az = 0.3f; los.p[0].aod_az = 0.2f;
+        NrCfg c1; nr_default_cfg(&c1);
+        c1.n_rx = 4; c1.n_layers = 4; c1.mcs = 8; c1.snr_from_rt3 = 0; c1.snr_db = 20.0; c1.interf_inr_db = -100.0;
+        NrResult r1; nr_run(&c1, &los, &r1);
+        CHECK("B17a. Pure LOS 4x4 Jacobi SVD detects physical Rank-2 (RI=2, cond>10, s3<<s1)",
+              r1.csi_ri == 2 && r1.mimo_cond_num > 10.0f && r1.singular_s[0] > 2.0f && r1.singular_s[2] < 0.35f);
+
+        PathList tdl; chan_make_preset(CHAN_PRESET_TDL_C_300NS, 3.5, 42, &tdl);
+        NrCfg c2; nr_default_cfg(&c2);
+        c2.n_rx = 4; c2.n_layers = 4; c2.mcs = 8; c2.snr_from_rt3 = 0; c2.snr_db = 20.0; c2.interf_inr_db = -100.0;
+        c2.ce_mode = NR_CE_LMMSE; c2.eq_mode = MIMO_ALG_MMSE;
+        NrResult r2; nr_run(&c2, &tdl, &r2);
+        CHECK("B17b. TS 38.211 Type 1 Dual-CDM2 4x4 on TDL-C achieves CE<-18dB, SINR>10dB, RI=4, 0-BLER",
+              r2.crc_ok == 1 && r2.bit_errors == 0 && r2.ce_mse_db < -18.0 && r2.post_sinr_db > 10.0 && r2.csi_ri == 4);
+    }
+
     TEST_SUMMARY("test_calibration_gold");
 }

@@ -764,6 +764,59 @@ static void lte_tbcc_viterbi_decode(const float *llr3K, int K, uint8_t *out_bits
     }
 }
 
+
+/* ======================== 精确 1..4 阶 Hermitian Jacobi SVD (用于 2x2 / 4x2 / 4x4 真实奇异值与 RI 判决) ======================== */
+static void nr_hermitian_svd(const C2 *H, int n_rx, int n_lay, double *sig_out) {
+    for (int i = 0; i < 4; i++) sig_out[i] = 0.0;
+    if (n_rx <= 0 || n_lay <= 0 || n_lay > 4) return;
+    C2 G[4][4];
+    for (int i = 0; i < n_lay; i++) {
+        for (int j = 0; j < n_lay; j++) {
+            C2 acc = c2(0.0, 0.0);
+            for (int r = 0; r < n_rx; r++)
+                acc = c2add(acc, c2mul(c2conj(H[r * n_lay + i]), H[r * n_lay + j]));
+            G[i][j] = acc;
+        }
+    }
+    for (int sw = 0; sw < 10; sw++) {
+        for (int p = 0; p < n_lay; p++) {
+            for (int q = p + 1; q < n_lay; q++) {
+                double mag = c2abs(G[p][q]);
+                if (mag < 1e-13) continue;
+                double app = G[p][p].re, aqq = G[q][q].re;
+                double tau = (aqq - app) / (2.0 * mag);
+                double t = (tau >= 0.0) ? (1.0 / (tau + sqrt(1.0 + tau * tau)))
+                                        : (-1.0 / (-tau + sqrt(1.0 + tau * tau)));
+                double c = 1.0 / sqrt(1.0 + t * t);
+                double sv = t * c;
+                /* 精确 Hermitian Jacobi: J = [[c, s], [-s*, c]], s = sv * G_pq / |G_pq| => (J^H G J)_pq = 0 */
+                C2 sv_ph = c2(sv * G[p][q].re / mag, sv * G[p][q].im / mag); /* s */
+                C2 sv_nc = c2(-sv_ph.re, sv_ph.im);                           /* -s* */
+                for (int k = 0; k < n_lay; k++) {
+                    C2 gp = G[p][k], gq = G[q][k];
+                    G[p][k] = c2add(c2scale(gp, c), c2mul(c2scale(sv_ph, -1.0), gq));
+                    G[q][k] = c2add(c2mul(c2conj(sv_ph), gp), c2scale(gq, c));
+                }
+                for (int k = 0; k < n_lay; k++) {
+                    C2 gp = G[k][p], gq = G[k][q];
+                    G[k][p] = c2add(c2scale(gp, c), c2mul(gq, sv_nc));
+                    G[k][q] = c2add(c2mul(gp, sv_ph), c2scale(gq, c));
+                }
+                G[p][q] = c2(0.0, 0.0);
+                G[q][p] = c2(0.0, 0.0);
+            }
+        }
+    }
+    for (int i = 0; i < n_lay; i++) sig_out[i] = sqrt(fmax(0.0, G[i][i].re));
+    for (int i = 0; i < n_lay; i++) {
+        for (int j = i + 1; j < n_lay; j++) {
+            if (sig_out[j] > sig_out[i]) {
+                double tmp = sig_out[i]; sig_out[i] = sig_out[j]; sig_out[j] = tmp;
+            }
+        }
+    }
+}
+
 /* ======================== 内部核心: 带复用 NrLdpc 的单 TB 运行 ======================== */
 static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                            NrLdpc *ldpc_cached, uint64_t seed, NrResult *out) {
@@ -1295,23 +1348,10 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 int idx0 = (sc * n_rx + r) * n_lay + 0;
                 C2 h0 = c2(hTrueI[idx0], hTrueQ[idx0]);
                 C2 sig = c2mul(h0, c2(ri, rq));
-                if (n_lay == 2) {
+                if (n_lay >= 2) {
+                    /* 3GPP TS 38.211 §7.4.1.1.2 Type 1 CDM Group 0 (偶数 SC, Δ=0): Port 1000/1001 做 FD-CDM2 */
                     C2 h1 = c2(hTrueI[idx0 + 1], hTrueQ[idx0 + 1]);
                     sig = c2add(sig, c2scale(c2mul(h1, c2(ri, rq)), occ1));
-                } else if (n_lay == 4) {
-                    /* 4x4 MIMO Walsh-Hadamard FD-CDM4 正交覆盖码:
-                     * L0:[+1,+1,+1,+1], L1:[+1,-1,+1,-1], L2:[+1,+1,-1,-1], L3:[+1,-1,-1,+1] */
-                    static const double w4[4][4] = {
-                        { 1,  1,  1,  1 },
-                        { 1, -1,  1, -1 },
-                        { 1,  1, -1, -1 },
-                        { 1, -1, -1,  1 }
-                    };
-                    int g4 = p & 3;
-                    for (int l = 1; l < 4; l++) {
-                        C2 hl = c2(hTrueI[idx0 + l], hTrueQ[idx0 + l]);
-                        sig = c2add(sig, c2scale(c2mul(hl, c2(ri, rq)), w4[l][g4]));
-                    }
                 }
                 C2 sig_sto = c2mul(sig, sto_rot);
                 C2 y = c2add(sig_sto, c2(sigma_axis * n0, sigma_axis * n1));
@@ -1364,6 +1404,40 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 }
                 h_raw_pil[(p * n_rx + r) * n_lay + 0] = descr0;
                 if (h_raw_pil_d1) h_raw_pil_d1[(p * n_rx + r) * n_lay + 0] = descr1;
+                /* 3GPP TS 38.211 §7.4.1.1.2 Type 1 CDM Group 1 (奇数 SC, Δ=1): Port 1002/1003 独立频分 FD-CDM2 */
+                if (n_lay == 4) {
+                    int sc1 = (sc + 1 < n_sc) ? (sc + 1) : sc;
+                    double n2, n3, n2_1, n3_1;
+                    em3d_rng_gauss2(&rng, &n2, &n3);
+                    em3d_rng_gauss2(&rng, &n2_1, &n3_1);
+                    int idx1 = (sc1 * n_rx + r) * n_lay;
+                    C2 h2 = c2(hTrueI[idx1 + 2], hTrueQ[idx1 + 2]);
+                    C2 h3 = c2(hTrueI[idx1 + 3], hTrueQ[idx1 + 3]);
+                    C2 sig1 = c2add(c2mul(h2, c2(ri, rq)), c2scale(c2mul(h3, c2(ri, rq)), occ1));
+                    double phi_sto_p1 = sto_slope_true * (double)sc1;
+                    C2 sig1_sto = c2mul(sig1, c2(cos(phi_sto_p1), sin(phi_sto_p1)));
+                    C2 yg1   = c2add(sig1_sto, c2(sigma_axis * n2, sigma_axis * n3));
+                    C2 yg1_1 = c2add(c2mul(sig1_sto, cfo_rot_l1), c2(sigma_axis * n2_1, sigma_axis * n3_1));
+                    if (rb_has_intf) {
+                        yg1   = c2add(yg1,   c2mul(h_intf[r], c2(intf_si, intf_sq)));
+                        yg1_1 = c2add(yg1_1, c2mul(h_intf[r], c2(intf_si1, intf_sq1)));
+                    }
+                    if (cfg->sto_comp_en && fabs(sto_pre_samp) > 1e-6) {
+                        double ph_sp1 = sto_pre_slope * (double)sc1;
+                        C2 rot_sp1 = c2(cos(ph_sp1), sin(ph_sp1));
+                        yg1   = c2mul(yg1,   rot_sp1);
+                        yg1_1 = c2mul(yg1_1, rot_sp1);
+                    }
+                    yg1_1 = c2mul(yg1_1, pre_rot_l1);
+                    float yfI = (float)yg1.re, yfQ = (float)yg1.im, hfI, hfQ;
+                    rawce_descramble_float(&yfI, &yfQ, &gold_dmrs[2 * p], 1, &hfI, &hfQ);
+                    h_raw_pil[(p * n_rx + r) * n_lay + 2] = c2(hfI, hfQ);
+                    if (h_raw_pil_d1) {
+                        yfI = (float)yg1_1.re; yfQ = (float)yg1_1.im;
+                        rawce_descramble_float(&yfI, &yfQ, &gold_dmrs[2 * p], 1, &hfI, &hfQ);
+                        h_raw_pil_d1[(p * n_rx + r) * n_lay + 2] = c2(hfI, hfQ);
+                    }
+                }
             }
         }
         /* 双层 FD-CDM2 DeOCC 蝶形分离 (对 l0 与 l1 同步执行) */
@@ -1391,33 +1465,28 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 }
             }
         } else if (n_lay == 4) {
-            /* 4x4 MIMO FD-CDM4 4点蝶形正交解扩 (每 4 个连续导频分离全部 4 层) */
-            for (int p = 0; p + 3 < n_pil; p += 4) {
+            /* 3GPP TS 38.211 §7.4.1.1.2 Type 1 双 CDM 组: Group 0 (偶数SC) 分离 L0/L1, Group 1 (奇数SC) 分离 L2/L3 */
+            for (int p = 0; p + 1 < n_pil; p += 2) {
                 for (int r = 0; r < n_rx; r++) {
-                    C2 d4[4], sep[4];
-                    for (int k = 0; k < 4; k++) d4[k] = h_raw_pil[((p + k) * n_rx + r) * n_lay + 0];
-                    rawce_deocc_cdm4(d4, sep);
-                    for (int k = 0; k < 4; k++)
-                        for (int l = 0; l < 4; l++)
-                            h_raw_pil[((p + k) * n_rx + r) * n_lay + l] = sep[l];
-                    if (h_raw_pil_d1) {
-                        C2 e4[4], sep1[4];
-                        for (int k = 0; k < 4; k++) e4[k] = h_raw_pil_d1[((p + k) * n_rx + r) * n_lay + 0];
-                        rawce_deocc_cdm4(e4, sep1);
-                        for (int k = 0; k < 4; k++)
-                            for (int l = 0; l < 4; l++)
-                                h_raw_pil_d1[((p + k) * n_rx + r) * n_lay + l] = sep1[l];
-                    }
-                }
-            }
-            /* 处理尾部不足 4 的余数导频 (如奇数 PRB 时最后 2 个导频复用前一组) */
-            int rem_start = (n_pil / 4) * 4;
-            if (rem_start > 0 && rem_start < n_pil) {
-                for (int p = rem_start; p < n_pil; p++) {
-                    for (int r = 0; r < n_rx; r++) {
-                        for (int l = 0; l < 4; l++) {
-                            h_raw_pil[(p * n_rx + r) * n_lay + l] = h_raw_pil[((rem_start - 1) * n_rx + r) * n_lay + l];
-                            if (h_raw_pil_d1) h_raw_pil_d1[(p * n_rx + r) * n_lay + l] = h_raw_pil_d1[((rem_start - 1) * n_rx + r) * n_lay + l];
+                    for (int g = 0; g < 2; g++) {
+                        int lo = g * 2;
+                        C2 d0 = h_raw_pil[(p * n_rx + r) * n_lay + lo];
+                        C2 d1 = h_raw_pil[((p + 1) * n_rx + r) * n_lay + lo];
+                        C2 sep[2];
+                        rawce_deocc_cdm2(d0, d1, sep);
+                        h_raw_pil[(p * n_rx + r) * n_lay + lo]           = sep[0];
+                        h_raw_pil[((p + 1) * n_rx + r) * n_lay + lo]     = sep[0];
+                        h_raw_pil[(p * n_rx + r) * n_lay + lo + 1]       = sep[1];
+                        h_raw_pil[((p + 1) * n_rx + r) * n_lay + lo + 1] = sep[1];
+                        if (h_raw_pil_d1) {
+                            C2 e0 = h_raw_pil_d1[(p * n_rx + r) * n_lay + lo];
+                            C2 e1 = h_raw_pil_d1[((p + 1) * n_rx + r) * n_lay + lo];
+                            C2 sep1[2];
+                            rawce_deocc_cdm2(e0, e1, sep1);
+                            h_raw_pil_d1[(p * n_rx + r) * n_lay + lo]           = sep1[0];
+                            h_raw_pil_d1[((p + 1) * n_rx + r) * n_lay + lo]     = sep1[0];
+                            h_raw_pil_d1[(p * n_rx + r) * n_lay + lo + 1]       = sep1[1];
+                            h_raw_pil_d1[((p + 1) * n_rx + r) * n_lay + lo + 1] = sep1[1];
                         }
                     }
                 }
@@ -1555,7 +1624,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         double nvar_blind = 0.0;
         {
             double diff_sum = 0.0; int cnt = 0;
-            int pstep = (n_lay == 4) ? 4 : ((n_lay == 2) ? 2 : 1);
+            int pstep = (n_lay >= 2) ? 2 : 1; /* TS 38.211 Type 1: 组内均为 FD-CDM2 (步长2) */
             for (int r = 0; r < n_rx; r++) {
                 for (int p = pstep; p + pstep < n_pil; p += pstep) {
                     C2 a = h_raw_pil[((p - pstep) * n_rx + r) * n_lay + 0];
@@ -1567,7 +1636,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 }
             }
             nvar_blind = (cnt > 0 && diff_sum > 1e-9) ? (diff_sum / (double)cnt) : 0.05;
-            if (n_lay > 1) nvar_blind *= (double)n_lay;
+            if (n_lay >= 2) nvar_blind *= 2.0;
         }
 
         /* 5d. 2D 信道估计: 频域插值 (l0 & l1) + 时域 14 符号 Jakes-Wiener 插值系数 (真实馈入 MIMO 均衡!) */
@@ -1625,15 +1694,18 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 } else {
                     C2 *hp1 = (C2 *)malloc((size_t)n_pil * sizeof(C2));
                     C2 *he1 = (C2 *)malloc((size_t)n_sc * sizeof(C2));
+                    int *p_sc_use = (int *)malloc((size_t)n_pil * sizeof(int));
+                    int sc_off = (n_lay == 4 && l >= 2) ? 1 : 0; /* CDM Group 1 位于奇数 SC Δ=1 */
+                    for (int p = 0; p < n_pil; p++) p_sc_use[p] = (p_sc[p] + sc_off < n_sc) ? (p_sc[p] + sc_off) : p_sc[p];
                     for (int p = 0; p < n_pil; p++) hp1[p] = h_raw_pil[(p * n_rx + r) * n_lay + l];
-                    ce_estimate_1d(cfg->ce_mode, n_sc, n_pil, p_sc, hp1, ce_reg_use, tau_rms_norm, he1);
+                    ce_estimate_1d(cfg->ce_mode, n_sc, n_pil, p_sc_use, hp1, ce_reg_use, tau_rms_norm, he1);
                     for (int sc = 0; sc < n_sc; sc++) h_est_all[(sc * n_rx + r) * n_lay + l] = he1[sc];
                     if (h_raw_pil_d1 && h_est_d1) {
                         for (int p = 0; p < n_pil; p++) hp1[p] = h_raw_pil_d1[(p * n_rx + r) * n_lay + l];
-                        ce_estimate_1d(cfg->ce_mode, n_sc, n_pil, p_sc, hp1, ce_reg_use, tau_rms_norm, he1);
+                        ce_estimate_1d(cfg->ce_mode, n_sc, n_pil, p_sc_use, hp1, ce_reg_use, tau_rms_norm, he1);
                         for (int sc = 0; sc < n_sc; sc++) h_est_d1[(sc * n_rx + r) * n_lay + l] = he1[sc];
                     }
-                    free(hp1); free(he1);
+                    free(p_sc_use); free(hp1); free(he1);
                 }
                 for (int p = 0; p < n_pil; p++)
                     h_mmse_pil[(p * n_rx + r) * n_lay + l] = h_est_all[(p_sc[p] * n_rx + r) * n_lay + l];
@@ -1786,6 +1858,19 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     sp->chol_l10_re = (float)((n_rx >= 2) ? L_rb[rb][1][0].re : 0.0);
                     sp->chol_l10_im = (float)((n_rx >= 2) ? L_rb[rb][1][0].im : 0.0);
                     sp->chol_l11    = (float)((n_rx >= 2) ? L_rb[rb][1][1].re : L_rb[rb][0][0].re);
+                    for (int r = 0; r < n_rx && r < 4; r++) {
+                        for (int l = 0; l < n_lay && l < 4; l++) {
+                            C2 he = h_est_all[(sc * n_rx + r) * n_lay + l];
+                            sp->h_est4_re[r * 4 + l] = (float)he.re;
+                            sp->h_est4_im[r * 4 + l] = (float)he.im;
+                        }
+                        for (int c = 0; c < n_rx && c < 4; c++) {
+                            sp->rn4_re[r * 4 + c]   = (float)rb_rn_fin[rb].m[r][c].re;
+                            sp->rn4_im[r * 4 + c]   = (float)rb_rn_fin[rb].m[r][c].im;
+                            sp->chol4_re[r * 4 + c] = (float)L_rb[rb][r][c].re;
+                            sp->chol4_im[r * 4 + c] = (float)L_rb[rb][r][c].im;
+                        }
+                    }
                 }
                 /* 真实 RF/DFE 损伤: 实测残余 CFO 跨符号相位旋转 + 实测残余 STO 频域相位斜坡 + ADC 定点量化 */
                 {
@@ -2093,7 +2178,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             if (es >= cqi_snr_thr[ci]) cqi = ci + 1;
         }
         out->csi_cqi = cqi;
-        out->csi_ri  = (n_rx >= 4 && es > 14.0 && !out->ne_diag.is_wb_colored) ? 4 : ((n_rx >= 2 && es > 9.0 && !out->ne_diag.is_wb_colored) ? 2 : 1);
+        out->csi_ri  = 1;
         out->csi_rec_mcs = (cqi * 27) / 15;
         out->csi_pmi = pmi_best;
         out->csi_pmi_gain_db = pmi_gain_db;
@@ -2121,24 +2206,27 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
 
         /* 真实 2x2 复信道矩阵奇异值条件数 kappa(H) = sigma_max / sigma_min (来自 G = H^H H 特征值) */
         double h00_norm = hypot((double)h_est_all[0].re, (double)h_est_all[0].im);
-        if (n_rx >= 2 && n_lay >= 2) {
-            C2 a00 = h_est_all[0], a01 = h_est_all[1];
-            C2 a10 = h_est_all[2], a11 = h_est_all[3];
-            double g00 = c2abs2(a00) + c2abs2(a10);
-            double g11 = c2abs2(a01) + c2abs2(a11);
-            C2 g01 = c2add(c2mul(c2conj(a00), a01), c2mul(c2conj(a10), a11));
-            double tr = g00 + g11;
-            double det = g00 * g11 - c2abs2(g01);
-            double disc = sqrt(fmax(0.0, tr * tr - 4.0 * det));
-            double lam_max = 0.5 * (tr + disc);
-            double lam_min = 0.5 * (tr - disc);
-            out->singular_s1 = (float)sqrt(fmax(0.0, lam_max));
-            out->singular_s2 = (float)sqrt(fmax(0.0, lam_min));
-            out->mimo_cond_num = (float)sqrt(fmax(1.0, lam_max / fmax(1e-8, lam_min)));
-        } else {
-            out->singular_s1 = (float)h00_norm;
-            out->singular_s2 = (float)h00_norm;
-            out->mimo_cond_num = 1.0f;
+        {
+            double sig_avg[4] = {0, 0, 0, 0};
+            int n_samp_svd = (n_sc >= 4) ? 4 : 1;
+            for (int si = 0; si < n_samp_svd; si++) {
+                int sc_s = (si * n_sc) / n_samp_svd;
+                double sig_k[4];
+                nr_hermitian_svd(&h_est_all[sc_s * n_rx * n_lay], n_rx, n_lay, sig_k);
+                for (int k = 0; k < 4; k++) sig_avg[k] += sig_k[k] / (double)n_samp_svd;
+            }
+            for (int k = 0; k < 4; k++) out->singular_s[k] = (float)sig_avg[k];
+            out->singular_s1 = out->singular_s[0];
+            out->singular_s2 = (n_lay >= 2) ? out->singular_s[1] : out->singular_s[0];
+            double s_min = (n_lay >= 2) ? sig_avg[n_lay - 1] : sig_avg[0];
+            out->mimo_cond_num = (n_lay >= 2) ? (float)(sig_avg[0] / fmax(1e-4, s_min)) : 1.0f;
+            int rank_svd = 1;
+            for (int k = 1; k < n_lay; k++) {
+                double mode_snr = (sig_avg[k] * sig_avg[k]) * snr_lin / (double)n_lay;
+                if (sig_avg[k] > 0.16 * sig_avg[0] && mode_snr > 2.5) rank_svd = k + 1;
+            }
+            if (rank_svd == 3) rank_svd = 2;
+            out->csi_ri = rank_svd;
         }
         for (int rb = 0; rb < nrb_v && rb < 24; rb++) {
             CtpFixedTrace rtr;
@@ -2432,6 +2520,7 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     out->pdcch_crc_ok = last.pdcch_crc_ok; out->pdcch_bit_errors = last.pdcch_bit_errors;
     out->sc_probe = last.sc_probe;
     out->singular_s1 = last.singular_s1; out->singular_s2 = last.singular_s2;
+    memcpy(out->singular_s, last.singular_s, sizeof(out->singular_s));
     memcpy(out->ctp_rb_shift_r, last.ctp_rb_shift_r, sizeof(out->ctp_rb_shift_r));
     memcpy(out->ctp_rb_exp_hw,  last.ctp_rb_exp_hw,  sizeof(out->ctp_rb_exp_hw));
     memcpy(out->polar_bit_role, last.polar_bit_role, sizeof(out->polar_bit_role));

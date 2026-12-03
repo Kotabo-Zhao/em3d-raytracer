@@ -99,6 +99,7 @@ static void draw_deriv_step_card(int step_no, const char *title, const char *why
 
 #include "visual_diagrams.hpp"
 #include "beginner_quests_extra.hpp"
+#include "pipeline_inspector.hpp"
 
 /* Q1 沙盒: OFDM 时域波形 + ADC B-bit 阶梯量化误差可视化 */
 static void draw_sandbox_q1_tx_adc(float w, float h) {
@@ -447,6 +448,46 @@ struct TeachInsight {
     const char *q_exp;
 };
 
+
+struct ProtoEncyclopedia {
+    const char *spec_ref;
+    const char *why_design;
+    const char *evolution;
+};
+
+static const ProtoEncyclopedia g_proto_ency[10] = {
+    { "3GPP TS 38.211 §5.1.3~5.1.5, §5.3.1, §7.3.1.1 | TS 38.212 §5.2.2, §5.4.2",
+      "【通俗】发端就像打包精密仪器：先用随机码打散规律（加扰），再把比特装进抗误判的格子里（Gray-QAM），最后给每个箱子垫上防撞泡沫（CP循环前缀）。\n【专业】① 31阶Gold序列提供 2^31-1 条低互相关序列，避免连0/连1频谱尖峰并将邻区干扰白化；② 强制打孔前 2Zc 高连接度系统位，以少量初始冗余换取更低瀑布区译码门限；③ Gray映射保证相邻星座点汉明距离=1，单次符号误判仅翻转1比特。",
+      "4G→5G演进：LTE 固定 15 kHz 子载波间隔，而 5G NR 引入可变参数集 Δf = 15·2^μ kHz (μ=0..4)——低频广覆盖用小间隔+长CP抗大多径，高频毫米波用大间隔+短符号抗相位噪声与大频偏。" },
+    { "3GPP TR 38.901 §7.3~7.5 (UMa/UMi 空间信道) | ITU-R P.2040 / P.526",
+      "【通俗】无线电波在城市里既像手电光束（直射/玻璃镜面反射），又像声音能拐弯（楼顶棱角绕射）；双极化天线相当于同时用“横竖两条互不串线的车道”发数据。\n【专业】① ±45°交叉极化阵列依靠 LOS 约 15 dB 的 XPD 交叉极化鉴别度，使纯视距 2×2 信道矩阵保持满秩 (Rank-2)；② 双射线断点 d'_BP = 4·h'_BS·h'_UT·f_c/c 之前路损斜率为 20 dB/dec，越过断点后地面反相反射相消，斜率陡增至 40 dB/dec。",
+      "4G→5G演进：从传统二维统计衰落模型升级为 3D 全空间几何模型（引入俯仰角 AoD_el/AoA_el 与站点级三维射线追踪），精准刻画高楼峡谷、植物衰减、路灯与人体遮挡。" },
+    { "3GPP TS 38.211 §7.4.2.2~7.4.2.3 (PSS/SSS) & §7.4.3.1 (SSB 结构)",
+      "【通俗】手机开机就像在漆黑广场找暗号：先听最响亮的 3 声哨音（PSS）对齐时间，再对上 336 种密码（SSS）认出基站编号（PCI），最后用 CP 和双导频把时钟与频率微调到分毫不差。\n【专业】① PSS 采用 127 点 m-序列（3 组循环移位对应 N_ID^(2)=0,1,2），SSS 确定 N_ID^(1)∈[0,335]，合成 PCI=3·N_ID^(1)+N_ID^(2)；② van de Beek 利用 CP 拷贝相关性盲估粗 STO 与小数倍频偏 FFO；③ 双 DM-RS 间隔 9 符号实现高精度细 CFO 与解卷绕细 STO 闭环。",
+      "4G→5G演进：5G 将 LTE 的 Zadoff-Chu PSS 改为 m-序列（彻底消除大频偏下的定时-频偏伪峰模糊），PCI 容量从 504 翻倍至 1008，且同步块 SSB 固定在 20 RB 内并支持波束扫描。" },
+    { "3GPP TS 38.211 §7.4.1.1 (Front-Loaded 前置 + Additional 附加 DM-RS)",
+      "【通俗】DM-RS 就像混在货车队里的“标准色卡”：接收端把收到的色卡和标准样板一对比，就能看出路上褪色了多少（信道失真）；正交码 CDM2 让两块色卡叠在同一位置却能靠加减法完美分开。\n【专业】① RAWCE 用 31 阶 Gold 序列共轭解扰（芯片定点 ×181>>8 近似 1/√2）；② FD-CDM2 利用 [+1,+1] 与 [+1,-1] 蝶形加减分离 Port 0/1，使两层共享同一组 RE 且单端口导频功率翻倍 (+3 dB)。",
+      "4G→5G演进：5G 彻底取消了 LTE 全时隙常开的小区参考信号 CRS，改为按需发送的前置 DM-RS (l0=2)——收到第 2 个符号即可启动基带流水线实现超低时延，空闲时隙直接关断射频大幅节能。" },
+    { "3GPP TS 38.211 §7.4.1.1.2 (Type 1 Comb-2 / Type 2 导频密度)",
+      "【通俗】只靠几个零星导频猜出整条带宽的信道，就像只量了桥上几个桥墩的高度去画整座桥面：LS 是直线硬连（容易被噪声带偏），LMMSE 则是懂建筑力学的专家，结合噪声大小平滑还原真实曲线。\n【专业】① Type 1 DM-RS 每 2 个子载波放 1 个导频（Comb-2），由奈奎斯特采样定理可无混叠恢复最大时延扩展 τ_max ≤ T_u/4（远超 7% 正常 CP）；② 2D 分离式估计先频域 Wiener/DFT 去噪，再时域基于 Jakes 模型 J0(2πf_dΔt) 对双 DM-RS 做 14 符号内插。",
+      "4G→5G演进：LTE 靠密集分散的 CRS 做 2D 插值；5G 按移动速度动态配置 1~4 个 DM-RS 符号，静态时仅发前置 1 符号省开销，300 km/h 高铁场景自动开启附加导频抗快衰落。" },
+    { "3GPP TS 38.101-4 (MMSE-IRC 接收机强制一致性规范)",
+      "【通俗】普通合并（MRC）像在嘈杂餐厅里把两只耳朵声音直接相加；IRC 则是高端降噪耳机——先算出隔壁桌吵闹声传来的方向（R_nn 非对角相关性），再精准朝那个方向挖出一个“静音零陷”！\n【专业】① Fused NE 从 H_raw - H_mmse 残差提取每 RB 空间协方差矩阵 R_nn，经频域平滑、MMSE 压缩补偿与门限状态机识别受扰 RB；② Cholesky 分解 R_nn = L·L^H 并左乘 L^-1 完成空间白化，使有色干扰化为独立白噪声。",
+      "4G→5G演进：5G 同频密集组网下小区边缘受限于邻区定向干扰而非热噪声，3GPP 将 MMSE-IRC 纳入终端强制一致性要求，分 RB 级色噪检测相比全带平均可多捞回 6~12 dB 有效 SINR。" },
+    { "3GPP TS 38.211 §7.3.1.3 (Layer Mapping) | TS 38.101-4 (Advanced MIMO Rx)",
+      "【通俗】两根天线同时发两路数据会在空中混成一团：ZF 是硬扯开（容易把噪声拉爆）；MMSE 会权衡噪声温和拆解；MMSE-SIC 先拆出最清楚的一路擦掉再拆下一路；RML/MLD 则是拿标准答案表逐个比对找最像的组合。\n【专业】① 增广矩阵 [H_w; σI] 经 Givens QR 旋转得上三角 R 与 z，一次分解即可同步求出无偏 MMSE 估计与 RML 树搜索骨架；② RML 结合列范数流排序与超球半径剪枝 T_rad，用极低算力逼近穷举 MLD 的满分集增益。",
+      "4G→5G演进：5G 将 1~4 层统一为单码字（Single Codeword）以精简 HARQ 反馈并利用 LDPC 跨层分集；芯片端广泛采用增广 QRD + 化简最大似然树搜索（RML）取代高复杂度穷举 MLD。" },
+    { "3GPP TS 38.212 §5.3.2 (QC-LDPC 基图 BG1/BG2 与 Table 5.3.2-1)",
+      "【通俗】LLR 软信息不是武断地说“0 或 1”，而是给出“把握有多大”；LDPC 译码则像一场圆桌核账：每个比特和相连的校验方程反复互报置信度，错的比特很快会被周围正确的方程集体拉回正轨。\n【专业】① Gray-QAM 分段线性折叠 LLR 以极简绝对值运算等价实现 Max-Log-MAP；② QC-LDPC 由 Zc×Zc 循环移位矩阵构成，分层 OMS/NMS 用 min1/min2 与偏置/缩放逼近精确 SPA（差距 <0.1 dB），且分层更新使迭代收敛速度翻倍。",
+      "4G→5G演进：5G 业务信道放弃了 4G 的串行 Turbo 码，全面转向高度可并行的准循环 QC-LDPC（BG1 面向高速大块，BG2 面向覆盖小包），一举打通 20 Gbps 峰值译码瓶颈并消除高码率错误平层。" },
+    { "3GPP TS 38.212 §5.3.1, §5.4.1~5.4.2 (Polar & HARQ-IR) | TS 38.213 §10.1",
+      "【通俗】HARQ-IR 就像传模糊照片时每次补发不同角度的新高清碎片（RV0→2→3→1），叠在一起越拼越清晰；Polar 码则是专门给短指令（PDCCH）定制的超级保险箱，把可靠度集中到信息位上。\n【专业】① HARQ-IR 按环形缓冲起始指针 k0(RV) 逐次补发新校验位，同时获得能量合并与码率降低的双重增益；② PDCCH 采用 Polar 码 + 24-bit 全 1 前缀 CRC24C（防全零噪声虚警），CA-SCL (L=8) 通过保留 8 条最优路径并用 CRC 择优显著超越传统 SC。",
+      "4G→5G演进：5G 控制信道用 Polar 码取代了 4G 的咬尾卷积码（TBCC），在 30~140 bit 短码区间逼近香农有限码长极限；配合 Non-ovlp CCE 缓存与 Candi-SNR 早停大幅降低手机盲检功耗。" },
+    { "3GPP TS 38.214 §5.2.2 (Type I 单面板码本 & 10% BLER CQI 门限表)",
+      "【通俗】手机测完信道后不会把庞大的复数矩阵直接传回基站，而是压缩成 3 个精简指令：发几路流（RI）、波束往哪歪（PMI）、能跑多高档位（CQI），让基站下一毫秒立刻精准对焦！\n【专业】① 通过信道奇异值分解 H=UΣV^H 得到条件数 κ=σ1/σ2，决定发 Rank-2 双流还是降秩 Rank-1 集中能量；② 在 3GPP Type I 公共酉码本中遍历求最大互信息确定 PMI；③ 按 10% 初传 BLER 门限映射 CQI (0..15) 与推荐 MCS。",
+      "4G→5G演进：5G 引入更精细的 Type I/Type II 多面板高分辨率码本与 256QAM CQI 表，锚定 10% 初传 BLER 配合 1 次 HARQ 重传，在残余误块率 <10^-3 与极限频谱效率之间取得黄金平衡。" }
+};
+
 static const TeachInsight g_teach_insights[10] = {
     { "加扰像给快递箱贴随机条码防止分拣机卡壳；CP 循环前缀像在每句语音前加一小段回声缓冲，让上一句的余音不会撞到下一句。",
       "芯片实坑：忘记除以 √E_QAM 会让 64/256QAM 发射功率飙升 42~170 倍导致 PA 严重削顶；ADC 位宽 < 6 bit 时量化底噪会直接锁死高阶 QAM 上限。",
@@ -542,10 +583,21 @@ static void draw_beginner_classroom_view() {
     float q8_d0_sq = 0.0f, q8_d1_sq = 0.0f;
     float q10_caps[4] = {0}; int q10_best = 0;
 
-    /* 2. 左栏 (46%): 可调滑块 + 物理直觉微沙盒 */
+    if (g_pi_anim_play) g_pi_anim_t += ImGui::GetIO().DeltaTime * g_pi_anim_speed;
+
+    /* 2. 左栏 (45%): 阶段感知 14×N 资源网格标注 + 60FPS 流程动画 + 互动参数微沙盒 */
     ImGui::BeginChild("##BegLeftSandbox", ImVec2(left_w, body_h), true);
     {
-        ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "【互动参数调节与物理直觉画布 · 右侧全部公式与矩阵同步重算】");
+        ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "【资源网格标注 · 60FPS 流程动画 · 互动微沙盒】");
+        ImGui::SameLine();
+        if (ImGui::SmallButton(g_pi_anim_play ? "⏸ 暂停动画" : "▶ 播放动画")) g_pi_anim_play = !g_pi_anim_play;
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(S(74.0f));
+        ImGui::SliderFloat("##pi_spd", &g_pi_anim_speed, 0.3f, 2.5f, "%.1fx");
+        /* 阶段感知 14×N 时频资源网格: 实时高亮当前关卡所有参与计算的 RE / RB / 符号 */
+        draw_stage_re_grid_annotated(g_quest_idx);
+        /* 本关专属 60FPS 动画图形化解说 (融合原全流程透视全部动画) */
+        draw_stage_anim_embed(g_quest_idx);
         if (g_quest_idx == 0) {
             ImGui::RadioButton("原比特 b=0", &g_sb_tx_b0, 0); ImGui::SameLine(); ImGui::RadioButton("原比特 b=1", &g_sb_tx_b0, 1);
             ImGui::SameLine();
@@ -598,9 +650,8 @@ static void draw_beginner_classroom_view() {
             ImGui::Checkbox("同步主仿真真实 2×2 信道 (SC k)", &g_sb_mimo_live);
             const char *malgs[5] = { "ZF (迫零线性)", "MMSE (最小均方误差)", "MMSE-SIC (V-BLAST串行抵消)", "K-Best / RML (QR树搜索)", "MLD (穷举最大似然)" };
             if (ImGui::Combo("经典MIMO算法##ma", &g_sb_mimo_alg, malgs, 5)) {
-                if (g_sb_mimo_alg == 0) { g_nrcfg.eq_mode = MIMO_ALG_ZF; start_nr(); }
-                else if (g_sb_mimo_alg == 1 || g_sb_mimo_alg == 2) { g_nrcfg.eq_mode = MIMO_ALG_MMSE; start_nr(); }
-                else { g_nrcfg.eq_mode = MIMO_ALG_RML; start_nr(); }
+                static const int map_eq[5] = { MIMO_ALG_ZF, MIMO_ALG_MMSE, MIMO_ALG_MMSE_SIC, MIMO_ALG_RML, MIMO_ALG_MLD };
+                g_nrcfg.eq_mode = map_eq[g_sb_mimo_alg % 5]; start_nr();
             }
             if (!g_sb_mimo_live) {
                 ImGui::SliderFloat("空间相关性 ρ (控制条件数 κ)", &g_sb_mimo_rho, 0.0f, 0.94f, "%.2f");
@@ -697,6 +748,13 @@ static void draw_beginner_classroom_view() {
             ImGui::SameLine(); ImGui::TextWrapped("%s", ins.analogy);
             ImGui::TextColored(ImVec4(0.98f, 0.72f, 0.30f, 1.0f), "⚠ 芯片/工程避坑:");
             ImGui::SameLine(); ImGui::TextWrapped("%s", ins.pitfall);
+            ImGui::Separator();
+            const ProtoEncyclopedia &pe = g_proto_ency[g_quest_idx];
+            ImGui::TextColored(ImVec4(0.42f, 0.78f, 1.0f, 1.0f), "📘 3GPP 协议规范: %s", pe.spec_ref);
+            ImGui::TextColored(ImVec4(0.82f, 0.70f, 1.0f, 1.0f), "🏛 为什么这么设计 (通俗+专业):");
+            ImGui::TextWrapped("%s", pe.why_design);
+            ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.88f, 1.0f), "🔄 4G→5G 演进与权衡:");
+            ImGui::SameLine(); ImGui::TextWrapped("%s", pe.evolution);
             ImGui::EndChild();
             ImGui::PopStyleColor();
         }

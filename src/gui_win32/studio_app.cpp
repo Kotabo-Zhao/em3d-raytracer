@@ -122,12 +122,35 @@ static int      g_pdcch_yp = 39827, g_pdcch_uniq = 7, g_pdcch_saved = 1;
 static int      g_pdcch_cce_hits[48] = {0};
 static float    g_sc_x[128];
 
-/* A/B 基准快照对比 */
+/* A/B 基准快照并排对比 + 多帧轨迹演进历史 */
 struct BaselineSnap {
     bool   valid = false;
-    double sinr = 0.0, nmse = 0.0, tput = 0.0;
+    double sinr = 0.0, nmse = 0.0, tput = 0.0, evm = 0.0, bler = 0.0, gops = 0.0;
+    int    ri = 1, pmi = 0, cqi = 0;
+    char   label[64] = "";
 };
 static BaselineSnap g_baseA;
+static bool         g_show_ab_card = false;
+static uint32_t     g_traj_last_gen = 0;
+static int          g_traj_n = 0;
+static float        g_traj_x[64], g_traj_sinr[64], g_traj_tput[64], g_traj_cqi[64], g_traj_pmi[64], g_traj_harq[64];
+
+static void capture_baseline_a() {
+    NrHwPpa ppa; nr_estimate_hw_ppa(&g_nrcfg, &g_nr, &ppa);
+    g_baseA.valid = true;
+    g_baseA.sinr  = g_nr_ok ? g_nr.post_sinr_db : 0.0;
+    g_baseA.nmse  = g_nr_ok ? g_nr.ce_mse_db : 0.0;
+    g_baseA.tput  = g_nr_ok ? g_nr.throughput_mbps : 0.0;
+    g_baseA.evm   = g_nr_ok ? g_nr.evm_pct : 0.0;
+    g_baseA.bler  = g_nr_ok ? g_nr.bler : 0.0;
+    g_baseA.ri    = g_nr_ok ? g_nr.csi_ri : 1;
+    g_baseA.pmi   = g_nr_ok ? g_nr.csi_pmi : 0;
+    g_baseA.cqi   = g_nr_ok ? g_nr.csi_cqi : 0;
+    g_baseA.gops  = ppa.gops_total;
+    snprintf(g_baseA.label, sizeof(g_baseA.label), "%s %dx%d %s/%s",
+             g_nrcfg.rat_mode ? "LTE" : "NR", g_nrcfg.n_rx, g_nr.n_layers_used > 0 ? g_nr.n_layers_used : g_nrcfg.n_layers,
+             g_nrcfg.mrc_en ? "MRC" : "IRC", g_nrcfg.ce_mode == NR_CE_LMMSE ? "LMMSE" : (g_nrcfg.ce_mode == NR_CE_DFT ? "DFT" : "LS"));
+}
 
 /* ==================== 窗口自适应缩放、持续通信仿真与全链路公式数据流状态 ==================== */
 static float g_ui_scale = 1.0f;
@@ -1217,11 +1240,14 @@ static void draw_studio_ui() {
             ImGui::SameLine();
         }
         ImGui::TextDisabled("|"); ImGui::SameLine();
-        if (ImGui::Button(g_baseA.valid ? "更新基准A" : "基准A", ImVec2(0, 0))) {
-            g_baseA.valid = true;
-            g_baseA.sinr  = g_nr_ok ? g_nr.post_sinr_db : 0.0;
-            g_baseA.nmse  = g_nr_ok ? g_nr.ce_mse_db : 0.0;
-            g_baseA.tput  = g_nr_ok ? g_nr.throughput_mbps : 0.0;
+        if (ImGui::Button(g_baseA.valid ? "更新A" : "锁基准A", ImVec2(0, 0))) {
+            capture_baseline_a();
+            g_show_ab_card = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(g_show_ab_card ? "隐藏A/B" : "A/B对比", ImVec2(0, 0))) {
+            if (!g_baseA.valid) capture_baseline_a();
+            g_show_ab_card = !g_show_ab_card;
         }
         ImGui::SameLine();
         if (ImGui::Button(g_dark_theme ? "浅色" : "深色", ImVec2(0, 0))) {
@@ -2271,6 +2297,96 @@ static void draw_studio_ui() {
         }
         ImGui::EndChild();
 
+    }
+
+    /* 记录多帧轨迹演进数据 (当帧号 g_nr_gen 更新时追加到 64 帧滚动缓冲) */
+    if (g_nr_ok && g_nr_gen != g_traj_last_gen) {
+        g_traj_last_gen = g_nr_gen;
+        if (g_traj_n < 64) {
+            int k = g_traj_n++;
+            g_traj_x[k] = (float)k;
+            g_traj_sinr[k] = (float)g_nr.post_sinr_db;
+            g_traj_tput[k] = (float)g_nr.throughput_mbps;
+            g_traj_cqi[k]  = (float)g_nr.csi_cqi;
+            g_traj_pmi[k]  = (float)g_nr.csi_pmi;
+            g_traj_harq[k] = (float)g_nr.tx_used;
+        } else {
+            memmove(g_traj_sinr, g_traj_sinr + 1, 63 * sizeof(float));
+            memmove(g_traj_tput, g_traj_tput + 1, 63 * sizeof(float));
+            memmove(g_traj_cqi,  g_traj_cqi  + 1, 63 * sizeof(float));
+            memmove(g_traj_pmi,  g_traj_pmi  + 1, 63 * sizeof(float));
+            memmove(g_traj_harq, g_traj_harq + 1, 63 * sizeof(float));
+            g_traj_sinr[63] = (float)g_nr.post_sinr_db;
+            g_traj_tput[63] = (float)g_nr.throughput_mbps;
+            g_traj_cqi[63]  = (float)g_nr.csi_cqi;
+            g_traj_pmi[63]  = (float)g_nr.csi_pmi;
+            g_traj_harq[63] = (float)g_nr.tx_used;
+        }
+    }
+
+    /* 专用 A/B 快照并排差值对比卡 (含 4 组一键对照实验) */
+    if (g_show_ab_card && g_baseA.valid) {
+        ImGui::SetNextWindowSize(ImVec2(S(500.0f), S(300.0f)), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("A/B 基准快照并排对比卡##ABDiff", &g_show_ab_card)) {
+            NrHwPpa ppa_b; nr_estimate_hw_ppa(&g_nrcfg, &g_nr, &ppa_b);
+            ImGui::TextDisabled("一键基准切换 (先锁当前为A并切换B):");
+            if (ImGui::SmallButton("MRC→IRC")) { capture_baseline_a(); g_nrcfg.interf_inr_db = 12.0; g_nrcfg.mrc_en = 0; start_nr(); }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("LS→LMMSE")) { capture_baseline_a(); g_nrcfg.ce_mode = NR_CE_LMMSE; start_nr(); }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("2×2→4×4")) { capture_baseline_a(); g_nrcfg.n_rx = 4; g_nrcfg.n_layers = 4; start_nr(); }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("强4流→Auto-RI")) { capture_baseline_a(); g_nrcfg.n_rx = 4; g_nrcfg.n_layers = 4; g_nrcfg.auto_ri_en = 1; g_nrcfg.pmi_precoding_en = 1; start_nr(); }
+            if (ImGui::BeginTable("##ABTable", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+                ImGui::TableSetupColumn("核心指标");
+                ImGui::TableSetupColumn(g_baseA.label[0] ? g_baseA.label : "快照 A");
+                ImGui::TableSetupColumn("当前配置 B");
+                ImGui::TableSetupColumn("差值 Δ (B - A)");
+                ImGui::TableHeadersRow();
+                auto row_f = [](const char *name, double a, double b, const char *fmt, bool higher_better) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0); ImGui::Text("%s", name);
+                    ImGui::TableSetColumnIndex(1); ImGui::Text(fmt, a);
+                    ImGui::TableSetColumnIndex(2); ImGui::Text(fmt, b);
+                    double d = b - a;
+                    bool good = higher_better ? (d >= 0.0) : (d <= 0.0);
+                    ImGui::TableSetColumnIndex(3);
+                    ImGui::TextColored(good ? ImVec4(0.30f, 0.94f, 0.65f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f), "%+.2f", d);
+                };
+                row_f("后均衡 SINR (dB)", g_baseA.sinr, g_nr.post_sinr_db, "%.2f", true);
+                row_f("EVM (%)",          g_baseA.evm,  g_nr.evm_pct,      "%.2f", false);
+                row_f("CE NMSE (dB)",     g_baseA.nmse, g_nr.ce_mse_db,    "%.2f", false);
+                row_f("BLER",             g_baseA.bler, g_nr.bler,         "%.3f", false);
+                row_f("有效吞吐 (Mbps)",  g_baseA.tput, g_nr.throughput_mbps, "%.2f", true);
+                row_f("芯片算力 (GOPS)",  g_baseA.gops, ppa_b.gops_total,  "%.2f", false);
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0); ImGui::Text("闭环 CSI (RI/PMI/CQI)");
+                ImGui::TableSetColumnIndex(1); ImGui::Text("RI=%d PMI=%d CQI=%d", g_baseA.ri, g_baseA.pmi, g_baseA.cqi);
+                ImGui::TableSetColumnIndex(2); ImGui::Text("RI=%d PMI=%d CQI=%d", g_nr.csi_ri, g_nr.csi_pmi, g_nr.csi_cqi);
+                ImGui::TableSetColumnIndex(3); ImGui::Text("ΔCQI %+d", g_nr.csi_cqi - g_baseA.cqi);
+                ImGui::EndTable();
+            }
+        }
+        ImGui::End();
+    }
+
+    /* 多帧轨迹动态演进监控窗 (开启「▶ 漫游UE轨迹」时自动弹出) */
+    if (g_ue_anim_play && g_traj_n >= 2) {
+        ImGui::SetNextWindowSize(ImVec2(S(520.0f), S(270.0f)), ImGuiCond_FirstUseEver);
+        if (ImGui::Begin("📈 多帧沿轨迹动态演进 (多普勒 / PMI / CQI / 吞吐)##TrajEvo", &g_ue_anim_play)) {
+            ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f),
+                "UE=(%.1f, %.1f)m | 多普勒=%.0fHz | RI=%d PMI=%d CQI=%d | HARQ=%d次 | 吞吐=%.2f Mbps",
+                g_rb.x, g_rb.y, g_nr.doppler_hz, g_nr.csi_ri, g_nr.csi_pmi, g_nr.csi_cqi, g_nr.tx_used, g_nr.throughput_mbps);
+            if (ImPlot::BeginPlot("##TrajPlot", ImVec2(-1, -1))) {
+                ImPlot::SetupAxes("帧序号", "SINR (dB) / 吞吐 (Mbps) / CQI", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                ImPlot::PlotLine("SINR (dB)",  g_traj_x, g_traj_sinr, g_traj_n);
+                ImPlot::PlotLine("吞吐 (Mbps)", g_traj_x, g_traj_tput, g_traj_n);
+                ImPlot::PlotLine("CQI (0..15)", g_traj_x, g_traj_cqi,  g_traj_n);
+                ImPlot::PlotLine("PMI 码字",    g_traj_x, g_traj_pmi,  g_traj_n);
+                ImPlot::EndPlot();
+            }
+        }
+        ImGui::End();
     }
 
     ImGui::End();

@@ -2,6 +2,9 @@
 #include "em3d/mimo_rx.h"
 #include <math.h>
 #include <string.h>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 static inline double clampd(double x, double lo, double hi) {
     return x < lo ? lo : (x > hi ? hi : x);
@@ -249,12 +252,25 @@ static void augmented_givens_qrd(const C2 H[MIMO_MAX_RX][MIMO_MAX_LAYERS],
             double b = M[row][col].re;
             double r = hypot(a, b);
             double cg = a / r, sg = b / r;
+#if defined(__SSE2__)
+            __m128d vcg = _mm_set1_pd(cg);
+            __m128d vsg = _mm_set1_pd(sg);
+            for (int k = col; k <= nt; k++) {
+                __m128d v0 = _mm_loadu_pd(&M[col][k].re);
+                __m128d v1 = _mm_loadu_pd(&M[row][k].re);
+                __m128d t0 = _mm_add_pd(_mm_mul_pd(v0, vcg), _mm_mul_pd(v1, vsg));
+                __m128d t1 = _mm_sub_pd(_mm_mul_pd(v1, vcg), _mm_mul_pd(v0, vsg));
+                _mm_storeu_pd(&M[col][k].re, t0);
+                _mm_storeu_pd(&M[row][k].re, t1);
+            }
+#else
             for (int k = col; k <= nt; k++) {
                 C2 t0 = c2add(c2scale(M[col][k],  cg), c2scale(M[row][k], sg));
                 C2 t1 = c2add(c2scale(M[col][k], -sg), c2scale(M[row][k], cg));
                 M[col][k] = t0;
                 M[row][k] = t1;
             }
+#endif
             M[row][col] = c2(0.0, 0.0);
         }
     }

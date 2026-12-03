@@ -2004,7 +2004,7 @@ static void draw_studio_ui() {
                     }
                 }
                 ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 20.0f);
-                ImGui::TextDisabled(g_nrcfg.rat_mode == 1 ? "紫:PDCCH(TBCC)  橙:CRS(l=0,4,7,11)  青:数据  红:色噪受扰" : "紫:PDCCH(Polar)  橙:DM-RS(l=2,11)  青:数据  红:色噪受扰");
+                ImGui::TextDisabled(g_nrcfg.rat_mode == 1 ? "RB级概览(精确RE见②10关): 紫:PDCCH(TBCC) 橙:CRS 青:Turbo数据 红:色噪" : "RB级概览(精确RE见②10关): 紫:PDCCH(Polar) 橙:DM-RS 青:LDPC数据 红:色噪");
             } else if (ImPlot::BeginPlot("##P4", ImVec2(-1, std::max(S(105.0f), ImGui::GetContentRegionAvail().y)), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
                 ImPlot::SetupAxes("RB", "噪声(dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                 if (g_nr_ok && g_nr.n_rb_vis > 0) {

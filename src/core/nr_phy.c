@@ -765,6 +765,236 @@ static void lte_tbcc_viterbi_decode(const float *llr3K, int K, uint8_t *out_bits
 }
 
 
+
+/* ======================== 3GPP TS 36.212 §5.1.3.2: 4G LTE 1/3 码率 8状态双RSC Turbo 码 + QPP交织 + Max-Log-MAP BCJR ======================== */
+static void lte_turbo_pick_qpp(int K_req, int *K_out, int *f1_out, int *f2_out) {
+    static const int tbl[][3] = {
+        {40,3,10}, {48,7,12}, {64,7,16}, {96,11,24}, {128,15,32}, {192,23,48},
+        {256,15,32}, {384,23,48}, {512,31,64}, {768,217,192}, {1024,31,64},
+        {1536,43,384}, {2048,31,64}, {3072,43,384}, {4096,31,64}, {6144,263,480}
+    };
+    int n = (int)(sizeof(tbl) / sizeof(tbl[0]));
+    for (int i = 0; i < n; i++) {
+        if (tbl[i][0] >= K_req) { *K_out = tbl[i][0]; *f1_out = tbl[i][1]; *f2_out = tbl[i][2]; return; }
+    }
+    *K_out = tbl[n - 1][0]; *f1_out = tbl[n - 1][1]; *f2_out = tbl[n - 1][2];
+}
+
+static void lte_rsc_encode(const uint8_t *u, int K, uint8_t *par, uint8_t tail_x[3], uint8_t tail_z[3]) {
+    uint8_t st = 0;
+    for (int i = 0; i < K; i++) {
+        uint8_t s0 = (uint8_t)((st >> 2) & 1u), s1 = (uint8_t)((st >> 1) & 1u), s2 = (uint8_t)(st & 1u);
+        uint8_t fb = (uint8_t)(s1 ^ s2);
+        uint8_t d  = (uint8_t)((u[i] & 1u) ^ fb);
+        par[i] = (uint8_t)(d ^ s0 ^ s2);
+        st = (uint8_t)((d << 2) | (st >> 1));
+    }
+    for (int t = 0; t < 3; t++) {
+        uint8_t s0 = (uint8_t)((st >> 2) & 1u), s1 = (uint8_t)((st >> 1) & 1u), s2 = (uint8_t)(st & 1u);
+        uint8_t fb = (uint8_t)(s1 ^ s2);
+        tail_x[t] = fb;
+        tail_z[t] = (uint8_t)(s0 ^ s2);
+        st = (uint8_t)(st >> 1);
+    }
+}
+
+
+/* TS 36.212 §5.1.4.1.1: 32列子块交织器 (使打孔均匀分散到整个码块，避免尾部校验位全被打孔!) */
+static void lte_subblock_interleave_idx(int K, int *out_idx) {
+    static const int P32[32] = {
+        0,16,8,24,4,20,12,28,2,18,10,26,6,22,14,30,
+        1,17,9,25,5,21,13,29,3,19,11,27,7,23,15,31
+    };
+    int R = (K + 31) / 32;
+    int pos = 0;
+    for (int j = 0; j < 32; j++) {
+        int col = P32[j];
+        for (int r = 0; r < R; r++) {
+            int orig = r * 32 + col;
+            if (orig < K) out_idx[pos++] = orig;
+        }
+    }
+}
+
+static void lte_turbo_encode_cb(const uint8_t *u_in, int K_eff, int K_qpp, int f1, int f2, uint8_t *cb_out) {
+    uint8_t *u0 = (uint8_t *)calloc((size_t)K_qpp, 1);
+    uint8_t *u1 = (uint8_t *)calloc((size_t)K_qpp, 1);
+    uint8_t *p1 = (uint8_t *)calloc((size_t)K_qpp, 1);
+    uint8_t *p2 = (uint8_t *)calloc((size_t)K_qpp, 1);
+    for (int i = 0; i < K_eff && i < K_qpp; i++) u0[i] = u_in[i] & 1u;
+    for (int i = 0; i < K_qpp; i++) {
+        int pi = (int)(((int64_t)f1 * i + (int64_t)f2 * i * i) % K_qpp);
+        u1[i] = u0[pi];
+    }
+    uint8_t tx1[3], tz1[3], tx2[3], tz2[3];
+    lte_rsc_encode(u0, K_qpp, p1, tx1, tz1);
+    lte_rsc_encode(u1, K_qpp, p2, tx2, tz2);
+    int idx = 0;
+    for (int i = 0; i < K_qpp; i++) cb_out[idx++] = u0[i];
+    for (int t = 0; t < 3; t++)     cb_out[idx++] = tx1[t];
+    for (int t = 0; t < 3; t++)     cb_out[idx++] = tx2[t];
+    int *sb_idx = (int *)malloc((size_t)K_qpp * sizeof(int));
+    lte_subblock_interleave_idx(K_qpp, sb_idx);
+    for (int i = 0; i < K_qpp; i++) { cb_out[idx++] = p1[sb_idx[i]]; cb_out[idx++] = p2[sb_idx[i]]; }
+    free(sb_idx);
+    for (int t = 0; t < 3; t++)     { cb_out[idx++] = tz1[t]; cb_out[idx++] = tz2[t]; }
+    free(u0); free(u1); free(p1); free(p2);
+}
+
+/* TS 36.212 §5.1.4.1.2: 速率匹配严格跳过 <NULL> 填充位 [K_eff .. K_qpp-1]，不浪费空口比特! */
+static void lte_turbo_rm(const uint8_t *cb_buf, int K_eff, int K_qpp, int N_w, int rv, int E, uint8_t *out_e) {
+    int k0 = ((rv & 3) * (N_w / 4)) % N_w;
+    int pos = k0, sent = 0;
+    while (sent < E) {
+        if (!(pos >= K_eff && pos < K_qpp)) out_e[sent++] = cb_buf[pos];
+        if (++pos >= N_w) pos = 0;
+    }
+}
+
+static void lte_turbo_dematch_accum(const float *llr_in, int E, int K_eff, int K_qpp, int N_w, int rv, float *cb_llr) {
+    int k0 = ((rv & 3) * (N_w / 4)) % N_w;
+    int pos = k0, rcv = 0;
+    while (rcv < E) {
+        if (!(pos >= K_eff && pos < K_qpp)) cb_llr[pos] += llr_in[rcv++];
+        if (++pos >= N_w) pos = 0;
+    }
+}
+
+static void lte_bcjr_component(const float *l_sys, const float *l_par, const float *l_a,
+                               const float tx_l[3], const float tz_l[3], int K,
+                               float *l_app, float *l_ext) {
+    int L = K + 3;
+    float *alpha = (float *)malloc((size_t)((L + 1) * 8) * sizeof(float));
+    float *beta  = (float *)malloc((size_t)((L + 1) * 8) * sizeof(float));
+    for (int s = 0; s < 8; s++) alpha[s] = (s == 0) ? 0.0f : -1e9f;
+    for (int t = 0; t < L; t++) {
+        float ls = (t < K) ? (l_sys[t] + l_a[t]) : tx_l[t - K];
+        float lp = (t < K) ? l_par[t] : tz_l[t - K];
+        float *ap = &alpha[t * 8], *an = &alpha[(t + 1) * 8];
+        for (int ns = 0; ns < 8; ns++) an[ns] = -1e9f;
+        for (int s = 0; s < 8; s++) {
+            float base = ap[s];
+            if (base < -1e8f) continue;
+            uint8_t s0 = (uint8_t)((s >> 2) & 1), s1 = (uint8_t)((s >> 1) & 1), s2 = (uint8_t)(s & 1);
+            uint8_t fb = (uint8_t)(s1 ^ s2);
+            for (int u = 0; u < 2; u++) {
+                if (t >= K && u != fb) continue;
+                uint8_t d = (uint8_t)(u ^ fb);
+                uint8_t z = (uint8_t)(d ^ s0 ^ s2);
+                int ns = (d << 2) | (s >> 1);
+                float g = 0.5f * ((u ? -ls : ls) + (z ? -lp : lp));
+                float v = base + g;
+                if (v > an[ns]) an[ns] = v;
+            }
+        }
+        float mx = an[0];
+        for (int s = 1; s < 8; s++) if (an[s] > mx) mx = an[s];
+        for (int s = 0; s < 8; s++) an[s] -= mx;
+    }
+    for (int s = 0; s < 8; s++) beta[L * 8 + s] = (s == 0) ? 0.0f : -1e9f;
+    for (int t = L - 1; t >= 0; t--) {
+        float ls = (t < K) ? (l_sys[t] + l_a[t]) : tx_l[t - K];
+        float lp = (t < K) ? l_par[t] : tz_l[t - K];
+        float *bn = &beta[(t + 1) * 8], *bc = &beta[t * 8];
+        for (int s = 0; s < 8; s++) {
+            uint8_t s0 = (uint8_t)((s >> 2) & 1), s1 = (uint8_t)((s >> 1) & 1), s2 = (uint8_t)(s & 1);
+            uint8_t fb = (uint8_t)(s1 ^ s2);
+            float best = -1e9f;
+            for (int u = 0; u < 2; u++) {
+                if (t >= K && u != fb) continue;
+                uint8_t d = (uint8_t)(u ^ fb);
+                uint8_t z = (uint8_t)(d ^ s0 ^ s2);
+                int ns = (d << 2) | (s >> 1);
+                float g = 0.5f * ((u ? -ls : ls) + (z ? -lp : lp));
+                float v = bn[ns] + g;
+                if (v > best) best = v;
+            }
+            bc[s] = best;
+        }
+        float mx = bc[0];
+        for (int s = 1; s < 8; s++) if (bc[s] > mx) mx = bc[s];
+        for (int s = 0; s < 8; s++) bc[s] -= mx;
+    }
+    for (int t = 0; t < K; t++) {
+        float ls = l_sys[t] + l_a[t], lp = l_par[t];
+        float *ap = &alpha[t * 8], *bn = &beta[(t + 1) * 8];
+        float m0 = -1e9f, m1 = -1e9f;
+        for (int s = 0; s < 8; s++) {
+            uint8_t s0 = (uint8_t)((s >> 2) & 1), s1 = (uint8_t)((s >> 1) & 1), s2 = (uint8_t)(s & 1);
+            uint8_t fb = (uint8_t)(s1 ^ s2);
+            for (int u = 0; u < 2; u++) {
+                uint8_t d = (uint8_t)(u ^ fb);
+                uint8_t z = (uint8_t)(d ^ s0 ^ s2);
+                int ns = (d << 2) | (s >> 1);
+                float v = ap[s] + 0.5f * ((u ? -ls : ls) + (z ? -lp : lp)) + bn[ns];
+                if (u == 0) { if (v > m0) m0 = v; }
+                else        { if (v > m1) m1 = v; }
+            }
+        }
+        float app = m0 - m1;
+        l_app[t] = app;
+        float ext = 0.75f * (app - l_sys[t] - l_a[t]);
+        if (ext > 32.0f) ext = 32.0f;
+        if (ext < -32.0f) ext = -32.0f;
+        l_ext[t] = ext;
+    }
+    free(alpha); free(beta);
+}
+
+static int lte_turbo_decode_cb(const float *cb_llr, int K_eff, int K_qpp, int f1, int f2, int max_iter, uint8_t *u_hat) {
+    float *ls0 = (float *)calloc((size_t)K_qpp, sizeof(float));
+    float *ls1 = (float *)calloc((size_t)K_qpp, sizeof(float));
+    float *lp1 = (float *)calloc((size_t)K_qpp, sizeof(float));
+    float *lp2 = (float *)calloc((size_t)K_qpp, sizeof(float));
+    float *la1 = (float *)calloc((size_t)K_qpp, sizeof(float));
+    float *la2 = (float *)calloc((size_t)K_qpp, sizeof(float));
+    float *app = (float *)calloc((size_t)K_qpp, sizeof(float));
+    float *ext = (float *)calloc((size_t)K_qpp, sizeof(float));
+    int   *pi_map = (int *)malloc((size_t)K_qpp * sizeof(int));
+    uint8_t *prev = (uint8_t *)calloc((size_t)K_qpp, 1);
+
+    int idx = 0;
+    for (int i = 0; i < K_qpp; i++) {
+        ls0[i] = cb_llr[idx++];
+        if (i >= K_eff) ls0[i] = 32.0f;
+    }
+    float tx1[3], tx2[3], tz1[3], tz2[3];
+    for (int t = 0; t < 3; t++) tx1[t] = cb_llr[idx++];
+    for (int t = 0; t < 3; t++) tx2[t] = cb_llr[idx++];
+    int *sb_idx = (int *)malloc((size_t)K_qpp * sizeof(int));
+    lte_subblock_interleave_idx(K_qpp, sb_idx);
+    for (int i = 0; i < K_qpp; i++) { lp1[sb_idx[i]] = cb_llr[idx++]; lp2[sb_idx[i]] = cb_llr[idx++]; }
+    free(sb_idx);
+    for (int t = 0; t < 3; t++)     { tz1[t] = cb_llr[idx++]; tz2[t] = cb_llr[idx++]; }
+    for (int i = 0; i < K_qpp; i++) {
+        pi_map[i] = (int)(((int64_t)f1 * i + (int64_t)f2 * i * i) % K_qpp);
+        ls1[i] = ls0[pi_map[i]];
+    }
+
+    int it_used = 0;
+    if (max_iter > 6) max_iter = 6;
+    if (max_iter < 1) max_iter = 1;
+    for (int it = 0; it < max_iter; it++) {
+        it_used = it + 1;
+        lte_bcjr_component(ls0, lp1, la1, tx1, tz1, K_qpp, app, ext);
+        for (int i = 0; i < K_qpp; i++) la2[i] = ext[pi_map[i]];
+        lte_bcjr_component(ls1, lp2, la2, tx2, tz2, K_qpp, app, ext);
+        int diffs = 0;
+        for (int i = 0; i < K_qpp; i++) {
+            int p_idx = pi_map[i];
+            la1[p_idx] = ext[i];
+            uint8_t b = (app[i] < 0.0f) ? 1u : 0u;
+            if (it > 0 && b != prev[p_idx]) diffs++;
+            prev[p_idx] = b;
+            if (p_idx < K_eff) u_hat[p_idx] = b;
+        }
+        if (it >= 1 && diffs == 0) break;
+    }
+    free(ls0); free(ls1); free(lp1); free(lp2); free(la1); free(la2);
+    free(app); free(ext); free(pi_map); free(prev);
+    return it_used;
+}
+
 /* ======================== 精确 1..4 阶 Hermitian Jacobi SVD (用于 2x2 / 4x2 / 4x4 真实奇异值与 RI 判决) ======================== */
 static void nr_hermitian_svd(const C2 *H, int n_rx, int n_lay, double *sig_out) {
     for (int i = 0; i < 4; i++) sig_out[i] = 0.0;
@@ -848,7 +1078,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
     /* 1. TB CRC (TS 38.212 §7.2.1: A <= 3824 用 CRC16, A > 3824 用 CRC24A) */
     int tb_crc_len = (tbs <= 3824) ? 16 : 24;
     int B = tbs + tb_crc_len;
-    int Kcb = (bg == 1) ? 8448 : 3840;
+    int Kcb = is_lte ? 6144 : ((bg == 1) ? 8448 : 3840); /* TS 36.212 §5.1.2: LTE Turbo Z_max=6144; NR BG1=8448, BG2=3840 */
     int C = 1, Bp = B;
     if (B > Kcb) {
         C = (B + (Kcb - 24) - 1) / (Kcb - 24);
@@ -876,6 +1106,13 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
 
     /* 2. 生成随机 TB 比特 + 附加 TB CRC + 码块分段 + LDPC 编码 */
     Em3dRng rng = { seed ? seed : 0xCAFEBABEULL };
+    int lte_K_qpp = 0, lte_f1 = 0, lte_f2 = 0, lte_N_w = 0;
+    if (is_lte) {
+        lte_turbo_pick_qpp(Kp, &lte_K_qpp, &lte_f1, &lte_f2);
+        lte_N_w = 3 * lte_K_qpp + 12;
+        out->tx_cb_k   = lte_K_qpp;
+        out->tx_cb_ncb = lte_N_w;
+    }
     uint8_t *tb_bits = (uint8_t *)malloc((size_t)B);
     uint8_t **cb_coded = (uint8_t **)calloc((size_t)C, sizeof(uint8_t *));
     float   **cb_llr_buf = (float **)calloc((size_t)C, sizeof(float *));
@@ -903,11 +1140,13 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
     int ok_alloc = 1;
     int s_pos = 0;
     for (int r = 0; r < C; r++) {
-        cb_coded[r]   = (uint8_t *)malloc((size_t)Ncb);
-        cb_llr_buf[r] = (float *)calloc((size_t)Ncb, sizeof(float));
-        uint8_t *u = (uint8_t *)calloc((size_t)K, 1);
-        uint8_t *x = (uint8_t *)calloc((size_t)(ldpc->nb * zc), 1);
-        if (!cb_coded[r] || !cb_llr_buf[r] || !u || !x) {
+        int cb_len_use = is_lte ? lte_N_w : Ncb;
+        int u_len_use  = is_lte ? (lte_K_qpp > Kp ? lte_K_qpp : Kp) : K;
+        cb_coded[r]   = (uint8_t *)malloc((size_t)cb_len_use);
+        cb_llr_buf[r] = (float *)calloc((size_t)cb_len_use, sizeof(float));
+        uint8_t *u = (uint8_t *)calloc((size_t)u_len_use, 1);
+        uint8_t *x = is_lte ? NULL : (uint8_t *)calloc((size_t)(ldpc->nb * zc), 1);
+        if (!cb_coded[r] || !cb_llr_buf[r] || !u || (!is_lte && !x)) {
             free(u); free(x); ok_alloc = 0; break;
         }
         int take = (C == 1) ? B : (Kp - 24);
@@ -916,8 +1155,12 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             uint32_t cbcrc = nr_crc24b(u, take);
             for (int i = 0; i < 24; i++) u[take + i] = (uint8_t)((cbcrc >> (23 - i)) & 1u);
         }
-        nrldpc_encode(ldpc, u, x);
-        memcpy(cb_coded[r], &x[2 * zc], (size_t)Ncb);
+        if (is_lte) {
+            lte_turbo_encode_cb(u, Kp, lte_K_qpp, lte_f1, lte_f2, cb_coded[r]);
+        } else {
+            nrldpc_encode(ldpc, u, x);
+            memcpy(cb_coded[r], &x[2 * zc], (size_t)Ncb);
+        }
         free(u); free(x);
     }
     if (!ok_alloc) goto cleanup_fail;
@@ -1044,10 +1287,15 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         /* 5a. 速率匹配 + Gold 加扰 + 3GPP Gray-QAM 调制 */
         int g_off = 0;
         for (int r = 0; r < C; r++) {
-            rate_match_cb(cb_coded[r], Ncb, K, Kp, zc, bg, rv_cur, E_cb[r], qm, &tx_coded[g_off]);
+            if (is_lte) lte_turbo_rm(cb_coded[r], Kp, lte_K_qpp, lte_N_w, rv_cur, E_cb[r], &tx_coded[g_off]);
+            else        rate_match_cb(cb_coded[r], Ncb, K, Kp, zc, bg, rv_cur, E_cb[r], qm, &tx_coded[g_off]);
             g_off += E_cb[r];
         }
-        uint32_t c_init_data = (uint32_t)(((uint64_t)(cfg->n_id & 0x3FF) + ((uint64_t)tx << 10)) & 0x7FFFFFFFu);
+        /* 精确 3GPP PDSCH 加扰初始化: NR TS 38.211 §7.3.1.1 | LTE TS 36.211 §6.3.1 */
+        uint32_t n_rnti_pdsch = 0x1234u;
+        uint32_t c_init_data = is_lte
+            ? (uint32_t)((((uint64_t)n_rnti_pdsch << 14) + ((uint64_t)(tx & 9) << 9) + (uint64_t)(cfg->n_id % 504)) & 0x7FFFFFFFu)
+            : (uint32_t)((((uint64_t)n_rnti_pdsch << 15) + (uint64_t)(cfg->n_id & 0x3FF)) & 0x7FFFFFFFu);
         gold_generate(c_init_data, 1600, G_total, scram_bits);
         if (tx == 0) {
             NrScProbe *sp = &out->sc_probe;
@@ -1314,6 +1562,9 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         C2 *h_est_d1     = (C2 *)calloc((size_t)(n_sc * n_rx * n_lay), sizeof(C2));
         uint32_t c_init_dmrs = is_lte ? rawce_cinit_lte_crs(tx * 2, 0, cfg->n_id % 504, 1) : rawce_cinit_nr_pdsch(tx, 2, cfg->n_id, 0, 0);
         gold_generate(c_init_dmrs, 1600, n_pil * 2, gold_dmrs);
+        uint8_t *gold_dmrs_l1 = (uint8_t *)malloc((size_t)(n_pil * 2));
+        uint32_t c_init_dmrs_l1 = is_lte ? rawce_cinit_lte_crs(tx * 2 + 1, 4, cfg->n_id % 504, 1) : rawce_cinit_nr_pdsch(tx, 11, cfg->n_id, 0, 0);
+        gold_generate(c_init_dmrs_l1, 1600, n_pil * 2, gold_dmrs_l1);
         double phi_dmrs_step = 2.0 * PI3 * cfo_tot_tx * dt_dmrs;
         C2 cfo_rot_l1 = c2(cos(phi_dmrs_step), sin(phi_dmrs_step));
         /* 第一级 CP 粗同步预补偿: 粗 CFO NCO + 粗 STO 频域去旋转 (在 RAWCE/CDM2 DeOCC 之前消除大时偏相移!) */
@@ -1355,7 +1606,10 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 }
                 C2 sig_sto = c2mul(sig, sto_rot);
                 C2 y = c2add(sig_sto, c2(sigma_axis * n0, sigma_axis * n1));
-                C2 y_l1 = c2add(c2mul(sig_sto, cfo_rot_l1), c2(sigma_axis * n0_1, sigma_axis * n1_1));
+                double ri1 = (gold_dmrs_l1[2 * p] ? -1.0 : 1.0) * 0.7071067811865475;
+                double rq1 = (gold_dmrs_l1[2 * p + 1] ? -1.0 : 1.0) * 0.7071067811865475;
+                C2 l1_gold_ratio = c2mul(c2(ri1, rq1), c2(ri, -rq));
+                C2 y_l1 = c2add(c2mul(c2mul(sig_sto, l1_gold_ratio), cfo_rot_l1), c2(sigma_axis * n0_1, sigma_axis * n1_1));
                 if (rb_has_intf) {
                     y    = c2add(y,    c2mul(h_intf[r], c2(intf_si, intf_sq)));
                     y_l1 = c2add(y_l1, c2mul(h_intf[r], c2(intf_si1, intf_sq1)));
@@ -1392,14 +1646,14 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     descr0 = c2((double)hi16 / 512.0, (double)hq16 / 512.0);
                     int16_t yi1 = (int16_t)fmax(-2048.0, fmin(2047.0, round(y_l1.re * 512.0)));
                     int16_t yq1 = (int16_t)fmax(-2048.0, fmin(2047.0, round(y_l1.im * 512.0)));
-                    rawce_descramble_fixed(&yi1, &yq1, &gold_dmrs[2 * p], 1, &hi16, &hq16);
+                    rawce_descramble_fixed(&yi1, &yq1, &gold_dmrs_l1[2 * p], 1, &hi16, &hq16);
                     descr1 = c2((double)hi16 / 512.0, (double)hq16 / 512.0);
                 } else {
                     float yfI = (float)y.re, yfQ = (float)y.im, hfI, hfQ;
                     rawce_descramble_float(&yfI, &yfQ, &gold_dmrs[2 * p], 1, &hfI, &hfQ);
                     descr0 = c2(hfI, hfQ);
                     yfI = (float)y_l1.re; yfQ = (float)y_l1.im;
-                    rawce_descramble_float(&yfI, &yfQ, &gold_dmrs[2 * p], 1, &hfI, &hfQ);
+                    rawce_descramble_float(&yfI, &yfQ, &gold_dmrs_l1[2 * p], 1, &hfI, &hfQ);
                     descr1 = c2(hfI, hfQ);
                 }
                 h_raw_pil[(p * n_rx + r) * n_lay + 0] = descr0;
@@ -1917,13 +2171,9 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                         }
                     }
                     if (n_rx >= 2 && n_lay >= 2) {
-                        C2 a00 = H_est_re[0], a01 = H_est_re[1], a10 = H_est_re[2], a11 = H_est_re[3];
-                        double g00 = c2abs2(a00) + c2abs2(a10);
-                        double g11 = c2abs2(a01) + c2abs2(a11);
-                        C2 g01 = c2add(c2mul(c2conj(a00), a01), c2mul(c2conj(a10), a11));
-                        double tr = g00 + g11, det = g00 * g11 - c2abs2(g01);
-                        double disc = sqrt(fmax(0.0, tr * tr - 4.0 * det));
-                        sp->sc_cond_num = (float)sqrt(fmax(1.0, (0.5*(tr+disc)) / fmax(1e-8, 0.5*(tr-disc))));
+                        double sig_sc[4];
+                        nr_hermitian_svd(H_est_re, n_rx, n_lay, sig_sc);
+                        sp->sc_cond_num = (float)(sig_sc[0] / fmax(1e-4, sig_sc[n_lay - 1]));
                     } else {
                         sp->sc_cond_num = 1.0f;
                     }
@@ -1932,6 +2182,10 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                                    &rx_llr_all[re_idx * n_lay * qm], s_hat_re);
                 if (tx == 0 && sym == 0 && sc == probe_sc) {
                     NrScProbe *sp = &out->sc_probe;
+                    for (int l = 0; l < n_lay && l < 4; l++) {
+                        sp->s_hat4_re[l] = (float)s_hat_re[l].re;
+                        sp->s_hat4_im[l] = (float)s_hat_re[l].im;
+                    }
                     for (int l = 0; l < n_lay && l < 2; l++) {
                         sp->s_hat_re[l] = (float)s_hat_re[l].re;
                         sp->s_hat_im[l] = (float)s_hat_re[l].im;
@@ -1976,21 +2230,30 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         int d_pos = 0;
         g_off = 0;
         for (int r = 0; r < C; r++) {
-            rate_dematch_cb_accum(&rx_llr_all[g_off], E_cb[r], qm,
-                                  Ncb, K, Kp, zc, bg, rv_cur, cb_llr_buf[r]);
-            g_off += E_cb[r];
-
-            uint8_t *u_hat = (uint8_t *)calloc((size_t)(ldpc->nb * zc), 1);
             int iters = 0;
-            int *sh_ptr = (r == 0) ? out->conv_wts : NULL;
-            int  sh_cap = (r == 0) ? 32 : 0;
-            int dec_ok = (cfg->ldpc_q_bits > 0)
-                ? nrldpc_decode_fixed(ldpc, cb_llr_buf[r], cfg->ldpc_max_iter, cfg->ldpc_offset,
-                                      cfg->ldpc_q_bits, cfg->ldpc_q_bits + 2, cfg->ldpc_q_frac,
-                                      u_hat, &iters, sh_ptr, sh_cap)
-                : nrldpc_decode_algo(ldpc, cb_llr_buf[r], cfg->ldpc_max_iter, cfg->ldpc_algo,
-                                     cfg->ldpc_algo == NR_LDPC_NMS ? 0.75f : cfg->ldpc_offset,
-                                     u_hat, &iters, sh_ptr, sh_cap);
+            int dec_ok = 1;
+            uint8_t *u_hat = (uint8_t *)calloc((size_t)(is_lte ? (lte_K_qpp > Kp ? lte_K_qpp : Kp) : (ldpc->nb * zc)), 1);
+            if (is_lte) {
+                lte_turbo_dematch_accum(&rx_llr_all[g_off], E_cb[r], Kp, lte_K_qpp, lte_N_w, rv_cur, cb_llr_buf[r]);
+                g_off += E_cb[r];
+                iters = lte_turbo_decode_cb(cb_llr_buf[r], Kp, lte_K_qpp, lte_f1, lte_f2, 6, u_hat);
+                if (r == 0) {
+                    for (int ii = 0; ii < iters && ii < 32; ii++) out->conv_wts[ii] = (iters - 1 - ii) * 4;
+                }
+            } else {
+                rate_dematch_cb_accum(&rx_llr_all[g_off], E_cb[r], qm,
+                                      Ncb, K, Kp, zc, bg, rv_cur, cb_llr_buf[r]);
+                g_off += E_cb[r];
+                int *sh_ptr = (r == 0) ? out->conv_wts : NULL;
+                int  sh_cap = (r == 0) ? 32 : 0;
+                dec_ok = (cfg->ldpc_q_bits > 0)
+                    ? nrldpc_decode_fixed(ldpc, cb_llr_buf[r], cfg->ldpc_max_iter, cfg->ldpc_offset,
+                                          cfg->ldpc_q_bits, cfg->ldpc_q_bits + 2, cfg->ldpc_q_frac,
+                                          u_hat, &iters, sh_ptr, sh_cap)
+                    : nrldpc_decode_algo(ldpc, cb_llr_buf[r], cfg->ldpc_max_iter, cfg->ldpc_algo,
+                                         cfg->ldpc_algo == NR_LDPC_NMS ? 0.75f : cfg->ldpc_offset,
+                                         u_hat, &iters, sh_ptr, sh_cap);
+            }
             if (r == 0) out->conv_n = (iters > 32) ? 32 : (iters > 0 ? iters : 1);
             iters_acc += (double)iters / (double)C;
 
@@ -2012,10 +2275,12 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         for (int i = 0; i < tb_crc_len; i++) rx_tbcrc_bits = (rx_tbcrc_bits << 1) | (rx_tb_bits[tbs + i] & 1u);
         if (tx < 4) {
             double llr_acc = 0.0;
-            for (int i = 0; i < Ncb; i++) llr_acc += fabs((double)cb_llr_buf[0][i]);
-            out->harq_tx_llr_abs[tx] = (float)(llr_acc / (double)(Ncb > 0 ? Ncb : 1));
+            int h_len = is_lte ? lte_N_w : Ncb;
+            for (int i = 0; i < h_len; i++) llr_acc += fabs((double)cb_llr_buf[0][i]);
+            out->harq_tx_llr_abs[tx] = (float)(llr_acc / (double)(h_len > 0 ? h_len : 1));
             out->harq_tx_crc[tx] = (all_cb_ok && rx_tbcrc_calc == rx_tbcrc_bits) ? 1u : 0u;
         }
+        free(gold_dmrs_l1);
         free(h_raw_pil_d1);
         free(h_est_d1);
         if (all_cb_ok && rx_tbcrc_calc == rx_tbcrc_bits) {

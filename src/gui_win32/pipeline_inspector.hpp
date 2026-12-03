@@ -29,7 +29,7 @@ static void draw_stage_re_grid_annotated(int q) {
     static const char *stage_res_title_nr[10] = {
         "3GPP TS 38.211 RE网格 [第1关 发端]: 紫=PDCCH+DM-RS(k=1,5,9) | 黄/橙=Type1 DM-RS(CDM0偶/CDM1奇) | 蓝=PDSCH",
         "3GPP TS 38.211 RE网格 [第2关 3D信道]: 按子载波实测 |H(f_k)| 着色 | 亮青框=当前追踪子载波",
-        "3GPP TS 38.211 RE网格 [第3关 SSB]: 精确4符号SSB (l=4:PSS | l=5:PBCH | l=6:PBCH+SSS+PBCH | l=7:PBCH)",
+        "3GPP TS 38.213 Case C RE网格 [第3关 SSB]: l=2..5 & l=8..11 (sym0:PSS | sym1:PBCH | sym2:PBCH+SSS+PBCH | sym3:PBCH)",
         "3GPP TS 38.211 RE网格 [第4关 RAWCE]: 黄=CDM0(偶SC,P1000/1001) | 4层橙=CDM1(奇SC,P1002/1003) 组内FD-CDM2",
         "3GPP TS 38.211 RE网格 [第5关 2D CE]: 脉冲黄框=l=2,11 参算DM-RS | 绿框=2D插值目标RE (含插值流光)",
         "3GPP TS 38.211 RE网格 [第6关 NE白化]: 黄=DM-RS残差提取R_nn | 红框=受色噪干扰PRB | 蓝=洁净PRB",
@@ -96,12 +96,13 @@ static void draw_stage_re_grid_annotated(int q) {
                     if (s <= 1) {
                         /* CORESET: TS 38.211 §7.4.1.3.2 PDCCH DM-RS 在 k = 1, 5, 9 */
                         role = ((k12 % 4) == 1) ? RE_PDCCH_DMRS : RE_PDCCH;
-                    } else if (qi == 2 && s >= 4 && s <= 7 && k >= 2 && k <= 21) {
-                        /* TS 38.211 §7.4.3.1 4符号 SSB 精确内部结构 */
-                        if (s == 4)      role = (k >= 5 && k <= 18) ? RE_PSS : RE_DC_NULL;
-                        else if (s == 5) role = RE_PBCH;
-                        else if (s == 6) role = (k >= 5 && k <= 18) ? RE_SSS : RE_PBCH;
-                        else             role = RE_PBCH;
+                    } else if (qi == 2 && ((s >= 2 && s <= 5) || (s >= 8 && s <= 11)) && k >= 2 && k <= 21) {
+                        /* TS 38.213 §4.1 Case C (30kHz n78) 合法 SSB 位置: l=2..5 与 l=8..11 */
+                        int s_loc = (s <= 5) ? (s - 2) : (s - 8);
+                        if (s_loc == 0)      role = (k >= 5 && k <= 18) ? RE_PSS : RE_DC_NULL;
+                        else if (s_loc == 1) role = RE_PBCH;
+                        else if (s_loc == 2) role = (k >= 5 && k <= 18) ? RE_SSS : RE_PBCH;
+                        else                 role = RE_PBCH;
                     } else if (s == 2 || s == 11) {
                         /* TS 38.211 Table 7.4.1.1.2-1 Type 1 DM-RS: CDM0=偶SC, 4层加CDM1=奇SC */
                         if ((k12 & 1) == 0)      role = RE_DMRS_G0;

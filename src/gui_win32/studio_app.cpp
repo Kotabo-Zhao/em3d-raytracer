@@ -1164,6 +1164,16 @@ static void draw_studio_ui() {
         }
 
         ImGui::TextDisabled("|"); ImGui::SameLine();
+        bool is_lte = (g_nrcfg.rat_mode == 1);
+        ImGui::PushStyleColor(ImGuiCol_Button, is_lte ? ImVec4(0.76f, 0.42f, 0.08f, 1.0f) : ImVec4(0.10f, 0.48f, 0.82f, 1.0f));
+        if (ImGui::Button(is_lte ? "制式: 4G LTE" : "制式: 5G NR", ImVec2(0, 0))) {
+            g_nrcfg.rat_mode = is_lte ? 0 : 1;
+            g_nrcfg.scs_khz  = (g_nrcfg.rat_mode == 1) ? 15.0 : 30.0;
+            start_nr();
+        }
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::TextDisabled("|"); ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, g_live_sim ? ImVec4(0.86f, 0.30f, 0.22f, 1.0f) : ImVec4(0.06f, 0.62f, 0.42f, 1.0f));
         if (ImGui::Button(g_live_sim ? "■ 暂停仿真" : "▶ 持续仿真", ImVec2(0, 0))) {
             g_live_sim = !g_live_sim;
@@ -1443,8 +1453,17 @@ static void draw_studio_ui() {
             }
             bool t0 = g_nrcfg.remove_tau0 != 0;
             if (ImGui::Checkbox("首径同步 (remove_tau0)", &t0)) { g_nrcfg.remove_tau0 = t0 ? 1 : 0; rebuild_cfr(); nr_chg = true; }
-            bool lay2 = (g_nrcfg.n_layers == 2);
-            if (ImGui::Checkbox("2×2 双流空间复用", &lay2)) { g_nrcfg.n_layers = lay2 ? 2 : 1; g_nrcfg.n_rx = 2; nr_chg = true; }
+            const char *mimos[4] = { "1×1 SISO (单发单收)", "2×2 MIMO (双流)", "4×2 MIMO (4收2流)", "4×4 MIMO (4收4流 CDM4)" };
+            int mimo_idx = (g_nrcfg.n_rx == 4 && g_nrcfg.n_layers == 4) ? 3
+                         : ((g_nrcfg.n_rx == 4) ? 2
+                         : ((g_nrcfg.n_rx == 2 && g_nrcfg.n_layers == 2) ? 1 : 0));
+            if (ImGui::Combo("MIMO阵列", &mimo_idx, mimos, 4)) {
+                if (mimo_idx == 0) { g_nrcfg.n_rx = 1; g_nrcfg.n_layers = 1; }
+                else if (mimo_idx == 1) { g_nrcfg.n_rx = 2; g_nrcfg.n_layers = 2; }
+                else if (mimo_idx == 2) { g_nrcfg.n_rx = 4; g_nrcfg.n_layers = 2; }
+                else { g_nrcfg.n_rx = 4; g_nrcfg.n_layers = 4; }
+                nr_chg = true;
+            }
             bool pmi_en = g_nrcfg.pmi_precoding_en != 0;
             if (ImGui::Checkbox("闭环 PMI 预编码 (3GPP Type I)", &pmi_en)) { g_nrcfg.pmi_precoding_en = pmi_en ? 1 : 0; if (pmi_en && g_nrcfg.n_rx < 2) g_nrcfg.n_rx = 2; nr_chg = true; }
             help_tip("启用 3GPP TS 38.214 Table 5.2.2.2.1-1 2-Port Type I 码本搜索，实时将最优预编码矩阵 W 施加到发端信道 H_eff = H·W");

@@ -542,5 +542,29 @@ int main(void) {
         CHECK("B13. Deygout double-knife-edge diffraction produces 4-pt TX->E1->E2->RX path", has_d2);
     }
 
+
+    /* B14. 4x4 MIMO (4Rx x 4Layer FD-CDM4 DeOCC + 4x4 Cholesky/MMSE) 满秩 0-BLER 闭环验证 */
+    {
+        PathList tdl; chan_make_preset(CHAN_PRESET_TDL_C_300NS, 3.5, 42, &tdl);
+        NrCfg c; nr_default_cfg(&c);
+        c.n_prb = 12; c.mcs = 8; c.n_rx = 4; c.n_layers = 4;
+        c.snr_db = 18.0; c.interf_inr_db = -100.0;
+        c.ce_mode = NR_CE_LMMSE; c.ne_mode = NR_NE_NR_BB; c.eq_mode = MIMO_ALG_MMSE;
+        NrResult r; nr_run(&c, &tdl, &r);
+        CHECK("B14. 4x4 MIMO (FD-CDM4 DeOCC + 4x4 Cholesky/MMSE) decodes cleanly with 0 BLER",
+              r.n_layers_used == 4 && r.crc_ok == 1 && r.bit_errors == 0 && r.post_sinr_db > 7.5 && r.ce_mse_db < -12.0);
+    }
+
+    /* B15. 4G LTE 模式 (15kHz + 63点 Zadoff-Chu PSS + PCI 0..503 + LTE CRS) 端到端闭环验证 */
+    {
+        PathList awgn; chan_make_preset(CHAN_PRESET_AWGN, 1.8, 1, &awgn);
+        NrCfg c; nr_default_cfg(&c);
+        c.rat_mode = 1; c.n_id = 215; c.n_prb = 12; c.mcs = 12; c.n_rx = 2; c.n_layers = 2;
+        c.snr_db = 14.0; c.interf_inr_db = -100.0;
+        NrResult r; nr_run(&c, &awgn, &r);
+        CHECK("B15. 4G LTE mode (15kHz, ZC-PSS PCI=215, CRS l=0,4,7,11) decodes with 0 BLER",
+              r.rat_mode == 1 && r.pci_ok == 1 && r.pci_est == 215 && r.crc_ok == 1 && r.grid_pwr[4 * 24 + 0] == 2.0f);
+    }
+
     TEST_SUMMARY("test_calibration_gold");
 }

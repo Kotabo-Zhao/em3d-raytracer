@@ -67,6 +67,7 @@ typedef struct {
     int    ldpc_q_frac;    /* 定点小数位宽 (默认 2) */
     int    ldpc_algo;      /* NrLdpcAlgo: 0=OMS, 1=NMS, 2=MSA, 3=SPA */
     int    polar_algo;     /* 0=SC 连续消除, 1=CA-SCL (L=8 + CRC24C) */
+    int    rat_mode;       /* 0=5G NR (30kHz/DM-RS/m-PSS/PCI 0..1007), 1=4G LTE (15kHz/CRS/ZC-PSS/PCI 0..503) */
 
     /* 真实射频/数字前端损伤与闭环补偿 (RF / DFE) */
     double ue_speed_kmh;   /* UE 移动速度 (km/h), 产生真实多普勒频移 f_d = v*f_c/c */
@@ -220,6 +221,8 @@ typedef struct {
     int    tx_cb_kp;       /* 码块实际有效比特 K' (含 CRC24B, 不含 Filler) */
     int    tx_cb_ncb;      /* 环形缓冲区长度 N_cb = (nb-2)*Zc */
     int    tx_rm_k0[4];    /* RV0/RV1/RV2/RV3 在环形缓冲区中的起始读指针 k_0 */
+    int    rat_mode;       /* 实际运行制式: 0=5G NR, 1=4G LTE */
+    int    n_layers_used;  /* 实际运行 MIMO 层数: 1, 2, 4 */
     NrScProbe sc_probe;            /* 指定子载波 k 的全链路逐级算子追踪 */
     /* 教学增强遥测: 奇异值 / 逐RB块浮点 / Polar比特图 / HARQ逐次LLR能量 */
     float  singular_s1, singular_s2;

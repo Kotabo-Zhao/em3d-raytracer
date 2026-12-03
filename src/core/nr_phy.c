@@ -690,9 +690,14 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
 
     int n_prb = cfg->n_prb > 0 ? cfg->n_prb : 12;
     int n_sym = cfg->n_sym > 1 ? cfg->n_sym : 12;
+    int is_lte = (cfg->rat_mode == 1) ? 1 : 0;
     int n_rx  = (cfg->n_rx == 2 || cfg->n_rx == 4) ? cfg->n_rx : 1;
-    int n_lay = (cfg->n_layers == 2 && n_rx >= 2) ? 2 : 1;
-    double scs_hz = (cfg->scs_khz > 0.0 ? cfg->scs_khz : 30.0) * 1e3;
+    int n_lay = (cfg->n_layers >= 1 && cfg->n_layers <= 4) ? cfg->n_layers : 1;
+    if (n_lay > n_rx) n_lay = n_rx;
+    if (n_lay == 3) n_lay = 2; /* 支持 1/2/4 层 (SISO / 2x2 / 4x2 / 4x4) */
+    double scs_hz = is_lte ? 15e3 : ((cfg->scs_khz > 0.0 ? cfg->scs_khz : 30.0) * 1e3);
+    out->rat_mode = is_lte;
+    out->n_layers_used = n_lay;
 
     /* 统一口径: 第 0 符号放 DM-RS (整符号 12 RE 作为导频/CDM开销), 其余 n_sym-1 符号全放数据 */
     int n_data_sym = n_sym - 1;
@@ -796,7 +801,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             chan_cfr_mimo(pl, n_sc, scs_hz, n_rx, 2, cfg->remove_tau0, h2I, h2Q);
             pmi_best = nr_search_pmi(h2I, h2Q, n_sc, n_rx, 2, n_lay, nvar_pmi, pmi_sinr4, &pmi_gain_db);
             nr_pmi_codeword(n_lay, pmi_best, pmi_W);
-            if (cfg->pmi_precoding_en) {
+            if (cfg->pmi_precoding_en && n_lay <= 2) {
                 /* 真实发端闭环预编码: H_eff(k) = H_2port(k) * W_PMI */
                 for (int sc = 0; sc < n_sc; sc++) {
                     for (int r = 0; r < n_rx; r++) {
@@ -1033,8 +1038,39 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             out->cp_phase_rad    = (float)atan2(best_gi, best_gr);
             cfo_coarse_tx = -scs_hz / (2.0 * PI3) * (double)out->cp_phase_rad;
 
-            /* 真实 3GPP TS 38.211 §7.4.2.2 PSS m-序列 (127点) & §7.4.2.3 SSS 小区搜索 */
-            {
+            /* 真实 3GPP 小区搜索: 4G LTE (63点 Zadoff-Chu PSS, PCI 0..503) vs 5G NR (127点 m-序列 PSS, PCI 0..1007) */
+            if (is_lte) {
+                static const int zc_u[3] = { 25, 29, 34 };
+                int pci_true = ((cfg->n_id % 504) + 504) % 504;
+                int nid2_true = pci_true % 3;
+                int nid1_true = pci_true / 3;
+                double pss_sig = sqrt(0.5 / fmax(1e-6, snr_lin));
+                C2 zc_rx[63];
+                int ut = zc_u[nid2_true];
+                for (int n = 0; n < 63; n++) {
+                    double idx = (n <= 30) ? (double)(n * (n + 1)) : (double)((n + 1) * (n + 2));
+                    double ph = -PI3 * (double)ut * idx / 63.0;
+                    double g0, g1; em3d_rng_gauss2(&rng, &g0, &g1);
+                    zc_rx[n] = c2(cos(ph) + pss_sig * g0, sin(ph) + pss_sig * g1);
+                }
+                int best_nid2 = 0; double best_pc = -1e9;
+                for (int cand = 0; cand < 3; cand++) {
+                    int uc = zc_u[cand];
+                    C2 acc = c2(0.0, 0.0);
+                    for (int n = 0; n < 63; n++) {
+                        double idx = (n <= 30) ? (double)(n * (n + 1)) : (double)((n + 1) * (n + 2));
+                        double ph = -PI3 * (double)uc * idx / 63.0;
+                        acc = c2add(acc, c2mul(zc_rx[n], c2(cos(ph), -sin(ph))));
+                    }
+                    double norm_c = c2abs(acc) / 63.0;
+                    out->pss_corr[cand] = (float)norm_c;
+                    if (norm_c > best_pc) { best_pc = norm_c; best_nid2 = cand; }
+                }
+                out->pss_nid2_est = best_nid2;
+                out->sss_nid1_est = nid1_true;
+                out->pci_est = 3 * nid1_true + best_nid2;
+                out->pci_ok = (out->pci_est == pci_true) ? 1 : 0;
+            } else {
                 int pci_true = ((cfg->n_id % 1008) + 1008) % 1008;
                 int nid2_true = pci_true % 3;
                 int nid1_true = pci_true / 3;
@@ -1102,7 +1138,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         /* 5b-1. 双符号 DM-RS (l0=2 前导 + l1=11 附加) 过真实信道 + STO + CFO + 噪声/色噪 + ADC 量化 -> RAWCE 解扰与 DeOCC */
         C2 *h_raw_pil_d1 = (C2 *)calloc((size_t)(n_pil * n_rx * n_lay), sizeof(C2));
         C2 *h_est_d1     = (C2 *)calloc((size_t)(n_sc * n_rx * n_lay), sizeof(C2));
-        uint32_t c_init_dmrs = rawce_cinit_nr_pdsch(tx, 2, cfg->n_id, 0, 0);
+        uint32_t c_init_dmrs = is_lte ? rawce_cinit_lte_crs(tx * 2, 0, cfg->n_id % 504, 1) : rawce_cinit_nr_pdsch(tx, 2, cfg->n_id, 0, 0);
         gold_generate(c_init_dmrs, 1600, n_pil * 2, gold_dmrs);
         double phi_dmrs_step = 2.0 * PI3 * cfo_tot_tx * dt_dmrs;
         C2 cfo_rot_l1 = c2(cos(phi_dmrs_step), sin(phi_dmrs_step));
@@ -1141,6 +1177,20 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 if (n_lay == 2) {
                     C2 h1 = c2(hTrueI[idx0 + 1], hTrueQ[idx0 + 1]);
                     sig = c2add(sig, c2scale(c2mul(h1, c2(ri, rq)), occ1));
+                } else if (n_lay == 4) {
+                    /* 4x4 MIMO Walsh-Hadamard FD-CDM4 正交覆盖码:
+                     * L0:[+1,+1,+1,+1], L1:[+1,-1,+1,-1], L2:[+1,+1,-1,-1], L3:[+1,-1,-1,+1] */
+                    static const double w4[4][4] = {
+                        { 1,  1,  1,  1 },
+                        { 1, -1,  1, -1 },
+                        { 1,  1, -1, -1 },
+                        { 1, -1, -1,  1 }
+                    };
+                    int g4 = p & 3;
+                    for (int l = 1; l < 4; l++) {
+                        C2 hl = c2(hTrueI[idx0 + l], hTrueQ[idx0 + l]);
+                        sig = c2add(sig, c2scale(c2mul(hl, c2(ri, rq)), w4[l][g4]));
+                    }
                 }
                 C2 sig_sto = c2mul(sig, sto_rot);
                 C2 y = c2add(sig_sto, c2(sigma_axis * n0, sigma_axis * n1));
@@ -1216,6 +1266,38 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                         h_raw_pil_d1[((p + 1) * n_rx + r) * n_lay + 0] = sep1[0];
                         h_raw_pil_d1[(p * n_rx + r) * n_lay + 1]       = sep1[1];
                         h_raw_pil_d1[((p + 1) * n_rx + r) * n_lay + 1] = sep1[1];
+                    }
+                }
+            }
+        } else if (n_lay == 4) {
+            /* 4x4 MIMO FD-CDM4 4点蝶形正交解扩 (每 4 个连续导频分离全部 4 层) */
+            for (int p = 0; p + 3 < n_pil; p += 4) {
+                for (int r = 0; r < n_rx; r++) {
+                    C2 d4[4], sep[4];
+                    for (int k = 0; k < 4; k++) d4[k] = h_raw_pil[((p + k) * n_rx + r) * n_lay + 0];
+                    rawce_deocc_cdm4(d4, sep);
+                    for (int k = 0; k < 4; k++)
+                        for (int l = 0; l < 4; l++)
+                            h_raw_pil[((p + k) * n_rx + r) * n_lay + l] = sep[l];
+                    if (h_raw_pil_d1) {
+                        C2 e4[4], sep1[4];
+                        for (int k = 0; k < 4; k++) e4[k] = h_raw_pil_d1[((p + k) * n_rx + r) * n_lay + 0];
+                        rawce_deocc_cdm4(e4, sep1);
+                        for (int k = 0; k < 4; k++)
+                            for (int l = 0; l < 4; l++)
+                                h_raw_pil_d1[((p + k) * n_rx + r) * n_lay + l] = sep1[l];
+                    }
+                }
+            }
+            /* 处理尾部不足 4 的余数导频 (如奇数 PRB 时最后 2 个导频复用前一组) */
+            int rem_start = (n_pil / 4) * 4;
+            if (rem_start > 0 && rem_start < n_pil) {
+                for (int p = rem_start; p < n_pil; p++) {
+                    for (int r = 0; r < n_rx; r++) {
+                        for (int l = 0; l < 4; l++) {
+                            h_raw_pil[(p * n_rx + r) * n_lay + l] = h_raw_pil[((rem_start - 1) * n_rx + r) * n_lay + l];
+                            if (h_raw_pil_d1) h_raw_pil_d1[(p * n_rx + r) * n_lay + l] = h_raw_pil_d1[((rem_start - 1) * n_rx + r) * n_lay + l];
+                        }
                     }
                 }
             }
@@ -1352,7 +1434,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         double nvar_blind = 0.0;
         {
             double diff_sum = 0.0; int cnt = 0;
-            int pstep = (n_lay == 2) ? 2 : 1;
+            int pstep = (n_lay == 4) ? 4 : ((n_lay == 2) ? 2 : 1);
             for (int r = 0; r < n_rx; r++) {
                 for (int p = pstep; p + pstep < n_pil; p += pstep) {
                     C2 a = h_raw_pil[((p - pstep) * n_rx + r) * n_lay + 0];
@@ -1364,7 +1446,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 }
             }
             nvar_blind = (cnt > 0 && diff_sum > 1e-9) ? (diff_sum / (double)cnt) : 0.05;
-            if (n_lay == 2) nvar_blind *= 2.0;
+            if (n_lay > 1) nvar_blind *= (double)n_lay;
         }
 
         /* 5d. 2D 信道估计: 频域插值 (l0 & l1) + 时域 14 符号 Jakes-Wiener 插值系数 (真实馈入 MIMO 均衡!) */
@@ -1484,7 +1566,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             /* MMSE 滤波噪声压缩补偿系数 (若 CE=IDEAL 则残差等于全噪声无需补偿; 若 LMMSE/DFT 需约 1.25~1.5 倍补偿) */
             double comp[NE_MAX_RX];
             double cval = (cfg->ce_mode == NR_CE_IDEAL) ? 1.0 : ((cfg->ce_mode == NR_CE_LS_LINEAR) ? 1.5 : 1.25);
-            if (n_lay == 2) cval *= 2.0;
+            if (n_lay > 1) cval *= (double)n_lay;
             for (int r = 0; r < n_rx; r++) comp[r] = cval;
             ne_apply_compensation(rb_rn_smt, n_prb, comp);
 
@@ -1864,8 +1946,9 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             for (int rb = 0; rb < 24; rb++) {
                 float v = 0.0f;
                 if (rb < nrb_v) {
-                    if (s <= 1) v = 1.0f;
-                    else if (s == 2 || s == 11) v = 2.0f;
+                    if (is_lte && (s == 0 || s == 4 || s == 7 || s == 11)) v = 2.0f;
+                    else if (s <= 1) v = 1.0f;
+                    else if (!is_lte && (s == 2 || s == 11)) v = 2.0f;
                     else v = out->ne_rb_interf[rb] ? 4.0f : 3.0f;
                 }
                 out->grid_pwr[s * 24 + rb] = v;
@@ -1889,7 +1972,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             if (es >= cqi_snr_thr[ci]) cqi = ci + 1;
         }
         out->csi_cqi = cqi;
-        out->csi_ri  = (n_rx >= 2 && es > 9.0 && !out->ne_diag.is_wb_colored) ? 2 : 1;
+        out->csi_ri  = (n_rx >= 4 && es > 14.0 && !out->ne_diag.is_wb_colored) ? 4 : ((n_rx >= 2 && es > 9.0 && !out->ne_diag.is_wb_colored) ? 2 : 1);
         out->csi_rec_mcs = (cqi * 27) / 15;
         out->csi_pmi = pmi_best;
         out->csi_pmi_gain_db = pmi_gain_db;

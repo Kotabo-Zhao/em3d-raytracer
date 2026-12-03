@@ -65,7 +65,8 @@ static void draw_stage_re_grid_annotated(int q) {
                 float x0 = p0.x + (float)s * cw, y0 = p0.y + (float)(nrb - 1 - rb) * ch;
                 int code = (int)g_nr.grid_pwr[s * 24 + rb];
                 bool is_pdcch = (s <= 1);
-                bool is_dmrs  = (s == 2 || s == 11);
+                bool is_lte_g = (g_nr.rat_mode == 1);
+                bool is_dmrs  = is_lte_g ? (s == 0 || s == 4 || s == 7 || s == 11) : (s == 2 || s == 11);
                 bool is_intf  = (g_nr.ne_rb_interf[rb] != 0);
                 bool is_ssb   = (s >= 4 && s <= 7 && rb >= ssb_lo && rb <= ssb_hi);
 
@@ -126,7 +127,7 @@ static void draw_stage_re_grid_annotated(int q) {
                 if (mp.x >= x0 && mp.x <= x0 + cw && mp.y >= y0 && mp.y <= y0 + ch) {
                     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + cw, y0 + ch), IM_COL32(255, 255, 255, 255), 1.5f, 0, 2.0f);
                     const char *role = is_pdcch ? "PDCCH 控制信道 (Polar)"
-                                     : is_dmrs  ? "DM-RS 导频 (RAWCE/CE/NE/细同步)"
+                                     : is_dmrs  ? (is_lte_g ? "4G LTE CRS 小区参考信号 (l=0,4,7,11)" : "5G NR DM-RS 导频 (l=2,11)")
                                      : (q == 2 && is_ssb) ? "SSB 同步块 (PSS/SSS 小区搜索)"
                                      : is_intf  ? "PDSCH 数据 (受色噪干扰 RB)" : "PDSCH 数据 RE";
                     int sc_mid = rb * 12 + 6;
@@ -252,7 +253,7 @@ static void draw_stage_anim_embed(int q) {
         /* 第 3 关: SSB PSS/SSS 锁定 + van de Beek 双相关窗扫过 CP 爆峰动画 + FFT 窗偏置 */
         ImGui::BeginChild("##AnimQ3", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
         ImGui::TextColored(g_nr.pci_ok ? ImVec4(0.32f, 0.96f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
-            "▶ SSB 小区搜索 [%s] PCI=%d (PSS N2=%d: [%.2f, %.2f, %.2f] | SSS N1=%d)",
+            (g_nr.rat_mode == 1 ? "▶ 4G LTE 小区搜索 (63点ZC-PSS, PCI 0..503) [%s] PCI=%d (N2=%d: [%.2f, %.2f, %.2f] | N1=%d)" : "▶ 5G NR SSB 小区搜索 (127点m-PSS, PCI 0..1007) [%s] PCI=%d (N2=%d: [%.2f, %.2f, %.2f] | N1=%d)"),
             g_nr.pci_ok ? "锁定" : "失锁", g_nr.pci_est, g_nr.pss_nid2_est,
             g_nr.pss_corr[0], g_nr.pss_corr[1], g_nr.pss_corr[2], g_nr.sss_nid1_est);
         ImGui::SetNextItemWidth(clampf(ImGui::GetContentRegionAvail().x * 0.52f, S(110.0f), S(220.0f)));

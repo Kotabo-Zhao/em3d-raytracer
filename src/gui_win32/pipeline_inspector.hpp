@@ -24,6 +24,78 @@ static void pi_draw_pulse(ImDrawList *dl, ImVec2 a, ImVec2 b, float u, ImU32 col
     dl->AddCircleFilled(p, S(3.8f), col);
 }
 
+
+/* ==================== 接收端基带实时功率谱密度 (Rx PSD, 128频点, dB) ==================== */
+static void draw_rx_spectrum_widget(float h_px = 0.0f) {
+    ImGui::BeginChild("##RxSpectrumBox", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    bool is_lte = (g_nr.rat_mode == 1 || g_nrcfg.rat_mode == 1);
+    float scs_khz = is_lte ? 15.0f : (float)g_nrcfg.scs_khz;
+    int nrb = g_nr.n_rb_vis > 0 ? g_nr.n_rb_vis : (g_nrcfg.n_prb > 0 ? g_nrcfg.n_prb : 12);
+    float bw_mhz = (float)(nrb * 12) * scs_khz * 1e-3f;
+    ImGui::TextColored(ImVec4(0.35f, 0.90f, 1.0f, 1.0f),
+        "📶 接收端基带频谱 (Rx PSD) | f_c=%.2f GHz | 占用带宽=%.2f MHz (%d PRB×%.0fkHz) | PAPR=%.1f dB | ADC SQNR=%.1f dB",
+        g_cfg.freq_ghz, bw_mhz, nrb, scs_khz, g_nr.papr_db, g_nr.adc_sqnr_db);
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x;
+    float h = (h_px > 10.0f) ? h_px : S(84.0f);
+    dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(8, 14, 24, 240), S(5.0f));
+
+    /* 找动态范围并绘制网格参考线 */
+    float pmin = 1e9f, pmax = -1e9f;
+    for (int i = 0; i < 128; i++) {
+        float v = g_nr.rx_psd_db[i];
+        if (v < pmin) pmin = v;
+        if (v > pmax) pmax = v;
+    }
+    if (pmax - pmin < 10.0f) { pmin = pmax - 40.0f; }
+    pmax += 4.0f; pmin -= 4.0f;
+    float pad_l = S(34.0f), pad_r = S(8.0f), pad_t = S(8.0f), pad_b = S(16.0f);
+    float gx0 = p0.x + pad_l, gx1 = p0.x + w - pad_r;
+    float gy0 = p0.y + pad_t, gy1 = p0.y + h - pad_b;
+    float gw = std::max(10.0f, gx1 - gx0), gh = std::max(10.0f, gy1 - gy0);
+
+    for (int g = 0; g <= 3; g++) {
+        float fy = gy0 + gh * ((float)g / 3.0f);
+        dl->AddLine(ImVec2(gx0, fy), ImVec2(gx1, fy), IM_COL32(45, 68, 98, 130), 1.0f);
+        char dbs[16]; snprintf(dbs, sizeof(dbs), "%.0f", pmax - (pmax - pmin) * ((float)g / 3.0f));
+        dl->AddText(ImVec2(p0.x + S(3), fy - S(6)), IM_COL32(145, 175, 210, 210), dbs);
+    }
+    /* 标出受色噪干扰 RB 频段 (红色半透明带) */
+    for (int rb = 0; rb < nrb && rb < 24; rb++) {
+        if (g_nr.ne_rb_interf[rb]) {
+            float rx0 = gx0 + gw * ((float)rb / (float)nrb);
+            float rx1 = gx0 + gw * ((float)(rb + 1) / (float)nrb);
+            dl->AddRectFilled(ImVec2(rx0, gy0), ImVec2(rx1, gy1), IM_COL32(235, 55, 65, 55));
+        }
+    }
+    /* DC 中心频点虚线 */
+    float x_dc = gx0 + gw * 0.5f;
+    dl->AddLine(ImVec2(x_dc, gy0), ImVec2(x_dc, gy1), IM_COL32(251, 191, 36, 140), 1.0f);
+
+    /* 绘制 128 点 PSD 折线与半透明填充 */
+    ImVec2 pts[128];
+    for (int i = 0; i < 128; i++) {
+        float fx = gx0 + gw * ((float)i / 127.0f);
+        float norm = clampf((g_nr.rx_psd_db[i] - pmin) / std::max(1e-3f, pmax - pmin), 0.0f, 1.0f);
+        float fy = gy1 - norm * gh;
+        pts[i] = ImVec2(fx, fy);
+        if (i > 0) {
+            dl->AddQuadFilled(ImVec2(pts[i - 1].x, gy1), pts[i - 1], pts[i], ImVec2(pts[i].x, gy1), IM_COL32(34, 185, 238, 42));
+        }
+    }
+    dl->AddPolyline(pts, 128, IM_COL32(56, 225, 255, 245), 0, 1.8f);
+    char fl[32], fc[32], fr[32];
+    snprintf(fl, sizeof(fl), "-%.1fMHz", bw_mhz * 0.5f);
+    snprintf(fc, sizeof(fc), "DC(%.2fGHz)", g_cfg.freq_ghz);
+    snprintf(fr, sizeof(fr), "+%.1fMHz", bw_mhz * 0.5f);
+    dl->AddText(ImVec2(gx0, gy1 + S(2)), IM_COL32(155, 185, 220, 220), fl);
+    dl->AddText(ImVec2(x_dc - S(30), gy1 + S(2)), IM_COL32(251, 210, 90, 235), fc);
+    dl->AddText(ImVec2(gx1 - S(46), gy1 + S(2)), IM_COL32(155, 185, 220, 220), fr);
+    ImGui::Dummy(ImVec2(w, h + S(2.0f)));
+    ImGui::EndChild();
+}
+
 /* ==================== 3GPP 精确 RE 级资源网格 (14 OFDM 符号 × 24 子载波 = 2 PRB 精确展开) ==================== */
 static void draw_stage_re_grid_annotated(int q) {
     static const char *stage_res_title_nr[10] = {
@@ -856,12 +928,12 @@ static void draw_stage_anim_embed(int q) {
     bool is_lte = (g_nr.rat_mode == 1 || g_nrcfg.rat_mode == 1);
 
     if (is_lte) {
-        if (q == 0)      { pi_anim_lte_q1_frame_turbo(); return; }
-        else if (q == 1) { pi_anim_ray_trace_hop(true);  return; }
+        if (q == 0)      { pi_anim_lte_q1_frame_turbo(); draw_rx_spectrum_widget(); return; }
+        else if (q == 1) { pi_anim_ray_trace_hop(true);  draw_rx_spectrum_widget(); return; }
         else if (q == 2) { pi_anim_lte_q3_zc_pss();      return; }
         else if (q == 3) { pi_anim_lte_q4_crs_grid();    return; }
         else if (q == 4) { pi_anim_2d_ce(true);          return; }
-        else if (q == 5) { pi_anim_ne_cholesky(true);    return; }
+        else if (q == 5) { pi_anim_ne_cholesky(true);    draw_rx_spectrum_widget(); return; }
         else if (q == 6) { pi_anim_lte_q7_tm_mimo();     return; }
         else if (q == 7) { pi_anim_lte_q8_turbo_bcjr();  return; }
         else if (q == 8) { pi_anim_lte_q9_tbcc_viterbi();return; }
@@ -917,8 +989,10 @@ static void draw_stage_anim_embed(int q) {
         dl->AddText(ImVec2(p0.x + w * 0.50f, p0.y + bh + S(16.0f)), IM_COL32(215, 232, 250, 245), txt);
         ImGui::Dummy(ImVec2(w, h));
         ImGui::EndChild();
+        draw_rx_spectrum_widget();
     } else if (q == 1) {
         pi_anim_ray_trace_hop(false);
+        draw_rx_spectrum_widget();
     } else if (q == 2) {
         ImGui::BeginChild("##AnimQ3", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
         ImGui::TextColored(g_nr.pci_ok ? ImVec4(0.32f, 0.96f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
@@ -1001,6 +1075,7 @@ static void draw_stage_anim_embed(int q) {
         pi_anim_2d_ce(false);
     } else if (q == 5) {
         pi_anim_ne_cholesky(false);
+        draw_rx_spectrum_widget();
     } else if (q == 6) {
         ImGui::BeginChild("##AnimQ7", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
         pi_anim_mimo_rml_tree(false);

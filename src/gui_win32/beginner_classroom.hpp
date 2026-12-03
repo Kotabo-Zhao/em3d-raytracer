@@ -623,6 +623,34 @@ static const TeachInsight g_teach_insights_lte[10] = {
       "Householder 码本由 16 个简单向量 u_n 构造酉矩阵 W_n = I - 2u_n u_n^H/||u_n||²，具备恒模低 PAPR 与极简加减移位实现特性，非常适合低功耗商用终端与基站。" }
 };
 
+/* 【芯片/工程简化实践库】针对每一关说明真实基带芯片 (ASIC/DSP) 为降低面积、功耗与延迟所做的经典算法简化 */
+static const char *g_eng_simplify_nr[10] = {
+    "① IFFT 采用 Radix-2² SDF 流水线结构 + CSD 移位近似复乘，避免大型通用乘法器；② 发射前用 CFR 削峰 + DPD 数字预失真压低 2~3 dB PAPR；③ 接收端采用 10~12 bit 流水线/SAR ADC 配合前端 AGC 动态控幅，在功耗与 256QAM SQNR 间取最佳折中。",
+    "① 芯片验证与链路仿真将复杂 3D 电磁射线追踪抽象为稀疏抽头 TDL/CDL 模型；② 双极化 4×4 天线阵列用 Kronecker 空间相关矩阵 (R_tx ⊗ R_rx) 近似建模，在不丢失主特征方向的前提下大幅降低测试复杂度。",
+    "① CP 滑窗自相关用单拍差分递推（每样点仅 1 加 1 减）替代整窗重算；② 粗/细 CFO 相位角提取全部改用 CORDIC 向量模式（零乘法器、零 atan2 大查找表）；③ 频域 STO 预去旋复用小尺寸 1/4 周期 sin/cos 对称 ROM。",
+    "① 31 阶 Gold 序列由双 LFSR 并行 32-bit 展开，每拍吞吐 32 个比特；② 导频幅度 1/√2 定点化为 ×181>>8（仅 3 次移位加）；③ FD-CDM2 解扩退化为纯蝶形加减 + 右移 1 位（零乘法），Type 1 双 CDM 组按偶/奇子载波双路并行流水。",
+    "① 抛弃在线矩阵求逆 (R_pp+σ²I)^-1，将 2D Wiener 拆成可分离的 1D 频域 + 1D 时域滤波；② 预先按 SNR 与时延扩展分档离线算好对称 FIR 系数存入 ROM，在线仅做查表 + 固定抽头乘加（MAC），算力降 100 倍以上。",
+    "① 以 RB（12 子载波）为粒度共享一次 R_nn 与 Cholesky 分解（算力降 12 倍）；② 4×4 Cholesky 内的开方/求倒数用牛顿迭代或分段线性 LUT，并加固定对角加载 (1+2^-8) 防止定点开方出负；③ 门限状态机确认无色噪时自动旁路白化退回 MRC 省电。",
+    "① 抛弃 O(M^{N_t}) 穷举 MLD，采用 8×4 增广 Givens QRD（CORDIC 实现）统一输出 MMSE 初解与 4 层 RML/K-Best 骨架；② 采用固定宽度剪枝（如 256QAM [80,1,1,1]）保证每拍吞吐恒定；③ 顶层一维切片直出最近点，互补比特缺失时用 Clipped-Max-Log 饱和填充。",
+    "① 抛弃指数 log-sum-exp，用 1D 折叠分段线性公式直接算 Gray-QAM Max-Log LLR；② LDPC 译码改用分层调度偏移最小和（Layered OMS/NMS，仅追踪 min1/min2 替代非线性 tanh），LLR 量化到 5~6 bit 定点，校验子/CRC 满足立即早停省电。",
+    "① HARQ 环形缓存将 LLR 压缩至 4~5 bit 定点（或非均匀 3-bit 量化）大幅缩减片上 SRAM 面积；② Polar CA-SCL (L=8) 用 min-sum 简化 f 节点，并用 Fast-SSC 识别全冻结/全信息/重复/SPC 子树跳过逐比特递归，译码延迟压低 5~8 倍。",
+    "① 避免对每个子载波做精确 SVD，改为按子带平均 H^H H 后用 2~3 次幂迭代或简化 Jacobi 旋转求主奇异值；② PMI 码本采用粗波束+细相位分层搜索；③ CQI 用 EESM/MIESM 等效信噪比查表直接映射 MCS，避免在线精确容量积分。"
+};
+
+static const char *g_eng_simplify_lte[10] = {
+    "① 20 MHz 固定 2048 点基-2/基-4 FFT 核与上行 SC-FDMA 复用同一套硬件引擎；② Normal CP 首符号 160 / 其余 144 样点由硬件帧定时状态机自动切换，无需软件逐符号干预；③ 发射端加时域加窗/削峰控制带外泄漏（ACLR）。",
+    "① LTE 20 MHz 以下常见城市多径相干带宽大于 CRS 6-SC 间隔，接收机固定按 RB 粒度估计通道统计特征；② 双极化 4Tx 信道用固定空间相关模板做链路级校准，简化多天线射频一致性测试。",
+    "① 62-SC ZC-PSS 具中心对称性 d(n)=d(61-n)，匹配滤波前先折叠相加再乘系数，乘法器减半；② SSS 频域解扰后用 31 点快速沃尔什-哈达玛变换（FWHT）一次遍历 168 组小区 ID，功耗极低。",
+    "① 按 v_shift = PCI mod 6 查表直接取出 4 端口 CRS，无需码分去扩；② 仅在检测到强同频异 v_shift 邻区时按需开启 CRS-IC 重建消除，弱干扰场景直接关闭 CRS-IC 节省约 30% 前端算力。",
+    "① 先对 l=0,4,7,11 做时域线性/2-tap Wiener 插值对齐到同符号，使频域导频密度翻倍至每 3 SC 一个；② 频域直接查固定分档 Wiener FIR 系数表，零在线矩阵求逆。",
+    "① 与 5G 复用同一套分 RB 级 R_nn 协方差平滑 + Cholesky L^-1 白化硬件核；② 干扰门限未触发时自动旁路 Cholesky 分解退回对角 MRC，显著降低手机待机与轻载功耗。",
+    "① TM2 Alamouti 空频块码仅需共轭加减即可线性最优解调（零求逆）；② TM3/TM4 复用 4×4 增广 QRD + MMSE/RML 引擎，Householder 16 码字直接存 ROM 查表无需实时计算。",
+    "① 抛弃精确 Log-MAP 的 ln(e^a+e^b) 修正项，商用芯片统一采用 Max-Log-MAP + 0.75 外信息缩放因子（性能损失 <0.15 dB，面积省一半）；② 配合滑动窗（W=32~64）与 Radix-4 一次推 2 bit，将状态度量 SRAM 压减 10 倍以上并支持早停。",
+    "① PDCCH 64 状态咬尾卷积码（TBCC）用 2~3 轮回绕维特比（WAVA）替代 64 次全起点穷举搜索，复杂度直降 20 倍；② 盲检不同聚合等级（AL=1/2/4/8）复用同一组 ACS 加比选单元与路径度量 SRAM。",
+    "① 不对全带宽做显式 SVD，直接利用子带 H^H H 的迹与行列式快速近似 Rank-1/2/4 互信息；② 4-bit CQI 与固定 Householder PMI 码本通过查表反馈，大幅降低上行 PUCCH/PUSCH 反馈开销。"
+};
+
+
 static void draw_beginner_classroom_view() {
     float avail_h = ImGui::GetContentRegionAvail().y;
     float avail_w = ImGui::GetContentRegionAvail().x;
@@ -716,9 +744,16 @@ static void draw_beginner_classroom_view() {
             if (ch) { g_nrcfg.cfo_hz = cfo; g_nrcfg.sto_samples = sto; start_nr(); }
             draw_sandbox_q3_sync(ImGui::GetContentRegionAvail().x, std::max(S(220.0f), ImGui::GetContentRegionAvail().y - S(6.0f)));
         } else if (g_quest_idx == 3) {
-            ImGui::SliderFloat("端口0 真实信道 H0", &g_sb_cdm_h0, -1.0f, 1.0f, "%+.2f");
-            ImGui::SliderFloat("端口1 真实信道 H1", &g_sb_cdm_h1, -1.0f, 1.0f, "%+.2f");
-            ImGui::SliderFloat("未补偿残余 STO (samp)", &g_sb_cdm_sto, -8.0f, 8.0f, "%+.1f samp");
+            if (is_lte_mode) {
+                ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.30f, 1.0f), "● 4G LTE 模式: 采用 CRS 频分+DTX正交 (无 NR CDM2 码分)");
+                ImGui::TextWrapped("当前 PCI=%d -> v_shift = PCI mod 6 = %d | Port 0/1 位于 l=0,4,7,11%s",
+                                   g_nrcfg.n_id, g_nrcfg.n_id % 6,
+                                   g_nrcfg.n_layers >= 4 ? " | 4Tx 追加 Port 2/3 于 l=1,8" : "");
+            } else {
+                ImGui::SliderFloat("端口0 真实信道 H0", &g_sb_cdm_h0, -1.0f, 1.0f, "%+.2f");
+                ImGui::SliderFloat("端口1 真实信道 H1", &g_sb_cdm_h1, -1.0f, 1.0f, "%+.2f");
+                ImGui::SliderFloat("未补偿残余 STO (samp)", &g_sb_cdm_sto, -8.0f, 8.0f, "%+.1f samp");
+            }
             draw_sandbox_q4_cdm2(ImGui::GetContentRegionAvail().x, std::max(S(220.0f), ImGui::GetContentRegionAvail().y - S(6.0f)));
         } else if (g_quest_idx == 4) {
             if (ImGui::SliderFloat("导频 SNR (dB)", &g_sb_ce_snr, 0.0f, 26.0f, "%.1f dB")) { g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = g_sb_ce_snr; start_nr(); }
@@ -868,6 +903,8 @@ static void draw_beginner_classroom_view() {
             ImGui::TextWrapped("%s", pe.why_design);
             ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.88f, 1.0f), is_lte_r ? "🔄 3G→4G 演进与 5G 对比:" : "🔄 4G→5G 演进与权衡:");
             ImGui::SameLine(); ImGui::TextWrapped("%s", pe.evolution);
+            ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.98f, 1.0f), "⚙ 芯片/工程简化实践:");
+            ImGui::SameLine(); ImGui::TextWrapped("%s", is_lte_r ? g_eng_simplify_lte[g_quest_idx] : g_eng_simplify_nr[g_quest_idx]);
             ImGui::EndChild();
             ImGui::PopStyleColor();
         }
@@ -1109,18 +1146,26 @@ static void draw_beginner_classroom_view() {
                     "切换左侧原比特 b 与 Gold 比特 c，直接核对异或结果。");
             }
             if (st >= 2) {
-                snprintf(nb, sizeof(nb), R"(16\mathrm{QAM}: E_{\mathrm{avg}} = \frac{1^2+3^2}{2}\cdot 2 = 10 \Rightarrow s = \frac{I + jQ}{\sqrt{10}} = 0.3162\,(I+jQ))");
+                int qm_live = (g_nr.qm > 0) ? g_nr.qm : 4;
+                const char *mname = (qm_live == 2) ? "QPSK" : (qm_live == 4) ? "16QAM" : (qm_live == 6) ? "64QAM" : "256QAM";
+                int e_avg = (qm_live == 2) ? 2 : (qm_live == 4) ? 10 : (qm_live == 6) ? 42 : 170;
+                snprintf(nb, sizeof(nb), R"(\text{当前 } %s\;(Q_m=%d): \; E_{\mathrm{avg}} = %d \Rightarrow s = \frac{I + jQ}{\sqrt{%d}} = %.4f\,(I+jQ))",
+                         mname, qm_live, e_avg, e_avg, 1.0f / sqrtf((float)e_avg));
                 draw_deriv_step_card(2, "3GPP 嵌套 Gray-QAM 星座映射与单位功率归一化",
-                    "【为什么要 Gray 映射与归一化】高阶调制（如 16QAM 每 4 比特合成 1 个复数点 I+jQ）中，I/Q 轴分别取 ±1, ±3。如果把相邻点按自然二进制编号，跨过 0 轴时 0111→1000 会一次错 4 个比特！Gray 映射保证任意两个相邻点只差 1 个比特。\n【推导逻辑】16QAM 单轴电平为 {±1,±3}，均方值 (1²+3²)/2=5，加上 I/Q 两轴总平均能量 E_QAM=5+5=10，因此必须除以 √10，让所有调制阶数的平均发射功率严格对齐为 1。",
+                    "【为什么要 Gray 映射与归一化】高阶调制（QPSK/16QAM/64QAM/256QAM，每 Q_m 比特合成 1 个复数点 I+jQ）中，如果按自然二进制编号，跨过 0 轴时会一次错多位！Gray 映射保证任意两个相邻点只差 1 个比特。\n【推导逻辑】TS 38.211 规定 QPSK/16/64/256QAM 平均能量 E_QAM 分别为 2/10/42/170，映射后统一除以 √E_QAM，使所有调制阶数的平均发射功率严格归一化为 1。",
                     R"(s(k) = \frac{1}{\sqrt{E_{\mathrm{QAM}}}}\left(I_{\mathrm{Gray}} + j\,Q_{\mathrm{Gray}}\right))", nb,
                     "相邻星座点仅差 1 比特，高 SNR 下 1 次符号误判只产生 1 比特错误。");
             }
             if (st >= 3) {
-                snprintf(nb, sizeof(nb), R"(N_{\mathrm{fft}}=256, \; N_{\mathrm{cp}}=18 \Rightarrow T_{\mathrm{cp}} = 2.34\,\mu\mathrm{s} > \tau_{\max} \Rightarrow Y(k) = H(k)X(k))");
+                float scs = (float)std::max(15.0, g_nrcfg.scs_khz);
+                float tu_us = 1000.0f / scs;
+                float tcp_us = tu_us * (18.0f / 256.0f);
+                snprintf(nb, sizeof(nb), R"(\Delta f=%.0f\,\mathrm{kHz}, \; T_u=%.2f\,\mu\mathrm{s}, \; T_{\mathrm{cp}}=%.2f\,\mu\mathrm{s}, \; \text{实测 }\mathrm{PAPR}=%.1f\,\mathrm{dB})",
+                         scs, tu_us, tcp_us, g_nr.papr_db);
                 draw_deriv_step_card(3, "OFDM IFFT 调制与循环前缀 CP（化线性卷积为循环卷积）",
                     "【物理痛点】无线多径会让上一个 OFDM 符号的“尾巴”拖进当前符号，造成符号间干扰 (ISI) 并破坏子载波正交性。\n【推导逻辑】发射端经 IFFT 把频域数据 X[k] 变成时域波形 x[n]，再把末尾 N_cp=18 个样点原样复制到开头。在接收端切掉 CP 后，多径信道与信号的“线性卷积”在有效窗口内严格变成了“循环卷积”；由傅里叶卷积定理，时域循环卷积在频域等价于逐点相乘 Y[k]=H[k]X[k]，彻底消灭了子载波间干扰！",
                     R"(x[n] = \frac{1}{\sqrt{N}}\sum_{k=0}^{N-1} X[k]\,e^{j2\pi kn/N}, \quad y = h \circledast x \iff Y[k] = H[k]X[k])", nb,
-                    "代价是多个独立子载波同相叠加产生高峰均比（实测 PAPR ≈ 7~10 dB）。");
+                    "代价是多个独立子载波同相叠加产生高峰均比，上方实时接收端频谱与 PAPR 读数随当前链路同步刷新。");
                 vdiag_ofdm_cp();
             }
             if (st >= 4) {
@@ -1144,9 +1189,13 @@ static void draw_beginner_classroom_view() {
             float tau_rms = (p1 + p2 > 1e-6f) ? (sqrtf(p1 * p2) / (p1 + p2) * tau_ns) : 0.0f;
             float bc_mhz = (tau_rms > 0.2f) ? (1000.0f / (5.0f * tau_rms)) : 99.9f;
             if (st >= 1) {
-                snprintf(nb, sizeof(nb), R"(\lambda = \frac{3.00\times 10^8}{%.2f\times 10^9} = %.4f\,\mathrm{m} \Rightarrow \mathrm{PL} = 20\log_{10}\left(\frac{4\pi\cdot %.1f}{%.4f}\right) = %.2f\,\mathrm{dB})", fc, lam, g_sb_d_m, lam, fspl);
+                float d3d = sqrtf((g_rb.x - g_cfg.tx.x) * (g_rb.x - g_cfg.tx.x) +
+                                  (g_rb.y - g_cfg.tx.y) * (g_rb.y - g_cfg.tx.y) +
+                                  (g_rb.z - g_cfg.tx.z) * (g_rb.z - g_cfg.tx.z));
+                snprintf(nb, sizeof(nb), R"(\lambda = %.4f\,\mathrm{m},\; \mathrm{PL}_{\mathrm{沙盒}}(%.0f\mathrm{m})=%.1f\,\mathrm{dB} \;\mid\; \text{3D实测 } d=%.1f\mathrm{m},\; N_{\mathrm{path}}=%d)",
+                         lam, g_sb_d_m, fspl, d3d, g_probe.n);
                 draw_deriv_step_card(1, "波长与 Friis 自由空间路损", "【物理直觉】想象在空中点亮一盏灯泡，光能均匀铺在半径为 d 的球面上，球面积 4πd² 随距离平方增大，所以单位面积功率密度为 P_tx/(4πd²)。\n【推导逻辑】电磁学证明各向同性接收天线的有效捕获面积 A_eff = λ²/(4π)（频率越高波长 λ 越短，天线“网口”越小）。将功率密度乘以 A_eff 得接收功率 P_rx = P_tx · (λ/(4πd))²，取倒数转成分贝 10·log10 即得 Friis 自由空间路损公式 PL = 20·log10(4πd/λ)。",
-                    R"(\lambda = \frac{c}{f_c}, \quad \mathrm{PL}_{\mathrm{FSPL}} = 20\log_{10}\left(\frac{4\pi d}{\lambda}\right))", nb, "距离或频率翻倍，路损均增加 6.02 dB。");
+                    R"(\lambda = \frac{c}{f_c}, \quad \mathrm{PL}_{\mathrm{FSPL}} = 20\log_{10}\left(\frac{4\pi d}{\lambda}\right))", nb, "距离或频率翻倍，路损均增加 6.02 dB（右侧同步显示当前 3D 场景真实 TX→RX 距离与多径条数）。");
             }
             if (st >= 2) {
                 snprintf(a00, 28, "+1.000"); snprintf(a01, 28, "+1.000"); snprintf(a10, 28, "+1.000"); snprintf(a11, 28, "+1.000");
@@ -1171,7 +1220,10 @@ static void draw_beginner_classroom_view() {
                     R"(H(f_k) = a_1 + a_2\,e^{-j2\pi f_k\Delta\tau})", nb, "拖动左侧「观察频点 f_k」看矢量转到 180° 出现衰落谷。");
             }
             if (st >= 5) {
-                snprintf(nb, sizeof(nb), R"(\tau_{\mathrm{rms}} = %.2f\,\mathrm{ns} \Rightarrow B_c \approx \frac{1000}{5\cdot %.2f} = %.2f\,\mathrm{MHz})", tau_rms, std::max(0.1f, tau_rms), bc_mhz);
+                float real_trms = (g_cst.rms_delay_ns > 0.05f) ? g_cst.rms_delay_ns : g_nr.ce_tau_rms_est_ns;
+                float real_bc = (real_trms > 0.2f) ? (1000.0f / (5.0f * real_trms)) : 99.9f;
+                snprintf(nb, sizeof(nb), R"(\text{沙盒 } \tau_{\mathrm{rms}}=%.1f\,\mathrm{ns} \Rightarrow B_c=%.1f\,\mathrm{MHz} \;\mid\; \text{3D实测 } \tau_{\mathrm{rms}}=%.1f\,\mathrm{ns},\; B_c=%.1f\,\mathrm{MHz})",
+                         tau_rms, bc_mhz, real_trms, real_bc);
                 draw_deriv_step_card(5, "均方根时延扩展与相干带宽", "【如何量化多径严重程度】把每条路径的功率当作概率权重，计算到达时延的标准差，就是均方根时延扩展 τ_rms。\n【物理意义】τ_rms 越大，说明多径拖尾越长，频域上相邻衰落谷的间隔越密，信道能够近似保持“平坦不变”的最大频率宽度——相干带宽 B_c ≈ 1/(5·τ_rms) 就越窄，基带接收机也就需要更密的导频来追踪信道变化。",
                     R"(B_c \approx \frac{1}{5\,\tau_{\mathrm{rms}}})", nb, "实测 3D 场景多径扩展直接决定信道插值滤波器的带宽。");
             }
@@ -1274,7 +1326,9 @@ static void draw_beginner_classroom_view() {
                                R"((\mathbf{R}_{pp}+\sigma_n^2\mathbf{I})^{-1}=)", b00, b01, b10, b11);
             }
             if (st >= 3) {
-                snprintf(nb, sizeof(nb), R"(w_0 = w_1 = (%.4f %+.4f) \cdot %.3f = %.4f \quad (\text{等价 } \frac{%.3f}{1+%.2f+%.4f}))", inv_d, inv_o, rm, w_opt, rm, g_sb_ce_rho, sig2);
+                snprintf(nb, sizeof(nb), R"(w_{\mathrm{2tap}}=%.4f \;\mid\; \text{链路实测 } \hat{\tau}_{\mathrm{rms}}=%.1f\,\mathrm{ns},\; B_c=%.1f\,\mathrm{MHz},\; \mathbf{w}_{\mathrm{LMMSE}}[0..2]=[%.3f,%.3f,%.3f])",
+                         w_opt, g_nr.ce_tau_rms_est_ns, g_nr.ce_coh_bw_mhz,
+                         g_nr.ce_w_lmmse[0], g_nr.ce_w_lmmse[1], g_nr.ce_w_lmmse[2]);
                 draw_deriv_step_card(3, "乘以互相关向量 r_kp 得到最优 Wiener 权重",
                     "【物理直觉太美妙了】把 2×2 逆矩阵乘以互相关向量 [r_m, r_m]^T，由于对称性，上下两项化简为同一个极简公式 w0 = w1 = r_m / (1 + ρ_f + σ_n²)。\n【自适应行为】当信道噪声很大（SNR 低 → σ_n² 大）时，分母变大，权重自动收缩变小，相当于自动加大滤波强度把噪声压下去；当 SNR 很高（σ_n²→0）时，权重自动放大逼近精确无偏插值，这就是 Wiener/LMMSE 永远碾压 LS 的数学本质！",
                     R"(\mathbf{w}_f = (\mathbf{R}_{pp}+\sigma_n^2\mathbf{I})^{-1}\mathbf{r}_{kp} = \left[\frac{r_m}{1+\rho_f+\sigma_n^2},\; \frac{r_m}{1+\rho_f+\sigma_n^2}\right]^T)", nb,
@@ -1305,7 +1359,26 @@ static void draw_beginner_classroom_view() {
                     R"(\mathbf{R}_{nn} = \frac{c_{\mathrm{comp}}}{N_{\mathrm{pil}}}\sum_p (\mathbf{H}_{\mathrm{raw}}-\mathbf{H}_{\mathrm{est}})(\mathbf{H}_{\mathrm{raw}}-\mathbf{H}_{\mathrm{est}})^H)", nb,
                     "拖动左侧 INR 观察下方 R_nn 非对角项急剧增大！");
                 vdiag_ne_residual();
-                draw_math_mat2(R"(\mathbf{R}_{nn} =)", a00, a01, a10, a11);
+                if (g_nrcfg.n_rx >= 4) {
+                    const NrScProbe &sp6 = g_nr.sc_probe;
+                    ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f), "实测 4×4 空间噪声协方差矩阵 R_nn (SC k=%d):", sp6.sc);
+                    if (ImGui::BeginTable("##Rnn4x4Tbl", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+                        ImGui::TableSetupColumn("R_nn"); ImGui::TableSetupColumn("Rx0"); ImGui::TableSetupColumn("Rx1");
+                        ImGui::TableSetupColumn("Rx2"); ImGui::TableSetupColumn("Rx3");
+                        ImGui::TableHeadersRow();
+                        for (int r = 0; r < 4; r++) {
+                            ImGui::TableNextRow();
+                            ImGui::TableSetColumnIndex(0); ImGui::Text("Rx%d", r);
+                            for (int c = 0; c < 4; c++) {
+                                ImGui::TableSetColumnIndex(c + 1);
+                                ImGui::Text("%+.3f%+.3fj", sp6.rn4_re[r * 4 + c], sp6.rn4_im[r * 4 + c]);
+                            }
+                        }
+                        ImGui::EndTable();
+                    }
+                } else {
+                    draw_math_mat2(R"(\mathbf{R}_{nn} =)", a00, a01, a10, a11);
+                }
             }
             if (st >= 2) {
                 snprintf(nb, sizeof(nb), R"(\rho_{\mathrm{off}} = \frac{%.4f}{\sqrt{%.4f\cdot %.4f}} = %.3f \quad (%s))", r01_abs, r00, r11, rho, rho > 0.25f ? "\\text{色噪}" : "\\text{白噪}");
@@ -1320,7 +1393,27 @@ static void draw_beginner_classroom_view() {
                     "【为什么要做 Cholesky 分解】因为 R_nn 是厄米正定矩阵，可以唯一拆成下三角矩阵 L 乘以其共轭转置 L^H（R_nn = L·L^H）。\n【2×2 显式推导】把 L·L^H 逐项展开对比 R_nn：左上角 L_00² = R_00 ⇒ L_00 = √R_00；左下角 L_10·L_00 = R_10 ⇒ L_10 = R_10/L_00；右下角 |L_10|² + L_11² = R_11 ⇒ L_11 = √(R_11 - |L_10|²)。整个分解只需 2 次开方 + 1 次除法，硬件开销极小！",
                     R"(\mathbf{L} = \begin{bmatrix}\sqrt{R_{00}} & 0 \\ R_{10}/L_{00} & \sqrt{R_{11}-|L_{10}|^2}\end{bmatrix}, \quad \mathbf{L}^{-1} = \begin{bmatrix}1/L_{00} & 0 \\ -L_{10}/(L_{00}L_{11}) & 1/L_{11}\end{bmatrix})", nb,
                     "下方并排展示实测 L 与 L⁻¹ 完整元素。");
-                draw_mat2_pair(R"(\mathbf{L}=)", a00, a01, a10, a11, R"(\mathbf{L}^{-1}=)", b00, b01, b10, b11);
+                if (g_nrcfg.n_rx >= 4) {
+                    const NrScProbe &sp6 = g_nr.sc_probe;
+                    ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f), "实测 4×4 下三角 Cholesky 因子 L (满足 L·L^H = R_nn):");
+                    if (ImGui::BeginTable("##Chol4x4Tbl", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+                        ImGui::TableSetupColumn("L"); ImGui::TableSetupColumn("Col0"); ImGui::TableSetupColumn("Col1");
+                        ImGui::TableSetupColumn("Col2"); ImGui::TableSetupColumn("Col3");
+                        ImGui::TableHeadersRow();
+                        for (int r = 0; r < 4; r++) {
+                            ImGui::TableNextRow();
+                            ImGui::TableSetColumnIndex(0); ImGui::Text("Row%d", r);
+                            for (int c = 0; c < 4; c++) {
+                                ImGui::TableSetColumnIndex(c + 1);
+                                if (c > r) ImGui::TextDisabled("0");
+                                else ImGui::Text("%+.3f%+.3fj", sp6.chol4_re[r * 4 + c], sp6.chol4_im[r * 4 + c]);
+                            }
+                        }
+                        ImGui::EndTable();
+                    }
+                } else {
+                    draw_mat2_pair(R"(\mathbf{L}=)", a00, a01, a10, a11, R"(\mathbf{L}^{-1}=)", b00, b01, b10, b11);
+                }
             }
             if (st >= 4) {
                 snprintf(a00, 28, "1.000"); snprintf(a01, 28, "0.000"); snprintf(a10, 28, "0.000"); snprintf(a11, 28, "1.000");
@@ -1366,39 +1459,27 @@ static void draw_beginner_classroom_view() {
                 float m_sel = (g_sb_ldpc_alg == 0) ? m_spa : ((g_sb_ldpc_alg == 1) ? m_msa : ((g_sb_ldpc_alg == 2) ? m_nms : m_c2v));
                 float app_sel = g_sb_q0 + m_sel;
                 if (g_sb_ldpc_alg == 0) {
-                    snprintf(nb, sizeof(nb), R"(m_{\mathrm{SPA}} = 2\,\mathrm{atanh}(	anh(%.1f)	anh(%.1f)) = %+.2f \Rightarrow \mathrm{APP}' = %+.2f)", 0.5f*g_sb_q1, 0.5f*g_sb_q2, m_spa, app_sel);
+                    snprintf(nb, sizeof(nb), R"(m_{\mathrm{SPA}} = 2\,\mathrm{atanh}(\tanh(%.1f)\tanh(%.1f)) = %+.2f \Rightarrow \mathrm{APP}' = %+.2f)", 0.5f*g_sb_q1, 0.5f*g_sb_q2, m_spa, app_sel);
                     draw_deriv_step_card(4, "经典 LDPC · SPA 精确和积算法 (Belief Propagation)",
                         "严格按概率因子图推导出的最优校验更新公式，精度最高，但双曲正切 tanh/atanh 硬件开销极高。",
-                        R"(m_{c	o v} = 2\,\mathrm{atanh}\left(\prod_{v'
-e v} 	anh\left(rac{q_{v'}}{2}
-ight)
-ight))", nb,
+                        R"(m_{c\to v} = 2\,\mathrm{atanh}\left(\prod_{v'\ne v} \tanh\left(\frac{q_{v'}}{2}\right)\right))", nb,
                         tk);
                 } else if (g_sb_ldpc_alg == 1) {
-                    snprintf(nb, sizeof(nb), R"(m_{\mathrm{MSA}} = (%+.0f)\cdot\min(|%.1f|,|%.1f|) = %+.2f \;\;(	ext{精确SPA}=%+.2f))", sgn_prod, g_sb_q1, g_sb_q2, m_msa, m_spa);
+                    snprintf(nb, sizeof(nb), R"(m_{\mathrm{MSA}} = (%+.0f)\cdot\min(|%.1f|,|%.1f|) = %+.2f \;\;(\text{精确SPA}=%+.2f))", sgn_prod, g_sb_q1, g_sb_q2, m_msa, m_spa);
                     draw_deriv_step_card(4, "经典 LDPC · MSA 标准最小和算法",
                         "用最小幅值近似 tanh 乘积，彻底消除非线性运算，但会系统性高估外信息幅值（需用 NMS/OMS 修正）。",
-                        R"(m_{c	o v} = \left(\prod_{v'
-e v}\sgn(q_{v'})
-ight)\min_{v'
-e v}|q_{v'}|)", nb, "看代入值: MSA 总是略大于精确 SPA。");
+                        R"(m_{c\to v} = \left(\prod_{v'\ne v}\sgn(q_{v'})\right)\min_{v'\ne v}|q_{v'}|)", nb, "看代入值: MSA 总是略大于精确 SPA。");
                 } else if (g_sb_ldpc_alg == 2) {
-                    snprintf(nb, sizeof(nb), R"(m_{\mathrm{NMS}} = (%+.0f)\cdot 0.75\cdot %.1f = %+.2f \;\;(	ext{精确SPA}=%+.2f))", sgn_prod, min_abs, m_nms, m_spa);
+                    snprintf(nb, sizeof(nb), R"(m_{\mathrm{NMS}} = (%+.0f)\cdot 0.75\cdot %.1f = %+.2f \;\;(\text{精确SPA}=%+.2f))", sgn_prod, min_abs, m_nms, m_spa);
                     draw_deriv_step_card(4, "经典 LDPC · NMS 归一化最小和 (α=0.75)",
                         "对最小和结果乘以衰减因子 α=0.75（硬件移位 1/2 + 1/4），有效消除幅值高估，逼近 SPA 性能。",
-                        R"(m_{c	o v} = lpha\left(\prod_{v'
-e v}\sgn(q_{v'})
-ight)\min_{v'
-e v}|q_{v'}|, \quad lpha=0.75)", nb, "NMS 与 OMS 是 5G NR 商用基带芯片的两大主力译码核。");
+                        R"(m_{c\to v} = \alpha\left(\prod_{v'\ne v}\sgn(q_{v'})\right)\min_{v'\ne v}|q_{v'}|, \quad \alpha=0.75)", nb, "NMS 与 OMS 是 5G NR 商用基带芯片的两大主力译码核。");
                 } else {
-                    snprintf(nb, sizeof(nb), R"(m_{\mathrm{OMS}} = (%+.0f)\cdot\max(0, %.1f-0.5) = %+.2f \;\;(	ext{精确SPA}=%+.2f) \Rightarrow \mathrm{APP}'=%+.2f)", sgn_prod, min_abs, m_c2v, m_spa, app_sel);
+                    snprintf(nb, sizeof(nb), R"(m_{\mathrm{OMS}} = (%+.0f)\cdot\max(0, %.1f-0.5) = %+.2f \;\;(\text{精确SPA}=%+.2f) \Rightarrow \mathrm{APP}'=%+.2f)", sgn_prod, min_abs, m_c2v, m_spa, app_sel);
                     snprintf(tk, sizeof(tk), "噪翻比特 q0=%+.1f 经 OMS 投票更新为 %+.2f（%s）！对比 SPA=%+.2f。", g_sb_q0, app_sel, app_sel >= 0 ? "成功翻正!" : "仍为负", m_spa);
                     draw_deriv_step_card(4, "经典 LDPC · 分层 OMS 偏置最小和 (β=0.5)",
                         "从最小幅值中减去固定偏置 β=0.5，硬件只需比较器与减法器，即可达到几乎与 SPA 相同的 BLER！",
-                        R"(m_{c	o v} = \left(\prod_{v'
-e v}\sgn(q_{v'})
-ight)\max(0, \min_{v'
-e v}|q_{v'}|-eta), \quad \mathrm{APP}' = q_0 + m_{c	o v})", nb, tk);
+                        R"(m_{c\to v} = \left(\prod_{v'\ne v}\sgn(q_{v'})\right)\max(0, \min_{v'\ne v}|q_{v'}|-\beta), \quad \mathrm{APP}' = q_0 + m_{c\to v})", nb, tk);
                 }
                 vdiag_ldpc_tanner(g_sb_q0, g_sb_q1, g_sb_q2, m_sel, app_sel);
             }
@@ -1437,19 +1518,16 @@ e v}|q_{v'}|-eta), \quad \mathrm{APP}' = q_0 + m_{c	o v})", nb, tk);
                          g_nr.pdcch_polar_N, g_nr.pdcch_crc_ok ? "PASS" : "FAIL", g_nr.pdcch_fa_ibc);
                 if (g_sb_polar_alg == 1) {
                     float pm_pen = (f_val >= 0.0f) ? fabsf(f_val) : 0.0f;
-                    snprintf(nb, sizeof(nb), R"(	ext{保留 } L=8	ext{ 条最优路径: 若硬判与 } f=%+.2f	ext{ 相反则惩罚 } \Delta\mathrm{PM} = |f| = %.2f)", f_val, fabsf(f_val));
+                    snprintf(nb, sizeof(nb), R"(\text{保留 } L=8\text{ 条最优路径: 若硬判与 } f=%+.2f\text{ 相反则惩罚 } \Delta\mathrm{PM} = |f| = %.2f)", f_val, fabsf(f_val));
                     draw_deriv_step_card(4, "经典算法 · CA-SCL (CRC 辅助列表译码) 与 FA Checker",
                         "SC 单路径一旦某位判错就会一路错到底；CA-SCL 同时保留 L=8 条路径并按路径度量 PM 剪枝，最后用 CRC24C 挑出唯一正确路径！",
-                        R"(\mathrm{PM}_i^{(l)} = \mathrm{PM}_{i-1}^{(l)} + egin{cases} 0, & \hat{u}_i = \mathrm{sign}(L_i) \ |L_i|, & \hat{u}_i 
-e \mathrm{sign}(L_i) \end{cases})", nb,
+                        R"(\mathrm{PM}_i^{(l)} = \mathrm{PM}_{i-1}^{(l)} + \begin{cases} 0, & \hat{u}_i = \mathrm{sign}(L_i) \\ |L_i|, & \hat{u}_i \ne \mathrm{sign}(L_i) \end{cases})", nb,
                         "5G NR 控制信道普遍采用 CA-SCL (L=8)，比 SC 获得约 1.5~2.5 dB 编码增益！");
                     (void)pm_pen;
                 } else {
                     draw_deriv_step_card(4, "CRC24C 校验与重编码 FA Checker 虚警剔除",
                         "【为什么过了 CRC 还会是假的？】手机每次盲检要试几十个候选位置，即使当前位置根本没发给自己的指令（全是纯噪声），24-bit CRC 也有 2^{-24} 概率偶然蒙对（虚警），一旦误信虚假调度就会导致整帧数据错乱！\n【FA Checker 原理】把译出的信息位重新做一次 Polar 编码得到重建码字 x̂，逐比特检查它与原始接收 LLR 的符号是否一致。如果是真信号，不一致比特数 IBC 极小；如果是纯噪声蒙对的，约一半比特符号相反（IBC 极大），一眼即可剔除虚警！",
-                        R"(\mathrm{IBC} = \sum_{n=0}^{N-1} \mathbb{I}\left(\mathrm{sign}(\mathrm{LLR}_n) 
-e (1 - 2\hat{x}_n)
-ight))", nb,
+                        R"(\mathrm{IBC} = \sum_{n=0}^{N-1} \mathbb{I}\left(\mathrm{sign}(\mathrm{LLR}_n) \ne (1 - 2\hat{x}_n)\right))", nb,
                         "防止纯噪声盲检时因 CRC 偶然碰撞误解出虚假调度指令。");
                 }
             }
@@ -1457,16 +1535,37 @@ ight))", nb,
             float s1 = std::max(0.01f, g_nr.singular_s1), s2 = std::max(0.001f, g_nr.singular_s2);
             float kap = s1 / s2;
             if (st >= 1) {
-                snprintf(a00, 28, "%.3f", s1); snprintf(a01, 28, "0.000"); snprintf(a10, 28, "0.000"); snprintf(a11, 28, "%.3f", s2);
-                snprintf(nb, sizeof(nb), R"(\sigma_1 = %.3f, \; \sigma_2 = %.3f \;\Rightarrow\; \kappa(\mathbf{H}) = \frac{\sigma_1}{\sigma_2} = %.2f)", s1, s2, kap);
-                draw_deriv_step_card(1, "MIMO 信道 SVD 奇异值分解与条件数 κ(H)",
-                    "【把抽象矩阵变成直观水管】对任意 2×2 复信道矩阵做奇异值分解 H = U Σ V^H：右乘 V 相当于发端对准特征方向，左乘 U^H 相当于收端解耦，中间的对角矩阵 Σ = diag(σ1, σ2) 说明复杂的空间耦合信道本质上等价于两条互不干扰的独立平行管道！\n【关键指标】σ1 ≥ σ2 是两条管道的振幅增益，条件数 κ(H) = σ1/σ2 衡量两条管道有多不均衡：κ≈1 代表两条都粗壮（适合发双流），κ≫1 代表第二条几乎堵死。",
-                    R"(\mathbf{H} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^H, \quad \boldsymbol{\Sigma} = \begin{bmatrix}\sigma_1 & 0 \\ 0 & \sigma_2\end{bmatrix}, \quad \kappa(\mathbf{H}) = \frac{\sigma_1}{\sigma_2})", nb,
-                    "下方展示当前 3D 实测信道的奇异值对角矩阵 Σ。");
-                draw_math_mat2(R"(\boldsymbol{\Sigma}_{\mathrm{SVD}} =)", a00, a01, a10, a11);
+                if (g_nrcfg.n_rx >= 4) {
+                    snprintf(nb, sizeof(nb), R"(\boldsymbol{\Sigma}=\mathrm{diag}(%.3f,\;%.3f,\;%.3f,\;%.3f) \;\Rightarrow\; \kappa(\mathbf{H}) = %.2f)",
+                             g_nr.singular_s[0], g_nr.singular_s[1], g_nr.singular_s[2], g_nr.singular_s[3], g_nr.mimo_cond_num);
+                    draw_deriv_step_card(1, "4×4 MIMO 信道 Jacobi SVD 奇异值分解与条件数 κ(H)",
+                        "【把 4×4 耦合矩阵变成 4 条独立水管】对 4×4 复信道矩阵 H 做 4 阶 Hermitian Jacobi SVD（H = U Σ V^H），对角矩阵 Σ = diag(σ1, σ2, σ3, σ4) 揭示了 4 条正交空间特征流。\n【关键指标】只有当 σ3、σ4 同样足够强（富散射多径环境）时才支撑 RI=4；若在纯远场 LOS 下 σ3,σ4≈0，则系统自动降秩为 RI=2。",
+                        R"(\mathbf{H} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^H, \quad \boldsymbol{\Sigma} = \mathrm{diag}(\sigma_1,\sigma_2,\sigma_3,\sigma_4), \quad \kappa(\mathbf{H}) = \frac{\sigma_1}{\sigma_{\min}})", nb,
+                        "下方为当前 3D 实测 4×4 信道的全部 4 个奇异值分量：");
+                    if (ImGui::BeginTable("##Svd4Tbl", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+                        ImGui::TableSetupColumn("σ1 (主特征流)"); ImGui::TableSetupColumn("σ2 (双极化流)");
+                        ImGui::TableSetupColumn("σ3 (第3空间流)"); ImGui::TableSetupColumn("σ4 (第4空间流)");
+                        ImGui::TableHeadersRow();
+                        ImGui::TableNextRow();
+                        for (int k = 0; k < 4; k++) {
+                            ImGui::TableSetColumnIndex(k);
+                            ImGui::Text("%.4f", g_nr.singular_s[k]);
+                        }
+                        ImGui::EndTable();
+                    }
+                } else {
+                    snprintf(a00, 28, "%.3f", s1); snprintf(a01, 28, "0.000"); snprintf(a10, 28, "0.000"); snprintf(a11, 28, "%.3f", s2);
+                    snprintf(nb, sizeof(nb), R"(\sigma_1 = %.3f, \; \sigma_2 = %.3f \;\Rightarrow\; \kappa(\mathbf{H}) = \frac{\sigma_1}{\sigma_2} = %.2f)", s1, s2, kap);
+                    draw_deriv_step_card(1, "MIMO 信道 SVD 奇异值分解与条件数 κ(H)",
+                        "【把抽象矩阵变成直观水管】对任意 2×2 复信道矩阵做奇异值分解 H = U Σ V^H：右乘 V 相当于发端对准特征方向，左乘 U^H 相当于收端解耦，中间的对角矩阵 Σ = diag(σ1, σ2) 说明复杂的空间耦合信道本质上等价于两条互不干扰的独立平行管道！\n【关键指标】σ1 ≥ σ2 是两条管道的振幅增益，条件数 κ(H) = σ1/σ2 衡量两条管道有多不均衡：κ≈1 代表两条都粗壮（适合发双流），κ≫1 代表第二条几乎堵死。",
+                        R"(\mathbf{H} = \mathbf{U}\boldsymbol{\Sigma}\mathbf{V}^H, \quad \boldsymbol{\Sigma} = \begin{bmatrix}\sigma_1 & 0 \\ 0 & \sigma_2\end{bmatrix}, \quad \kappa(\mathbf{H}) = \frac{\sigma_1}{\sigma_2})", nb,
+                        "下方展示当前 3D 实测信道的奇异值对角矩阵 Σ。");
+                    draw_math_mat2(R"(\boldsymbol{\Sigma}_{\mathrm{SVD}} =)", a00, a01, a10, a11);
+                }
             }
             if (st >= 2) {
-                snprintf(nb, sizeof(nb), R"(\kappa(\mathbf{H}) = %.2f \Rightarrow \text{建议秩 } \mathrm{RI} = %d \;(\text{当前 } \mathrm{CQI}=%d))", kap, g_nr.csi_ri, g_nr.csi_cqi);
+                float kap_live = (g_nrcfg.n_rx >= 4) ? g_nr.mimo_cond_num : kap;
+                snprintf(nb, sizeof(nb), R"(\kappa(\mathbf{H}) = %.2f \Rightarrow \text{建议秩 } \mathrm{RI} = %d \;(\text{当前 } \mathrm{CQI}=%d))", kap_live, g_nr.csi_ri, g_nr.csi_cqi);
                 draw_deriv_step_card(2, "秩指示 RI 判决准则（何时发 2 流、何时降秩发 1 流？）",
                     "【为什么有时少发一路反而更快？】发双流时发射总功率必须平分给两路，而且接收端为了拆开弱流会产生严重噪声放大。\n【判决逻辑】UE 分别估算发 Rank-1 与 Rank-2 的等效信道总容量（香农公式求和），当条件数 κ(H) 过大导致双流有效吞吐反而不如单流时，立刻上报秩指示 RI=1，通知基站把全部能量集中到最粗的 σ1 管道上！",
                     R"(\mathrm{RI} = \begin{cases} 2, & \text{if } \kappa(\mathbf{H}) \text{ 小且双流总容量更高} \\ 1, & \text{otherwise} \end{cases})", nb,
@@ -1529,7 +1628,9 @@ ight))", nb,
     {
         ImGui::BeginChild("##FollowOneBit", ImVec2(-1, bit_bar_h), true, ImGuiWindowFlags_NoScrollbar);
         const NrScProbe &sp = g_nr.sc_probe;
-        ImGui::TextColored(ImVec4(0.30f, 0.94f, 0.72f, 1.0f), "【追踪一个比特的一生 · 子载波 k=%d (RB %d) 第 0 号比特实测流转】", sp.sc, sp.rb);
+        ImGui::TextColored(ImVec4(0.30f, 0.94f, 0.72f, 1.0f), "【追踪一个比特的一生 · %s | %d×%d MIMO | SC k=%d (RB %d) 第 0 号比特】",
+                           (g_nrcfg.rat_mode == 1) ? "4G LTE Turbo" : "5G NR LDPC",
+                           g_nrcfg.n_rx, g_nrcfg.n_layers, sp.sc, sp.rb);
         ImGui::SameLine();
         if (ImGui::SmallButton("进入 ④ 单子载波完整矩阵审计 →")) g_active_workspace = 3;
         if (sp.valid) {

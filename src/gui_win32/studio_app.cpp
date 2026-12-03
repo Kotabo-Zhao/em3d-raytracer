@@ -1919,10 +1919,12 @@ static void draw_studio_ui() {
 
         ImGui::SameLine();
 
-        /* ===== 右栏: 5G NR 融合基带 6 大算法环节实时可视化矩阵 (2列 × 3行) ===== */
+        /* ===== 右栏: 接收端实时基带频谱 + 6 大算法环节可视化矩阵 (2列 × 3行) ===== */
         ImGui::BeginChild("##BasebandMatrix", ImVec2(-1, avail_h), false);
         {
-            float card_h = (avail_h - 10.0f) / 3.0f;
+            float spec_h = S(76.0f);
+            draw_rx_spectrum_widget(spec_h);
+            float card_h = std::max(S(130.0f), (avail_h - spec_h - S(18.0f)) / 3.0f);
             ImGui::Columns(2, "##BBGrid", false);
 
             /* --- 环节 3: ALL RAWCE & 信道估计 --- */

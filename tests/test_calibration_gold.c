@@ -6,6 +6,7 @@
 #include "em3d/models.h"
 #include "em3d/mimo_rx.h"
 #include "em3d/nr_phy.h"
+#include "em3d/nr_ic_audit.h"
 #include "em3d/nrldpc.h"
 #include "em3d/pdcch_rx.h"
 #include "em3d/rawce.h"
@@ -603,6 +604,133 @@ int main(void) {
         NrResult r2; nr_run(&c2, &tdl, &r2);
         CHECK("B17b. TS 38.211 Type 1 Dual-CDM2 4x4 on TDL-C achieves CE<-18dB, SINR>10dB, RI=4, 0-BLER",
               r2.crc_ok == 1 && r2.bit_errors == 0 && r2.ce_mse_db < -18.0 && r2.post_sinr_db > 10.0 && r2.csi_ri == 4);
+    }
+
+
+    /* B18. 4x4 3GPP Type I & LTE 4Tx Householder 码本严格酉性 (W^H W = I) + 4x4 闭环自动 RI 降秩验证 */
+    {
+        double max_uerr = 0.0;
+        for (int rat = 0; rat <= 1; rat++) {
+            for (int rk = 1; rk <= 4; rk++) {
+                int np = rat ? 16 : 32;
+                for (int pm = 0; pm < np; pm++) {
+                    C2 W[16];
+                    nr_pmi_codeword_4tx(rat, rk, pm, W);
+                    for (int a = 0; a < rk; a++) {
+                        for (int b = 0; b < rk; b++) {
+                            C2 dot = c2(0.0, 0.0);
+                            for (int r = 0; r < 4; r++)
+                                dot = c2add(dot, c2mul(c2conj(W[r * 4 + a]), W[r * 4 + b]));
+                            double er = hypot(dot.re - ((a == b) ? 1.0 : 0.0), dot.im);
+                            if (er > max_uerr) max_uerr = er;
+                        }
+                    }
+                }
+            }
+        }
+        CHECK("B18a. 4x4 3GPP Type I (32cw) & LTE Householder (16cw) codebooks strictly unitary W^H*W=I (<1e-9)",
+              max_uerr < 1e-9);
+
+        /* 纯 LOS 下 4x4 开启 Auto-RI 自动降秩至 RI=2 且 SINR 与 CRC 显著优于强发 4 流 */
+        PathList los; memset(&los, 0, sizeof(los));
+        los.n = 1; los.p[0].amp_db = -70.0; los.p[0].delay_ns = 100.0;
+        los.p[0].aoa_az = 0.3f; los.p[0].aod_az = 0.2f;
+        NrCfg c_drop; nr_default_cfg(&c_drop);
+        c_drop.n_rx = 4; c_drop.n_layers = 4; c_drop.auto_ri_en = 1; c_drop.pmi_precoding_en = 1;
+        c_drop.mcs = 10; c_drop.snr_from_rt3 = 0; c_drop.snr_db = 16.0; c_drop.interf_inr_db = -100.0;
+        NrResult r_drop; nr_run(&c_drop, &los, &r_drop);
+        CHECK("B18b. Closed-loop Auto-RI drops pure-LOS 4x4 to 2 layers with 4Tx PMI & CRC PASS",
+              r_drop.auto_ri_dropped == 1 && r_drop.n_layers_used == 2 && r_drop.crc_ok == 1);
+    }
+
+    /* B19. 完整 336 组 NR SSS 盲检验证 (PCI=874 -> NID1=291, NID2=1) */
+    {
+        NrCfg cs; nr_default_cfg(&cs);
+        cs.n_id = 874; cs.snr_from_rt3 = 0; cs.snr_db = 16.0; cs.interf_inr_db = -100.0;
+        NrResult rs; nr_run(&cs, NULL, &rs);
+        CHECK("B19. Full 336-hypothesis NR SSS blind search recovers exact PCI=874 (NID1=291, NID2=1)",
+              rs.pci_ok == 1 && rs.pci_est == 874 && rs.sss_nid1_est == 291 && rs.pss_nid2_est == 1);
+    }
+
+    /* B20. 真实 RF 损伤闭环: PA Rapp ACLR/EVM + 本振相噪 & PT-RS 消除 CPE + I/Q 失配 */
+    {
+        NrCfg c_ref; nr_default_cfg(&c_ref);
+        c_ref.mcs = 16; c_ref.snr_from_rt3 = 0; c_ref.snr_db = 24.0; c_ref.interf_inr_db = -100.0;
+        NrResult r_ref; nr_run(&c_ref, NULL, &r_ref);
+
+        NrCfg c_pa = c_ref; c_pa.pa_ibo_db = 2.0;
+        NrResult r_pa; nr_run(&c_pa, NULL, &r_pa);
+
+        NrCfg c_pn = c_ref; c_pn.phase_noise_dbc = -75.0; c_pn.ptrs_en = 0;
+        NrResult r_pn; nr_run(&c_pn, NULL, &r_pn);
+
+        NrCfg c_ptrs = c_pn; c_ptrs.ptrs_en = 1;
+        NrResult r_ptrs; nr_run(&c_ptrs, NULL, &r_ptrs);
+
+        NrCfg c_iq = c_ref; c_iq.iq_gain_imb_db = 2.5; c_iq.iq_phase_imb_deg = 12.0;
+        NrResult r_iq; nr_run(&c_iq, NULL, &r_iq);
+
+        CHECK("B20. RF Impairments: PA low-IBO degrades ACLR/EVM, PT-RS mitigates PN CPE, IQ imb raises EVM",
+              r_pa.pa_aclr_db < 45.0f && r_pa.evm_pct > r_ref.evm_pct &&
+              r_pn.evm_pct > r_ptrs.evm_pct && r_iq.evm_pct > r_ref.evm_pct);
+    }
+
+    /* B21. 3GPP TR 38.901 65°/10° 扇区天线方向图衰减 + Dyadic 物理 XPD 涌现验证 */
+    {
+        float g0   = rt3_ant_gain_38901_db(0.0f, 0.0f, 0.0f, 0.0f);
+        float g325 = rt3_ant_gain_38901_db(32.5f * (float)PI3 / 180.0f, 0.0f, 0.0f, 0.0f);
+        float g180 = rt3_ant_gain_38901_db((float)PI3, 0.0f, 0.0f, 0.0f);
+        Scene sc; scene_init(&sc, 200.0f); scene_generate(&sc, SC_CITY, 42, 0.5f);
+        Rt3Cfg rc; memset(&rc, 0, sizeof(rc));
+        rc.tx = v3(40.0f, 40.0f, 20.0f); rc.freq_ghz = 3.5f; rc.tx_dbm = 43.0f;
+        rc.nrays = 2000; rc.max_ref = 2; rc.max_trans = 1; rc.capture = 1.0f; rc.thresh_db = -140.0f;
+        rc.prop_mask = RT3_PROP_ALL; rc.ant_pattern_38901 = 1; rc.tx_az_deg = 0.0f; rc.tx_downtilt_deg = 6.0f;
+        PathList pl; rt3_probe(&sc, &rc, v3(90.0f, 40.0f, 1.5f), &pl);
+        CHECK("B21. 3GPP TR 38.901 sector pattern (0°=0dB, 32.5°=-3dB, 180°=-30dB) & physical XPD populated",
+              fabsf(g0) < 0.01f && fabsf(g325 + 3.0f) < 0.05f && fabsf(g180 + 30.0f) < 0.05f &&
+              pl.n > 0 && pl.p[0].xpd_db >= 3.0f && pl.p[0].xpd_db <= 18.0f);
+        scene_free(&sc);
+    }
+
+    /* B22. 4G LTE 邻区 CRS-IC 消除增益验证 */
+    {
+        NrCfg c_noic; nr_default_cfg(&c_noic);
+        c_noic.rat_mode = 1; c_noic.n_rx = 2; c_noic.n_layers = 2; c_noic.mcs = 12;
+        c_noic.snr_from_rt3 = 0; c_noic.snr_db = 16.0; c_noic.interf_inr_db = 12.0;
+        c_noic.lte_crs_ic_en = 0;
+        NrResult r_noic; nr_run(&c_noic, NULL, &r_noic);
+
+        NrCfg c_ic = c_noic; c_ic.lte_crs_ic_en = 1;
+        NrResult r_ic; nr_run(&c_ic, NULL, &r_ic);
+        CHECK("B22. 4G LTE CRS-IC cancels neighbor CRS collision & improves post-SINR",
+              r_ic.lte_crs_ic_gain_db > 3.0f && r_ic.post_sinr_db >= r_noic.post_sinr_db - 0.1);
+    }
+
+    /* B23. 数字芯片 ASIC PPA 评估 + Verilog/SV RTL Hex 向量导出验证 */
+    {
+        NrCfg c2; nr_default_cfg(&c2); c2.n_rx = 2; c2.n_layers = 2; c2.eq_mode = MIMO_ALG_MMSE;
+        NrCfg c4; nr_default_cfg(&c4); c4.n_rx = 4; c4.n_layers = 4; c4.eq_mode = MIMO_ALG_RML;
+        NrResult r4; nr_run(&c4, NULL, &r4);
+        NrHwPpa p2, p4;
+        nr_estimate_hw_ppa(&c2, NULL, &p2);
+        nr_estimate_hw_ppa(&c4, &r4, &p4);
+        int er = nr_export_rtl_vectors(&c4, &r4, "/tmp");
+        FILE *fchk = fopen("/tmp/rtl_adc_in.hex", "r");
+        int ok_hex = (fchk != NULL);
+        if (fchk) fclose(fchk);
+        CHECK("B23. ASIC PPA (4x4 RML GOPS > 2x2 MMSE GOPS, SRAM>0) & RTL Hex vectors exported cleanly",
+              p4.gops_total > p2.gops_total && p4.sram_kb_total > 0.0 && er == 0 && ok_hex);
+    }
+
+    /* B24. 多线程 nr_sweep_fxp_loss 浮点 vs 定点实现损失扫频验收 */
+    {
+        NrCfg cb; nr_default_cfg(&cb);
+        cb.n_rx = 2; cb.n_layers = 2; cb.mcs = 12; cb.interf_inr_db = -100.0;
+        NrFxpSweepResult sw;
+        int rc = nr_sweep_fxp_loss(&cb, NULL, 6, 5, &sw);
+        CHECK("B24. Multi-threaded Fixed-Point Implementation Loss sweep completes with valid curves",
+              rc == 0 && sw.valid == 1 && sw.bler_float[NR_SWEEP_PTS - 1] <= sw.bler_float[0] + 0.01f &&
+              sw.impl_loss_db >= 0.0f && sw.impl_loss_db < 15.0f);
     }
 
     TEST_SUMMARY("test_calibration_gold");

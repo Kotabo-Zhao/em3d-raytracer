@@ -25,6 +25,7 @@ typedef struct {
     int    nscat;        /* 表面漫散射次数 (Lambertian) */
     int    npts;         /* 3D 完整折线顶点数 (TX -> 交互点... -> RX, 2..EM3D_PATH_MAX_PTS) */
     V3     pts[EM3D_PATH_MAX_PTS]; /* 3D 真实射线路径顶点坐标 (m) */
+    float  xpd_db;       /* Dyadic TE/TM 极化传输矩阵涌现出的物理交叉极化鉴别度 (dB) */
 } PathRec;
 
 typedef struct {

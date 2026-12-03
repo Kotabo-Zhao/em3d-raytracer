@@ -36,6 +36,9 @@ typedef struct {
     int   diffraction;    /* 1 = 启用绕射 (兼容旧调用; 若 max_diff>0 以 max_diff 为准) */
     int   max_diff;       /* 绕射次数 (0=关, 1=单刃UTD/费马绕射, 2=双刃级联绕射) */
     unsigned prop_mask;   /* 传播机制自由组合掩码 (0 = RT3_PROP_ALL) */
+    int   ant_pattern_38901; /* 1 = 启用 3GPP TR 38.901 65°/10° 扇区定向天线方向图 */
+    float tx_az_deg;         /* 发射扇区水平指向方位角 (deg) */
+    float tx_downtilt_deg;   /* 发射扇区电下倾角 (deg, 正值向下) */
 } Rt3Cfg;
 
 typedef struct {
@@ -83,6 +86,8 @@ float rt3_fspl(const Rt3 *r, float d);
 
 /* 单点多径探针: 完整保留 Fresnel/透射复相移、AoA/AoD 与首径时延 tau0 */
 void  rt3_probe(const Scene *sc, const Rt3Cfg *cfg, V3 rx, PathList *out);
+/* 3GPP TR 38.901 Table 7.3-1 扇区定向天线相对增益 (dB, <= 0) */
+float rt3_ant_gain_38901_db(float aod_az_rad, float aod_el_rad, float boresight_az_deg, float downtilt_deg);
 
 #ifdef __cplusplus
 }

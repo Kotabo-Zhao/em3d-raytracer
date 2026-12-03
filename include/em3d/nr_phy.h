@@ -78,7 +78,16 @@ typedef struct {
     int    adc_bits;       /* 0 = 浮点; 6/8/10/12 = 真实 ADC 定点量化位宽 */
 
     int    snr_from_rt3;     /* 1 = 按 3D 射线追踪实测接收功率 P_rx - 3GPP 热底噪自动联动 SNR */
-    int    pmi_precoding_en; /* 1 = 启用 3GPP TS 38.214 Type I 码本 PMI 闭环预编码 W */
+    int    pmi_precoding_en; /* 1 = 启用 3GPP TS 38.214 Type I / LTE Householder 闭环预编码 W */
+    int    auto_ri_en;       /* 1 = 启用闭环自动 RI 降秩 (如纯LOS 4x4自动降秩至RI=2) */
+    int    ptrs_en;          /* 1 = 启用 5G NR PT-RS 相位追踪参考信号消除 CPE */
+    int    lte_crs_ic_en;    /* 1 = 启用 4G LTE 邻区同频 CRS 重构消除 (CRS-IC) */
+    /* 真实射频前端模拟损伤 (RF Front-End Impairments) */
+    double pa_ibo_db;        /* 0 = 理想线性功放; >0 = Rapp PA 输入回退 IBO (dB, 如 3..12) */
+    int    cfr_en;           /* 1 = 启用 CFR 削峰降低 PAPR 后再过 PA */
+    double phase_noise_dbc;  /* 0 = 无相噪; 负值如 -90 dBc/Hz @ 100 kHz 偏移 */
+    double iq_gain_imb_db;   /* I/Q 幅度失配 (dB, 0=理想) */
+    double iq_phase_imb_deg; /* I/Q 相位失配 (deg, 0=理想) */
     int    probe_sc;       /* 指定追踪的子载波索引 k (0..n_sc-1) */
     uint64_t seed;
 } NrCfg;
@@ -268,6 +277,13 @@ typedef struct {
     float  csi_pmi_sinr_db[4];     /* 4 个 Rank-1 PMI 码字各自的等效 SINR (dB, 供柱状图对比) */
     float  csi_pmi_w_re[4];        /* 选中预编码矩阵 W 实部 (row-major 2x2) */
     float  csi_pmi_w_im[4];        /* 选中预编码矩阵 W 虚部 (row-major 2x2) */
+    float  csi_pmi_w4_re[16];      /* 4Tx 选中预编码矩阵 W 实部 (row-major 4x4) */
+    float  csi_pmi_w4_im[16];      /* 4Tx 选中预编码矩阵 W 虚部 (row-major 4x4) */
+    int    auto_ri_dropped;        /* 1 = 闭环自动 RI 触发降秩 */
+    float  pa_aclr_db;             /* 功放非线性带外邻道泄漏比 ACLR (dB) */
+    float  cpe_est_deg;            /* PT-RS 估计公共相位误差 CPE (deg) */
+    float  ici_power_db;           /* 多普勒引起的子载波间干扰 ICI 功率 (dB) */
+    float  lte_crs_ic_gain_db;     /* LTE CRS-IC 消除邻区导频碰撞带来的等效增益 (dB) */
 } NrResult;
 
 #define NR_SWEEP_PTS 7
@@ -304,6 +320,8 @@ int nr_run(const NrCfg *cfg, const PathList *pl, NrResult *out);
 int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out);
 int nr_sweep_snr(const NrCfg *base_cfg, const PathList *pl, NrSweepResult *out);
 int nr_export_sc_probe_md(const NrResult *res, const char *md_path, const char *csv_path);
+/* 3GPP TS 38.214 4端口 Type I 码本 & LTE TS 36.211 4Tx Householder 码本生成 */
+void nr_pmi_codeword_4tx(int is_lte, int rank, int pmi, C2 W[16]);
 
 #ifdef __cplusplus
 }

@@ -30,6 +30,7 @@ extern "C" {
 #include "em3d/models.h"
 #include "em3d/phy_legacy.h"
 #include "em3d/nr_phy.h"
+#include "em3d/nr_ic_audit.h"
 #include "em3d/pdcch_rx.h"
 }
 
@@ -71,6 +72,14 @@ static int      g_res = 72;
 static int      g_model = 1;      /* 3GPP UMa */
 static bool     g_model_los = false;
 static PathList g_probe;
+/* 3D 真实邻区干扰基站 (射线追踪物理 AoA -> R_nn 色噪椭圆实时联动) */
+static bool      g_interf_bs_en = false;
+static V3        g_interf_bs    = { 195.0f, 185.0f, 22.0f };
+static PathList  g_interf_probe;
+/* A/B 对比基准快照 */
+static bool      g_snap_a_valid = false;
+static double    g_snap_a_sinr = 0.0, g_snap_a_evm = 0.0, g_snap_a_ce = 0.0, g_snap_a_tput = 0.0;
+static char      g_snap_a_lbl[64] = "";
 static ChanStats g_cst;
 static bool     g_has_probe = false;
 static float    g_cir_tau[128], g_cir_pdb[128];
@@ -419,6 +428,21 @@ static void run_probe_at(V3 rx) {
     if (g_has_probe) {
         chan_stats(&g_probe, &g_cst);
         g_cir_n = chan_cir_bins(&g_probe, 5.0f, g_cir_tau, g_cir_pdb, 128);
+    }
+    if (g_interf_bs_en && g_cfg.prop_mask != 0) {
+        Rt3Cfg ic = g_cfg;
+        ic.tx = g_interf_bs;
+        if (ic.nrays > 2000) ic.nrays = 2000;
+        memset(&g_interf_probe, 0, sizeof(g_interf_probe));
+        rt3_probe(&g_sc, &ic, rx, &g_interf_probe);
+        if (g_interf_probe.n > 0) {
+            g_nrcfg.interf_aoa_rad = (double)g_interf_probe.p[0].aoa_az;
+            double inr_phys = g_has_probe ? (g_interf_probe.total_dbm - g_probe.total_dbm + 10.0) : 10.0;
+            if (inr_phys < -5.0) inr_phys = -5.0;
+            if (inr_phys > 22.0) inr_phys = 22.0;
+            g_nrcfg.interf_inr_db = inr_phys;
+            g_nrcfg.interf_rb_start = -1;
+        }
     }
     rebuild_cfr();
     start_nr();
@@ -1302,7 +1326,28 @@ static void draw_studio_ui() {
         ImGui::SameLine();
         if (ImGui::SmallButton("故障:高速无CFO")) { g_nrcfg.ue_speed_kmh = 250.0; g_nrcfg.cfo_hz = 400.0; g_nrcfg.cfo_comp_en = 0; start_nr(); }
         ImGui::SameLine();
-        if (ImGui::SmallButton("恢复正常")) { g_nrcfg.remove_tau0 = 1; g_nrcfg.adc_bits = 12; g_nrcfg.mrc_en = 0; g_nrcfg.cfo_comp_en = 1; g_nrcfg.ue_speed_kmh = 30.0; start_nr(); }
+        if (ImGui::SmallButton("恢复正常")) {
+            g_nrcfg.remove_tau0 = 1; g_nrcfg.adc_bits = 12; g_nrcfg.mrc_en = 0; g_nrcfg.cfo_comp_en = 1;
+            g_nrcfg.ue_speed_kmh = 30.0; g_nrcfg.pa_ibo_db = 0.0; g_nrcfg.phase_noise_dbc = 0.0;
+            g_nrcfg.iq_gain_imb_db = 0.0; g_nrcfg.iq_phase_imb_deg = 0.0; start_nr();
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton(g_snap_a_valid ? "重锁快照A##sa" : "📌 锁定快照A##sa")) {
+            g_snap_a_valid = true;
+            g_snap_a_sinr = g_nr.post_sinr_db; g_snap_a_evm = g_nr.evm_pct;
+            g_snap_a_ce = g_nr.ce_mse_db; g_snap_a_tput = g_nr.throughput_mbps;
+            snprintf(g_snap_a_lbl, sizeof(g_snap_a_lbl), "%s %dx%d %s",
+                     g_nrcfg.rat_mode ? "LTE" : "NR", g_nrcfg.n_rx, g_nr.n_layers_used,
+                     g_nrcfg.mrc_en ? "MRC" : "IRC");
+        }
+        if (g_snap_a_valid) {
+            ImGui::SameLine();
+            double d_sinr = g_nr.post_sinr_db - g_snap_a_sinr;
+            double d_tput = g_nr.throughput_mbps - g_snap_a_tput;
+            ImGui::TextColored(d_sinr >= 0.0 ? ImVec4(0.32f, 0.95f, 0.65f, 1.0f) : ImVec4(0.98f, 0.48f, 0.45f, 1.0f),
+                "A[%s]→B: ΔSINR %+.1fdB | ΔEVM %+.1f%% | Δ吞吐 %+.1fMbps",
+                g_snap_a_lbl, d_sinr, g_nr.evm_pct - g_snap_a_evm, d_tput);
+        }
         ImGui::EndChild();
     }
 
@@ -1484,6 +1529,44 @@ static void draw_studio_ui() {
             if (ImGui::Combo("ADC位宽", &ai, adc_it, 5)) { int am[5] = { 0, 12, 10, 8, 6 }; g_nrcfg.adc_bits = am[ai]; nr_chg = true; }
             ImGui::SliderInt("平均TB数", &g_nr_ntb, 1, 16);
             if (nr_chg) start_nr();
+        }
+        if (ImGui::CollapsingHeader("4. 射频损伤 / 3D邻区基站 / 4×4闭环")) {
+            bool rf_chg = false, rt_chg = false;
+            bool ari = g_nrcfg.auto_ri_en != 0;
+            if (ImGui::Checkbox("闭环自动 RI 降秩 (LOS 4×4→2流)", &ari)) { g_nrcfg.auto_ri_en = ari ? 1 : 0; rf_chg = true; }
+            bool ptrs = g_nrcfg.ptrs_en != 0;
+            if (ImGui::Checkbox("5G PT-RS 相位追踪消 CPE", &ptrs)) { g_nrcfg.ptrs_en = ptrs ? 1 : 0; rf_chg = true; }
+            bool crsic = g_nrcfg.lte_crs_ic_en != 0;
+            if (ImGui::Checkbox("4G LTE 邻区 CRS-IC 消除", &crsic)) { g_nrcfg.lte_crs_ic_en = crsic ? 1 : 0; rf_chg = true; }
+            ImGui::Separator();
+            if (ImGui::Checkbox("启用 3D 邻区干扰基站 (AoA→R_nn)", &g_interf_bs_en)) { rt_chg = true; }
+            if (g_interf_bs_en) {
+                rt_chg |= ImGui::SliderFloat("邻区BS X", &g_interf_bs.x, 10.0f, g_sc.size - 10.0f, "%.0fm");
+                rt_chg |= ImGui::SliderFloat("邻区BS Y", &g_interf_bs.y, 10.0f, g_sc.size - 10.0f, "%.0fm");
+                ImGui::TextDisabled("实测干扰 AoA=%.0f° | INR=%.1fdB", g_nrcfg.interf_aoa_rad * 57.2958, g_nrcfg.interf_inr_db);
+            }
+            bool ant38 = g_cfg.ant_pattern_38901 != 0;
+            if (ImGui::Checkbox("3GPP 38.901 65°/10° 扇区天线", &ant38)) { g_cfg.ant_pattern_38901 = ant38 ? 1 : 0; rt_chg = true; }
+            if (ant38) {
+                rt_chg |= ImGui::SliderFloat("扇区方位角", &g_cfg.tx_az_deg, -180.0f, 180.0f, "%.0f°");
+                rt_chg |= ImGui::SliderFloat("电下倾角", &g_cfg.tx_downtilt_deg, 0.0f, 20.0f, "%.1f°");
+            }
+            ImGui::Separator();
+            float ibo = (float)g_nrcfg.pa_ibo_db;
+            if (ImGui::SliderFloat("功放PA IBO (0=理想)", &ibo, 0.0f, 12.0f, "%.1f dB")) { g_nrcfg.pa_ibo_db = ibo; rf_chg = true; }
+            bool cfr = g_nrcfg.cfr_en != 0;
+            if (ImGui::Checkbox("CFR 削峰降 PAPR", &cfr)) { g_nrcfg.cfr_en = cfr ? 1 : 0; rf_chg = true; }
+            float pn = (float)g_nrcfg.phase_noise_dbc;
+            if (ImGui::SliderFloat("本振相噪 (0=关)", &pn, -110.0f, 0.0f, "%.0f dBc/Hz")) { g_nrcfg.phase_noise_dbc = (pn < -50.0f) ? pn : 0.0; rf_chg = true; }
+            float iqg = (float)g_nrcfg.iq_gain_imb_db;
+            if (ImGui::SliderFloat("I/Q 幅度失配", &iqg, 0.0f, 3.0f, "%.2f dB")) { g_nrcfg.iq_gain_imb_db = iqg; rf_chg = true; }
+            float iqp = (float)g_nrcfg.iq_phase_imb_deg;
+            if (ImGui::SliderFloat("I/Q 相位失配", &iqp, 0.0f, 15.0f, "%.1f°")) { g_nrcfg.iq_phase_imb_deg = iqp; rf_chg = true; }
+            ImGui::TextDisabled("ACLR=%.1fdB | CPE=%.1f° | ICI=%.0fdB%s",
+                                g_nr.pa_aclr_db, g_nr.cpe_est_deg, g_nr.ici_power_db,
+                                g_nr.auto_ri_dropped ? " | Auto-RI已降秩" : "");
+            if (rt_chg) run_probe_at(g_rb);
+            else if (rf_chg) start_nr();
         }
         ImGui::EndChild();
 

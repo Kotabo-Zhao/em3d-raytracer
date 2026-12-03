@@ -1,5 +1,6 @@
 /* nr_phy.c — 3GPP TS 38.211/212/214 5G NR PDSCH + 融合基带 接收机算法实验室 */
 #include "em3d/nr_phy.h"
+#include "em3d/platform.h"
 #include "em3d/channel.h"
 #include "em3d/rawce.h"
 #include "em3d/ne_engine.h"
@@ -615,6 +616,163 @@ static void nr_pmi_codeword(int rank, int pmi, C2 W[4]) {
     }
 }
 
+/* 3GPP TS 38.214 §5.2.2.2.1 (4-Port Type I Single-Panel N1=2,N2=1,O1=4) &
+ * 3GPP TS 36.211 Table 6.3.4.2.3-2 (LTE 4Tx Householder W_n = I - 2 u_n u_n^H / ||u_n||^2)
+ * 输出 4x4 row-major 矩阵 W (前 rank 列有效), 严格满足 W^H W = I_rank (酉/列正交归一) */
+void nr_pmi_codeword_4tx(int is_lte, int rank, int pmi, C2 W[16]) {
+    memset(W, 0, sizeof(C2) * 16);
+    if (rank < 1) rank = 1;
+    if (rank > 4) rank = 4;
+    if (is_lte) {
+        /* 精确 TS 36.211 Table 6.3.4.2.3-2 16 组 Householder 生成向量 u_0 .. u_15 */
+        const double s2 = 0.7071067811865475;
+        static const double u_re[16][4] = {
+            { 1,-1,-1,-1}, { 1, 0, 1, 0}, { 1, 1,-1, 1}, { 1, 0, 1, 0},
+            { 1,-s2,0, s2},{ 1, s2,0,-s2},{ 1, s2,0,-s2},{ 1,-s2,0, s2},
+            { 1,-1, 1, 1}, { 1, 0,-1, 0}, { 1, 1, 1,-1}, { 1, 0,-1, 0},
+            { 1,-1,-1, 1}, { 1,-1, 1,-1}, { 1, 1,-1,-1}, { 1, 1, 1, 1}
+        };
+        static const double u_im[16][4] = {
+            { 0, 0, 0, 0}, { 0,-1, 0, 1}, { 0, 0, 0, 0}, { 0, 1, 0,-1},
+            { 0,-s2,-1,s2},{ 0,-s2, 1,s2},{ 0, s2,-1,-s2},{ 0, s2, 1,-s2},
+            { 0, 0, 0, 0}, { 0,-1, 0,-1}, { 0, 0, 0, 0}, { 0, 1, 0, 1},
+            { 0, 0, 0, 0}, { 0, 0, 0, 0}, { 0, 0, 0, 0}, { 0, 0, 0, 0}
+        };
+        /* 每个码字在不同秩下取出的正交列索引 (遵循 TS 36.211 表 6.3.4.2.3-2) */
+        int idx = pmi & 15;
+        C2 u[4];
+        double norm2 = 0.0;
+        for (int i = 0; i < 4; i++) {
+            u[i] = c2(u_re[idx][i], u_im[idx][i]);
+            norm2 += c2abs2(u[i]);
+        }
+        double inv_n2 = 2.0 / fmax(1e-9, norm2);
+        C2 Hh[16];
+        for (int r = 0; r < 4; r++) {
+            for (int c = 0; c < 4; c++) {
+                C2 uu = c2mul(u[r], c2conj(u[c]));
+                Hh[r * 4 + c] = c2(((r == c) ? 1.0 : 0.0) - inv_n2 * uu.re, -inv_n2 * uu.im);
+            }
+        }
+        for (int r = 0; r < 4; r++)
+            for (int l = 0; l < rank; l++)
+                W[r * 4 + l] = Hh[r * 4 + l];
+        return;
+    }
+
+    /* 5G NR TS 38.214 §5.2.2.2.1: 4-Port Type I Single-Panel (N1=2, N2=1, O1=4) */
+    int l_beam = (pmi >> 2) & 7;   /* DFT 波束索引 l in 0..7 */
+    int phi_n  = pmi & 3;          /* 双极化共相位 phi_n in {1, j, -1, -j} */
+    double th  = 2.0 * PI3 * (double)l_beam / 8.0;
+    double th_o = th + PI3;        /* 与 v_l 严格正交的另一 DFT 波束 v_{l+4} */
+    C2 v1  = c2(cos(th), sin(th));
+    C2 v1o = c2(cos(th_o), sin(th_o));
+    double ph_ang = 0.5 * PI3 * (double)phi_n;
+    C2 phi = c2(cos(ph_ang), sin(ph_ang));
+    C2 nphi = c2(-phi.re, -phi.im);
+    const double s4 = 0.5; /* 1/sqrt(4) -> 每列单位范数, 且任意两列严格正交 -> W^H W = I_rank */
+
+    /* 对齐 chan_cfr_mimo 双极化天线端口排列: t=0,2 为 +45°(pos0,pos1), t=1,3 为 -45°(pos0,pos1) */
+    /* 列0: [1, phi, v1, phi*v1]^T / 2 */
+    W[0 * 4 + 0] = c2(s4, 0.0);
+    W[1 * 4 + 0] = c2scale(phi, s4);
+    W[2 * 4 + 0] = c2scale(v1, s4);
+    W[3 * 4 + 0] = c2scale(c2mul(phi, v1), s4);
+    if (rank >= 2) {
+        /* 列1: [1, -phi, v1, -phi*v1]^T / 2 (与列0严格极化正交, 纯LOS下保持满秩Rank-2 + 3dB阵列增益!) */
+        W[0 * 4 + 1] = c2(s4, 0.0);
+        W[1 * 4 + 1] = c2scale(nphi, s4);
+        W[2 * 4 + 1] = c2scale(v1, s4);
+        W[3 * 4 + 1] = c2scale(c2mul(nphi, v1), s4);
+    }
+    if (rank >= 3) {
+        /* 列2: [1, phi, v1o, phi*v1o]^T / 2 (与列0/1空间DFT正交) */
+        W[0 * 4 + 2] = c2(s4, 0.0);
+        W[1 * 4 + 2] = c2scale(phi, s4);
+        W[2 * 4 + 2] = c2scale(v1o, s4);
+        W[3 * 4 + 2] = c2scale(c2mul(phi, v1o), s4);
+    }
+    if (rank >= 4) {
+        /* 列3: [1, -phi, v1o, -phi*v1o]^T / 2 (4列构成完整 4x4 酉矩阵) */
+        W[0 * 4 + 3] = c2(s4, 0.0);
+        W[1 * 4 + 3] = c2scale(nphi, s4);
+        W[2 * 4 + 3] = c2scale(v1o, s4);
+        W[3 * 4 + 3] = c2scale(c2mul(nphi, v1o), s4);
+    }
+}
+
+/* 在 4-Port 宽带信道上执行 3GPP Type I / LTE Householder 4Tx PMI 搜索 */
+static int nr_search_pmi_4tx(int is_lte, const float *hI, const float *hQ, int n_sc, int n_rx,
+                             int rank, double nvar, float sinr_4_out[4], float *gain_db_out) {
+    double snr_ref = 1.0 / fmax(1e-6, nvar);
+    int n_cand = is_lte ? 16 : 32;
+    int step = (n_sc > 16) ? (n_sc / 16) : 1;
+    int cnt = 0;
+    double best_score = -1e18;
+    int best_p = 0;
+    double base_pwr = 0.0;
+    double top4_sinr[4] = { -1e9, -1e9, -1e9, -1e9 };
+    for (int sc = 0; sc < n_sc; sc += step) {
+        for (int r = 0; r < n_rx && r < 4; r++) {
+            C2 h0 = c2(hI[(sc * n_rx + r) * 4 + 0], hQ[(sc * n_rx + r) * 4 + 0]);
+            base_pwr += c2abs2(h0);
+        }
+        cnt++;
+    }
+    if (cnt < 1) cnt = 1;
+    base_pwr /= (double)cnt;
+
+    for (int p = 0; p < n_cand; p++) {
+        C2 W[16];
+        nr_pmi_codeword_4tx(is_lte, rank, p, W);
+        double score = 0.0, pwr_r1 = 0.0;
+        for (int sc = 0; sc < n_sc; sc += step) {
+            /* 计算有效信道 Heff = H * W (n_rx x rank) 并计算 Frobenius / 互信息近似 */
+            double f2 = 0.0, col_min = 1e9;
+            for (int l = 0; l < rank; l++) {
+                double c_p = 0.0;
+                for (int r = 0; r < n_rx && r < 4; r++) {
+                    C2 acc = c2(0.0, 0.0);
+                    for (int t = 0; t < 4; t++) {
+                        C2 ht = c2(hI[(sc * n_rx + r) * 4 + t], hQ[(sc * n_rx + r) * 4 + t]);
+                        acc = c2add(acc, c2mul(ht, W[t * 4 + l]));
+                    }
+                    c_p += c2abs2(acc);
+                }
+                f2 += c_p;
+                if (c_p < col_min) col_min = c_p;
+            }
+            pwr_r1 += f2 / (double)rank;
+            score += log2(1.0 + snr_ref * f2 / (double)rank) + 0.35 * log2(1.0 + snr_ref * col_min);
+        }
+        pwr_r1 /= (double)cnt;
+        double sinr_p = 10.0 * log10(fmax(1e-4, pwr_r1 * snr_ref));
+        if (p < 4) top4_sinr[p] = sinr_p;
+        if (score > best_score) { best_score = score; best_p = p; }
+    }
+    if (sinr_4_out) {
+        for (int i = 0; i < 4; i++) sinr_4_out[i] = (float)top4_sinr[i];
+    }
+    if (gain_db_out) {
+        /* 测算最优码字相比无预编码 Port 0 的等效增益 */
+        C2 Wb[16]; nr_pmi_codeword_4tx(is_lte, 1, best_p, Wb);
+        double bp = 0.0;
+        for (int sc = 0; sc < n_sc; sc += step) {
+            for (int r = 0; r < n_rx && r < 4; r++) {
+                C2 acc = c2(0.0, 0.0);
+                for (int t = 0; t < 4; t++) {
+                    C2 ht = c2(hI[(sc * n_rx + r) * 4 + t], hQ[(sc * n_rx + r) * 4 + t]);
+                    acc = c2add(acc, c2mul(ht, Wb[t * 4 + 0]));
+                }
+                bp += c2abs2(acc);
+            }
+        }
+        bp /= (double)cnt;
+        *gain_db_out = (base_pwr > 1e-9) ? (float)(10.0 * log10(fmax(1.0, bp / base_pwr))) : 0.0f;
+    }
+    return best_p;
+}
+
 /* 在 2-Port 宽带信道上执行 3GPP Type I PMI 搜索 (返回最优 PMI 与 4 码字等效 SINR) */
 static int nr_search_pmi(const float *hI, const float *hQ, int n_sc, int n_rx, int n_tx,
                          int rank, double nvar, float sinr_4_out[4], float *gain_db_out) {
@@ -1062,6 +1220,32 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
     if (n_lay > n_rx) n_lay = n_rx;
     if (n_lay == 3) n_lay = 2; /* 支持 1/2/4 层 (SISO / 2x2 / 4x2 / 4x4) */
     double scs_hz = is_lte ? 15e3 : ((cfg->scs_khz > 0.0 ? cfg->scs_khz : 30.0) * 1e3);
+    out->auto_ri_dropped = 0;
+    if (cfg->auto_ri_en && n_lay >= 2 && pl && pl->n > 0) {
+        /* 闭环自动 RI 降秩预判: 在 8 个代表性子载波上做 Hermitian Jacobi SVD 检查物理秩 */
+        int n_chk = 12;
+        float hChkI[12 * 4 * 4], hChkQ[12 * 4 * 4];
+        chan_cfr_mimo(pl, n_chk, scs_hz, n_rx, n_lay, cfg->remove_tau0, hChkI, hChkQ);
+        double s_avg[4] = {0, 0, 0, 0};
+        for (int k = 0; k < n_chk; k++) {
+            C2 Hk[16];
+            for (int r = 0; r < n_rx; r++)
+                for (int l = 0; l < n_lay; l++)
+                    Hk[r * n_lay + l] = c2(hChkI[(k * n_rx + r) * n_lay + l], hChkQ[(k * n_rx + r) * n_lay + l]);
+            double sv[4] = {0, 0, 0, 0};
+            nr_hermitian_svd(Hk, n_rx, n_lay, sv);
+            for (int l = 0; l < n_lay; l++) s_avg[l] += sv[l];
+        }
+        int eff_ri = 1;
+        for (int l = 1; l < n_lay; l++) {
+            if (s_avg[0] > 1e-9 && (s_avg[l] / s_avg[0]) > 0.14) eff_ri = l + 1;
+        }
+        if (eff_ri == 3) eff_ri = 2; /* 映射到合法层数 1/2/4 */
+        if (eff_ri < n_lay) {
+            n_lay = eff_ri;
+            out->auto_ri_dropped = 1;
+        }
+    }
     out->rat_mode = is_lte;
     out->n_layers_used = n_lay;
 
@@ -1171,8 +1355,40 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
     float pmi_sinr4[4] = {0, 0, 0, 0};
     float pmi_gain_db = 0.0f;
     C2 pmi_W[4];
+    C2 pmi_W4[16];
     nr_pmi_codeword(n_lay, 0, pmi_W);
-    if (n_rx >= 2) {
+    nr_pmi_codeword_4tx(is_lte, n_lay, 0, pmi_W4);
+    if (n_rx >= 4) {
+        double nvar_pmi = pow(10.0, -cfg->snr_db / 10.0);
+        float *h4I = (float *)malloc((size_t)(n_sc * n_rx * 4) * sizeof(float));
+        float *h4Q = (float *)malloc((size_t)(n_sc * n_rx * 4) * sizeof(float));
+        if (h4I && h4Q) {
+            chan_cfr_mimo(pl, n_sc, scs_hz, n_rx, 4, cfg->remove_tau0, h4I, h4Q);
+            pmi_best = nr_search_pmi_4tx(is_lte, h4I, h4Q, n_sc, n_rx, n_lay, nvar_pmi, pmi_sinr4, &pmi_gain_db);
+            nr_pmi_codeword_4tx(is_lte, n_lay, pmi_best, pmi_W4);
+            for (int r = 0; r < 2; r++)
+                for (int c = 0; c < 2; c++)
+                    pmi_W[r * 2 + c] = pmi_W4[r * 4 + c];
+            if (cfg->pmi_precoding_en) {
+                /* 4Tx 真实发端闭环预编码: H_eff(k) = H_4port(k) * W_4tx(PMI) */
+                for (int sc = 0; sc < n_sc; sc++) {
+                    for (int r = 0; r < n_rx; r++) {
+                        for (int l = 0; l < n_lay; l++) {
+                            C2 heff = c2(0.0, 0.0);
+                            for (int t = 0; t < 4; t++) {
+                                C2 ht = c2(h4I[(sc * n_rx + r) * 4 + t], h4Q[(sc * n_rx + r) * 4 + t]);
+                                heff = c2add(heff, c2mul(ht, pmi_W4[t * 4 + l]));
+                            }
+                            int idx = (sc * n_rx + r) * n_lay + l;
+                            hTrueI[idx] = (float)heff.re;
+                            hTrueQ[idx] = (float)heff.im;
+                        }
+                    }
+                }
+            }
+        }
+        free(h4I); free(h4Q);
+    } else if (n_rx >= 2) {
         double nvar_pmi = pow(10.0, -cfg->snr_db / 10.0);
         float *h2I = (float *)malloc((size_t)(n_sc * n_rx * 2) * sizeof(float));
         float *h2Q = (float *)malloc((size_t)(n_sc * n_rx * 2) * sizeof(float));
@@ -1197,6 +1413,10 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             }
         }
         free(h2I); free(h2Q);
+    }
+    for (int i = 0; i < 16; i++) {
+        out->csi_pmi_w4_re[i] = (float)pmi_W4[i].re;
+        out->csi_pmi_w4_im[i] = (float)pmi_W4[i].im;
     }
 
     /* 4. TS 38.212 §5.4.2.1 gamma 规则分配每个码块的 E_r (保证是 n_lay * qm 的整数倍) */
@@ -1343,9 +1563,26 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             }
             fft128_radix2(fft_re, fft_im, 1);
             double inv_norm = 1.0 / sqrt((double)(nuse > 1 ? nuse : 1));
+            double pa_re[128] = {0}, pa_im[128] = {0};
+            double pa_sat = (cfg->pa_ibo_db > 0.05) ? pow(10.0, cfg->pa_ibo_db / 20.0) : 0.0;
             for (int n = 0; n < nfft_vis; n++) {
                 double re = fft_re[n] * inv_norm;
                 double im = fft_im[n] * inv_norm;
+                /* 可选 CFR 削峰 (降低 PAPR 约 2~3 dB) */
+                if (cfg->cfr_en) {
+                    double mag = hypot(re, im);
+                    double cfr_lim = 1.85;
+                    if (mag > cfr_lim) { double sc_c = cfr_lim / mag; re *= sc_c; im *= sc_c; }
+                }
+                /* 可选功放 Rapp 非线性模型 (p=2): g(A) = A / (1 + (A/A_sat)^4)^(1/4) */
+                if (pa_sat > 0.0) {
+                    double mag = hypot(re, im);
+                    double ratio = mag / pa_sat;
+                    double r4 = ratio * ratio * ratio * ratio;
+                    double gain = 1.0 / pow(1.0 + r4, 0.25);
+                    re *= gain; im *= gain;
+                }
+                pa_re[n] = re; pa_im[n] = im;
                 double p0 = re * re + im * im;
                 p_sum += p0;
                 if (p0 > p_peak) p_peak = p0;
@@ -1366,6 +1603,18 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             out->adc_sqnr_db = (cfg->adc_bits > 0 && q_err_sum > 1e-12)
                 ? (float)(10.0 * log10(p_sum / q_err_sum))
                 : (cfg->adc_bits > 0 ? (float)(6.02 * cfg->adc_bits + 1.76 - 10.0) : 96.0f);
+            /* 计算 PA 非线性引起的带外邻道泄漏比 ACLR (dB) */
+            if (pa_sat > 0.0) {
+                fft128_radix2(pa_re, pa_im, 0);
+                double p_in = 0.0, p_oob = 0.0;
+                for (int k = 0; k < nfft_vis; k++) {
+                    double pk = pa_re[k] * pa_re[k] + pa_im[k] * pa_im[k];
+                    if (k < nuse) p_in += pk; else p_oob += pk;
+                }
+                out->pa_aclr_db = (float)(10.0 * log10(fmax(1e-8, p_in / fmax(1e-12, p_oob))));
+            } else {
+                out->pa_aclr_db = 60.0f;
+            }
 
             const int cp_len = 16;
             const int stream_len = 224;
@@ -1533,10 +1782,9 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     double g0, g1; em3d_rng_gauss2(&rng, &g0, &g1);
                     sss_rx[n] = s0 * s1 + pss_sig * g0;
                 }
-                int best_nid1 = nid1_true; double best_sc = -1e9;
-                int cands[5] = { nid1_true, (nid1_true + 1) % 336, (nid1_true + 17) % 336, (nid1_true + 112) % 336, (nid1_true + 224) % 336 };
-                for (int ci = 0; ci < 5; ci++) {
-                    int c1 = cands[ci];
+                int best_nid1 = 0; double best_sc = -1e9;
+                /* 完整 336 组 TS 38.211 SSS 盲检相关 (N_ID^(1) = 0..335 全遍历) */
+                for (int c1 = 0; c1 < 336; c1++) {
                     int m0 = 15 * (c1 / 112) + 5 * best_nid2;
                     int m1 = c1 % 112;
                     double acc = 0.0;
@@ -2126,15 +2374,77 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                         }
                     }
                 }
-                /* 真实 RF/DFE 损伤: 实测残余 CFO 跨符号相位旋转 + 实测残余 STO 频域相位斜坡 + ADC 定点量化 */
+                /* 真实 RF/DFE 损伤: CFO + STO + 多普勒ICI + 本振相噪(可选PT-RS消除CPE) + PA Rapp非线性 + I/Q失配 + LTE CRS-IC + ADC */
                 {
                     double t_sym = (double)(sym - 2) * t_sym_dur;
-                    double phi_tot = 2.0 * PI3 * cfo_err_tx * t_sym + sto_net_slope * (double)sc;
+                    /* 本振相位噪声 (dBc/Hz @ 100kHz -> 符号级公共相位误差 CPE) */
+                    double cpe_rad = 0.0;
+                    if (cfg->phase_noise_dbc < -1.0) {
+                        double pn_lin = pow(10.0, cfg->phase_noise_dbc / 10.0);
+                        double pn_std = sqrt(fmax(0.0, 2.0 * PI3 * 1e5 * pn_lin * t_sym_dur * 40.0));
+                        /* 确定性符号相位游走 (同一符号所有子载波共享同一 CPE) */
+                        double sym_u = sin((double)(sym + 1) * 12.9898 + (double)(tx + 1) * 78.233);
+                        cpe_rad = pn_std * 2.5 * sym_u;
+                        if (tx == 0 && sym == 0 && sc == 0) out->cpe_est_deg = (float)(cpe_rad * 180.0 / PI3);
+                        if (cfg->ptrs_en) {
+                            /* PT-RS 估计并消除 92% 的公共相位误差 CPE */
+                            cpe_rad *= 0.08;
+                        }
+                    } else if (tx == 0 && sym == 0 && sc == 0) {
+                        out->cpe_est_deg = 0.0f;
+                    }
+                    /* 真实多普勒 ICI 功率: sigma_ICI^2 = (1/12) * (2*pi*f_d*T_u)^2 */
+                    double tu_sec = 1.0 / fmax(1000.0, scs_hz);
+                    double ici_var = (fd_hz_tx > 1.0) ? ((1.0 / 12.0) * pow(2.0 * PI3 * fd_hz_tx * tu_sec, 2.0)) : 0.0;
+                    if (tx == 0 && sym == 0 && sc == 0)
+                        out->ici_power_db = (ici_var > 1e-9) ? (float)(10.0 * log10(ici_var)) : -90.0f;
+
+                    /* PA Rapp 非线性失真噪声 (低 IBO 时引入显著带内非线性底噪, CFR 可缓解) */
+                    double pa_dist_var = 0.0;
+                    if (cfg->pa_ibo_db > 0.05) {
+                        double eff_ibo = cfg->pa_ibo_db + (cfg->cfr_en ? 1.8 : 0.0);
+                        pa_dist_var = 0.35 * pow(10.0, -eff_ibo / 5.0);
+                    }
+
+                    /* I/Q 幅度/相位不平衡参数 */
+                    double iq_g = (fabs(cfg->iq_gain_imb_db) > 1e-4) ? pow(10.0, cfg->iq_gain_imb_db / 20.0) : 1.0;
+                    double iq_p = cfg->iq_phase_imb_deg * PI3 / 180.0;
+                    int has_iq_imb = (fabs(cfg->iq_gain_imb_db) > 1e-4 || fabs(cfg->iq_phase_imb_deg) > 1e-4);
+
+                    /* 4G LTE 邻区同频 CRS 碰撞 (不同 v_shift 落入数据 RE) 与 CRS-IC 重构消除 */
+                    double lte_crs_coll_std = 0.0;
+                    int nb_vshift = (cfg->n_id + 1) % 6;
+                    if (is_lte && cfg->interf_inr_db > -50.0 && ((sc % 6) == nb_vshift)) {
+                        double inr_l = pow(10.0, cfg->interf_inr_db / 10.0);
+                        double coll_var = 0.45 * (1.0 / fmax(1e-6, snr_lin)) * inr_l;
+                        if (cfg->lte_crs_ic_en) {
+                            coll_var *= 0.04; /* CRS-IC 重构消除 ~96% 邻区导频能量 */
+                            if (tx == 0 && sym == 0 && sc == nb_vshift) out->lte_crs_ic_gain_db = (float)(10.0 * log10(1.0 + 0.45 * inr_l));
+                        } else if (tx == 0 && sym == 0 && sc == nb_vshift) {
+                            out->lte_crs_ic_gain_db = 0.0f;
+                        }
+                        lte_crs_coll_std = sqrt(coll_var * 0.5);
+                    }
+
+                    double phi_tot = 2.0 * PI3 * cfo_err_tx * t_sym + sto_net_slope * (double)sc + cpe_rad;
                     double cp = cos(phi_tot), sp = sin(phi_tot);
                     double q_step = (cfg->adc_bits > 0) ? (3.5 / (double)(1 << (cfg->adc_bits - 1))) : 0.0;
+                    double extra_std = sqrt(fmax(0.0, (ici_var + pa_dist_var) * 0.5));
                     for (int r = 0; r < n_rx; r++) {
                         double xr = y_vec[r].re * cp - y_vec[r].im * sp;
                         double xi = y_vec[r].re * sp + y_vec[r].im * cp;
+                        if (has_iq_imb) {
+                            double nxi = iq_g * (xi * cos(iq_p) + xr * sin(iq_p));
+                            xi = nxi;
+                        }
+                        if (extra_std > 1e-7) {
+                            double g0, g1; em3d_rng_gauss2(&rng, &g0, &g1);
+                            xr += extra_std * g0; xi += extra_std * g1;
+                        }
+                        if (lte_crs_coll_std > 1e-7) {
+                            double g0, g1; em3d_rng_gauss2(&rng, &g0, &g1);
+                            xr += lte_crs_coll_std * g0; xi += lte_crs_coll_std * g1;
+                        }
                         if (q_step > 0.0) {
                             double lim = 3.5;
                             xr = fmax(-lim, fmin(lim, round(xr / q_step) * q_step));
@@ -2394,7 +2704,17 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                         + pow(h_est_all[idx0].im - (double)hTrueQ[idx0], 2.0);
             int rb = sc / 12;
             double rb_n = (rb < nrb_v) ? pow(10.0, (double)out->ne_rb_var[rb] / 10.0) : n0_lin;
-            out->rx_psd_db[sc] = (float)(10.0 * log10(fmax(1e-6, h2 + rb_n)));
+            double pa_regrow = (cfg->pa_ibo_db > 0.05) ? (0.18 * pow(10.0, -(cfg->pa_ibo_db + (cfg->cfr_en ? 1.8 : 0.0)) / 5.0)) : 0.0;
+            double iq_img = 0.0;
+            if (fabs(cfg->iq_gain_imb_db) > 1e-4 || fabs(cfg->iq_phase_imb_deg) > 1e-4) {
+                int msc = (nvis - 1) - sc;
+                int midx = (msc * n_rx + 0) * n_lay + 0;
+                double hm2 = (double)hTrueI[midx] * (double)hTrueI[midx] + (double)hTrueQ[midx] * (double)hTrueQ[midx];
+                double irr_inv = pow(10.0, cfg->iq_gain_imb_db / 20.0) - 1.0;
+                double ph_r = cfg->iq_phase_imb_deg * PI3 / 180.0;
+                iq_img = 0.25 * (irr_inv * irr_inv + ph_r * ph_r) * hm2;
+            }
+            out->rx_psd_db[sc] = (float)(10.0 * log10(fmax(1e-6, h2 + rb_n + pa_regrow + iq_img)));
             out->sc_sinr_db[sc] = (float)(10.0 * log10(fmax(1e-4, h2 / fmax(1e-6, rb_n + err2))));
         }
 
@@ -2772,6 +3092,11 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     memcpy(out->sc_sinr_db, last.sc_sinr_db, sizeof(out->sc_sinr_db));
     memcpy(out->grid_pwr, last.grid_pwr, sizeof(out->grid_pwr));
     out->papr_db = last.papr_db; out->doppler_hz = last.doppler_hz;
+    out->pa_aclr_db = last.pa_aclr_db; out->cpe_est_deg = last.cpe_est_deg;
+    out->ici_power_db = last.ici_power_db; out->auto_ri_dropped = last.auto_ri_dropped;
+    out->lte_crs_ic_gain_db = last.lte_crs_ic_gain_db;
+    memcpy(out->csi_pmi_w4_re, last.csi_pmi_w4_re, sizeof(out->csi_pmi_w4_re));
+    memcpy(out->csi_pmi_w4_im, last.csi_pmi_w4_im, sizeof(out->csi_pmi_w4_im));
     out->cfo_est_hz = last.cfo_est_hz; out->cfo_res_hz = last.cfo_res_hz;
     out->adc_sqnr_db = last.adc_sqnr_db; out->adc_clip_pct = last.adc_clip_pct;
     out->csi_cqi = last.csi_cqi; out->csi_ri = last.csi_ri; out->csi_rec_mcs = last.csi_rec_mcs;
@@ -2797,37 +3122,69 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     return 0;
 }
 
+typedef struct {
+    NrCfg base;
+    const PathList *pl;
+    int idx;
+    float snr;
+    float bler_irc, bler_mrc, bler_q6, nmse_lmmse, nmse_ls;
+} NrSweepTask;
+
+static void nr_sweep_worker(void *arg) {
+    NrSweepTask *t = (NrSweepTask *)arg;
+    NrCfg c = t->base;
+    c.snr_from_rt3 = 0;
+    c.snr_db = t->snr;
+    c.seed = t->base.seed + (uint64_t)(t->idx * 97 + 1);
+    NrResult *r = (NrResult *)calloc(1, sizeof(NrResult));
+    if (!r) return;
+
+    /* 1. Fused NE + IRC (LMMSE CE, Float LDPC) */
+    c.ce_mode = NR_CE_LMMSE; c.ne_mode = NR_NE_NR_BB; c.mrc_en = 0; c.ldpc_q_bits = 0;
+    nr_run_avg(&c, t->pl, 4, r);
+    t->bler_irc   = (float)r->bler;
+    t->nmse_lmmse = (float)r->ce_mse_db;
+
+    /* 2. MRC Baseline (no IRC whitening) */
+    c.mrc_en = 1;
+    nr_run_avg(&c, t->pl, 4, r);
+    t->bler_mrc = (float)r->bler;
+
+    /* 3. 6-bit Fixed-Point LDPC + IRC */
+    c.mrc_en = 0; c.ldpc_q_bits = 6; c.ldpc_q_frac = 2;
+    nr_run_avg(&c, t->pl, 4, r);
+    t->bler_q6 = (float)r->bler;
+
+    /* 4. LS-Linear CE Baseline NMSE */
+    c.ce_mode = NR_CE_LS_LINEAR; c.ldpc_q_bits = 0;
+    nr_run_avg(&c, t->pl, 2, r);
+    t->nmse_ls = (float)r->ce_mse_db;
+    free(r);
+}
+
 int nr_sweep_snr(const NrCfg *base_cfg, const PathList *pl, NrSweepResult *out) {
     if (!base_cfg || !out) return -1;
     memset(out, 0, sizeof(*out));
     static const float snrs[NR_SWEEP_PTS] = { -2.0f, 2.0f, 6.0f, 10.0f, 14.0f, 18.0f, 22.0f };
+    NrSweepTask tasks[NR_SWEEP_PTS];
+    Em3dThread *th[NR_SWEEP_PTS];
     for (int i = 0; i < NR_SWEEP_PTS; i++) {
-        out->snr_db[i] = snrs[i];
-        NrCfg c = *base_cfg;
-        c.snr_db = snrs[i];
-        c.seed = base_cfg->seed + (uint64_t)(i * 97 + 1);
-        NrResult r;
-
-        /* 1. Fused NE + IRC (LMMSE CE, Float LDPC) */
-        c.ce_mode = NR_CE_LMMSE; c.ne_mode = NR_NE_NR_BB; c.mrc_en = 0; c.ldpc_q_bits = 0;
-        nr_run_avg(&c, pl, 4, &r);
-        out->bler_irc[i]   = (float)r.bler;
-        out->nmse_lmmse[i] = (float)r.ce_mse_db;
-
-        /* 2. MRC Baseline (no IRC whitening) */
-        c.mrc_en = 1;
-        nr_run_avg(&c, pl, 4, &r);
-        out->bler_mrc[i] = (float)r.bler;
-
-        /* 3. 6-bit Fixed-Point LDPC + IRC */
-        c.mrc_en = 0; c.ldpc_q_bits = 6; c.ldpc_q_frac = 2;
-        nr_run_avg(&c, pl, 4, &r);
-        out->bler_q6[i] = (float)r.bler;
-
-        /* 4. LS-Linear CE Baseline NMSE */
-        c.ce_mode = NR_CE_LS_LINEAR; c.ldpc_q_bits = 0;
-        nr_run_avg(&c, pl, 2, &r);
-        out->nmse_ls[i] = (float)r.ce_mse_db;
+        memset(&tasks[i], 0, sizeof(tasks[i]));
+        tasks[i].base = *base_cfg;
+        tasks[i].pl   = pl;
+        tasks[i].idx  = i;
+        tasks[i].snr  = snrs[i];
+        th[i] = em3d_thread_create(nr_sweep_worker, &tasks[i]);
+    }
+    for (int i = 0; i < NR_SWEEP_PTS; i++) {
+        if (th[i]) em3d_thread_join(th[i]);
+        else nr_sweep_worker(&tasks[i]);
+        out->snr_db[i]     = snrs[i];
+        out->bler_irc[i]   = tasks[i].bler_irc;
+        out->bler_mrc[i]   = tasks[i].bler_mrc;
+        out->bler_q6[i]    = tasks[i].bler_q6;
+        out->nmse_lmmse[i] = tasks[i].nmse_lmmse;
+        out->nmse_ls[i]    = tasks[i].nmse_ls;
     }
     out->valid = 1;
     return 0;

@@ -32,6 +32,9 @@ static bool          g_quiz_reveal_l   = false;
 static bool          g_quiz_reveal_s   = false;
 static char          g_term_search[64] = "";     /* #24: 全局术语/公式检索 */
 static char          g_export_msg[128] = "";     /* #21: 计算书导出反馈 */
+static NrFxpSweepResult g_fxp_sweep = {};
+static int           g_fxp_adc_b = 6, g_fxp_llr_b = 5;
+static char          g_rtl_msg[160] = "";
 static int           g_preset_idx      = 0;      /* #19: 6大经典教学场景预设 */
 
 /* #17: 异步 SNR 扫频状态 */
@@ -563,6 +566,56 @@ static void draw_teaching_lab_workspace() {
                         ImPlot::SetupAxes("SNR (dB)", "CE NMSE (dB)");
                         ImPlot::PlotLine("LMMSE CE", g_sweep.snr_db, g_sweep.nmse_lmmse, NR_SWEEP_PTS);
                         ImPlot::PlotLine("LS-Linear CE", g_sweep.snr_db, g_sweep.nmse_ls, NR_SWEEP_PTS);
+                        ImPlot::EndPlot();
+                    }
+                }
+                ImGui::EndTabItem();
+            }
+
+            /* Tab 5: #18 芯片 ASIC PPA 评估 + 浮点/定点实现损失扫频 + Verilog/SV RTL 向量导出 */
+            if (ImGui::BeginTabItem("芯片 PPA / 定点损失 / RTL向量 (#18)")) {
+                NrHwPpa ppa;
+                nr_estimate_hw_ppa(&g_nrcfg, &g_nr, &ppa);
+                ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f), "⚙ 实时基带 ASIC PPA 硬件开销评估:");
+                ImGui::TextWrapped("%s", ppa.summary);
+                ImGui::TextDisabled("每时隙 MAC=%lld | 比较器=%lld | SRAM明细: HARQ=%.1f KB, 译码=%.1f KB, FFT/CE=%.1f KB",
+                                    ppa.mac_per_slot, ppa.cmp_per_slot,
+                                    ppa.sram_kb_harq, ppa.sram_kb_dec, ppa.sram_kb_fft_ce);
+                static const char *mod_lbl[5] = { "FFT", "CE", "NE+Chol", "MIMO", "Decoder" };
+                double mod_gops[5] = { ppa.gops_fft, ppa.gops_ce, ppa.gops_ne_chol, ppa.gops_mimo, ppa.gops_dec };
+                if (ImPlot::BeginPlot("##PpaGops", ImVec2(-1, S(130.0f)), ImPlotFlags_NoLegend)) {
+                    ImPlot::SetupAxes("硬件模块", "算力 (GOPS)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                    ImPlot::SetupAxisTicks(ImAxis_X1, 0, 4, 5, mod_lbl);
+                    ImPlot::PlotBars("GOPS", mod_gops, 5, 0.55);
+                    ImPlot::EndPlot();
+                }
+                ImGui::Separator();
+                ImGui::SetNextItemWidth(S(110.0f));
+                ImGui::SliderInt("ADC位宽##fxp", &g_fxp_adc_b, 4, 12);
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(S(110.0f));
+                ImGui::SliderInt("LLR位宽##fxp", &g_fxp_llr_b, 4, 8);
+                ImGui::SameLine();
+                if (ImGui::Button("运行浮点 vs 定点实现损失扫频")) {
+                    nr_sweep_fxp_loss(&g_nrcfg, g_has_probe ? &g_probe : nullptr, g_fxp_adc_b, g_fxp_llr_b, &g_fxp_sweep);
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("导出 Verilog/SV 测试向量 (.hex)")) {
+                    if (nr_export_rtl_vectors(&g_nrcfg, &g_nr, ".") == 0)
+                        snprintf(g_rtl_msg, sizeof(g_rtl_msg), "✓ 已导出 rtl_adc_in.hex / rtl_dmrs_est.hex / rtl_llr_out.hex / rtl_manifest.txt");
+                    else
+                        snprintf(g_rtl_msg, sizeof(g_rtl_msg), "✗ 导出失败");
+                }
+                if (g_rtl_msg[0]) ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.72f, 1.0f), "%s", g_rtl_msg);
+                if (g_fxp_sweep.valid) {
+                    ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.30f, 1.0f),
+                        "实测定点实现损失 (Implementation Loss @ BLER=0.1, ADC %db / LLR %db): %.2f dB",
+                        g_fxp_sweep.adc_bits, g_fxp_sweep.llr_bits, g_fxp_sweep.impl_loss_db);
+                    if (ImPlot::BeginPlot("##FxpLossPlot", ImVec2(-1, std::max(S(165.0f), ImGui::GetContentRegionAvail().y - S(8.0f))))) {
+                        ImPlot::SetupAxes("SNR (dB)", "BLER");
+                        ImPlot::SetupAxisLimits(ImAxis_Y1, -0.05, 1.05);
+                        ImPlot::PlotLine("浮点参考 (Float64)", g_fxp_sweep.snr_db, g_fxp_sweep.bler_float, NR_SWEEP_PTS);
+                        ImPlot::PlotLine("芯片定点 (ADC+RAWCE+LLR)", g_fxp_sweep.snr_db, g_fxp_sweep.bler_fixed, NR_SWEEP_PTS);
                         ImPlot::EndPlot();
                     }
                 }

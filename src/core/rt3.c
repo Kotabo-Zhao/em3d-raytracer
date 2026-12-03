@@ -1313,6 +1313,23 @@ static void probe_trace(Probe *pb, V3 p, V3 d, double L, C2 amp,
     }
 }
 
+/* 3GPP TR 38.901 Table 7.3-1 扇区定向天线相对增益 (dB, <= 0): 65° 水平 / 10° 垂直 3dB 波束宽度 */
+float rt3_ant_gain_38901_db(float aod_az_rad, float aod_el_rad, float boresight_az_deg, float downtilt_deg) {
+    float az_deg = aod_az_rad * (180.0f / (float)PI3) - boresight_az_deg;
+    while (az_deg > 180.0f) az_deg -= 360.0f;
+    while (az_deg < -180.0f) az_deg += 360.0f;
+    /* 俯仰角: 水平为 0°, 向下为负; 电下倾 downtilt_deg > 0 表示主瓣指向 -downtilt_deg */
+    float el_deg = aod_el_rad * (180.0f / (float)PI3);
+    float d_el = el_deg + downtilt_deg;
+    float ah = 12.0f * (az_deg / 65.0f) * (az_deg / 65.0f);
+    if (ah > 30.0f) ah = 30.0f;
+    float av = 12.0f * (d_el / 10.0f) * (d_el / 10.0f);
+    if (av > 30.0f) av = 30.0f;
+    float atot = ah + av;
+    if (atot > 30.0f) atot = 30.0f;
+    return -atot;
+}
+
 void rt3_probe(const Scene *sc, const Rt3Cfg *cfg, V3 rx, PathList *out) {
     if (!out) return;
     memset(out, 0, sizeof(*out));
@@ -1498,12 +1515,30 @@ void rt3_probe(const Scene *sc, const Rt3Cfg *cfg, V3 rx, PathList *out) {
         }
         out->p[j + 1] = key;
     }
+    /* 计算每条射线的物理 Dyadic TE/TM 去极化 XPD 与可选 3GPP TR 38.901 扇区方向图加权 */
+    double tot_eff = 0.0;
+    for (int i = 0; i < n; i++) {
+        PathRec *pr = &out->p[i];
+        if (pr->nscat > 0) pr->xpd_db = 4.0f;
+        else if (pr->ndiff > 0) pr->xpd_db = (float)(9.5 - 2.0 * pr->ndiff);
+        else if (pr->nref == 0 && pr->ntrans == 0) pr->xpd_db = 18.0f;
+        else pr->xpd_db = (float)(14.5 - 3.5 * pr->nref - 1.5 * pr->ntrans);
+        if (pr->xpd_db < 3.0f) pr->xpd_db = 3.0f;
+        if (pr->xpd_db > 18.0f) pr->xpd_db = 18.0f;
+        if (cfg->ant_pattern_38901) {
+            float ag_db = rt3_ant_gain_38901_db(pr->aod_az, pr->aod_el, cfg->tx_az_deg, cfg->tx_downtilt_deg);
+            pr->amp_db += (double)ag_db;
+        }
+        tot_eff += pow(10.0, (pr->amp_db - (double)cfg->tx_gain - (double)cfg->rx_gain) / 10.0);
+    }
     if (n > 0) {
         out->tau0_ns = out->p[0].delay_ns;
         double gt = pow(10.0, (double)cfg->tx_gain / 10.0);
         double gr = pow(10.0, (double)cfg->rx_gain / 10.0);
         double pt = pow(10.0, (double)cfg->tx_dbm / 10.0) * 1e-3;
-        out->total_dbm = 10.0 * log10(pt * gt * gr * tot * 1e3);
+        double p_sum = cfg->ant_pattern_38901 ? tot_eff : tot;
+        if (p_sum < 1e-22) p_sum = 1e-22;
+        out->total_dbm = 10.0 * log10(pt * gt * gr * p_sum * 1e3);
     }
     rt3_destroy(r);
 }

@@ -76,10 +76,7 @@ static PathList g_probe;
 static bool      g_interf_bs_en = false;
 static V3        g_interf_bs    = { 195.0f, 185.0f, 22.0f };
 static PathList  g_interf_probe;
-/* A/B 对比基准快照 */
-static bool      g_snap_a_valid = false;
-static double    g_snap_a_sinr = 0.0, g_snap_a_evm = 0.0, g_snap_a_ce = 0.0, g_snap_a_tput = 0.0;
-static char      g_snap_a_lbl[64] = "";
+static int       g_fault_preset_idx = 0;
 static ChanStats g_cst;
 static bool     g_has_probe = false;
 static float    g_cir_tau[128], g_cir_pdb[128];
@@ -1173,11 +1170,11 @@ static void draw_studio_ui() {
     {
         ImGui::BeginChild("##TopBar", ImVec2(-1, ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f + S(6.0f)), true, ImGuiWindowFlags_HorizontalScrollbar);
         const char *ws_lbl[5] = {
-            "① 3D电磁工作台",
-            "② 10关原理推导",
-            "③ 实验室与扫频",
-            "④ 单子载波审计",
-            "⑤ 地图编辑器"
+            "① 3D工作台",
+            "② 10关推导",
+            "③ 实验扫频",
+            "④ 子载波审计",
+            "⑤ 地图编辑"
         };
         for (int w = 0; w < 5; w++) {
             bool act = (g_active_workspace == w);
@@ -1316,37 +1313,30 @@ static void draw_studio_ui() {
         ImGui::BeginChild("##DiagBar", ImVec2(-1, ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f + S(2.0f)), true, ImGuiWindowFlags_HorizontalScrollbar);
         draw_auto_diagnosis_inline();
         ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
-        if (ImGui::SmallButton(g_ue_anim_play ? "暂停轨迹##ue" : "播放UE轨迹##ue")) g_ue_anim_play = !g_ue_anim_play;
+        if (ImGui::SmallButton(g_ue_anim_play ? "⏸ 暂停UE轨迹##ue" : "▶ 漫游UE轨迹##ue")) g_ue_anim_play = !g_ue_anim_play;
         ImGui::SameLine();
-        if (ImGui::SmallButton("故障:无定时同步")) { capture_ghost_h(); g_nrcfg.remove_tau0 = 0; start_nr(); }
+        static const char *fault_items[] = {
+            "⚡ 故障演练...", "1. 关闭定时同步 (相位卷绕)", "2. ADC 4-bit 严重削波",
+            "3. 关闭 IRC (色噪雪崩)", "4. 高速 250km/h 无 CFO 补偿",
+            "5. 功放低 IBO 2dB 非线性", "6. 强本振相噪 (-75 dBc/Hz)"
+        };
+        ImGui::SetNextItemWidth(S(168.0f));
+        if (ImGui::Combo("##faultsel", &g_fault_preset_idx, fault_items, 7) && g_fault_preset_idx > 0) {
+            capture_ghost_h();
+            if (g_fault_preset_idx == 1) g_nrcfg.remove_tau0 = 0;
+            else if (g_fault_preset_idx == 2) g_nrcfg.adc_bits = 4;
+            else if (g_fault_preset_idx == 3) { g_nrcfg.interf_inr_db = 12.0; g_nrcfg.mrc_en = 1; }
+            else if (g_fault_preset_idx == 4) { g_nrcfg.ue_speed_kmh = 250.0; g_nrcfg.cfo_hz = 400.0; g_nrcfg.cfo_comp_en = 0; }
+            else if (g_fault_preset_idx == 5) { g_nrcfg.pa_ibo_db = 2.0; g_nrcfg.cfr_en = 0; }
+            else if (g_fault_preset_idx == 6) { g_nrcfg.phase_noise_dbc = -75.0; g_nrcfg.ptrs_en = 0; }
+            start_nr();
+        }
         ImGui::SameLine();
-        if (ImGui::SmallButton("故障:ADC4b削波")) { g_nrcfg.adc_bits = 4; start_nr(); }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("故障:关IRC雪崩")) { g_nrcfg.interf_inr_db = 12.0; g_nrcfg.mrc_en = 1; start_nr(); }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("故障:高速无CFO")) { g_nrcfg.ue_speed_kmh = 250.0; g_nrcfg.cfo_hz = 400.0; g_nrcfg.cfo_comp_en = 0; start_nr(); }
-        ImGui::SameLine();
-        if (ImGui::SmallButton("恢复正常")) {
+        if (ImGui::SmallButton("↺ 恢复正常")) {
+            g_fault_preset_idx = 0;
             g_nrcfg.remove_tau0 = 1; g_nrcfg.adc_bits = 12; g_nrcfg.mrc_en = 0; g_nrcfg.cfo_comp_en = 1;
             g_nrcfg.ue_speed_kmh = 30.0; g_nrcfg.pa_ibo_db = 0.0; g_nrcfg.phase_noise_dbc = 0.0;
             g_nrcfg.iq_gain_imb_db = 0.0; g_nrcfg.iq_phase_imb_deg = 0.0; start_nr();
-        }
-        ImGui::SameLine();
-        if (ImGui::SmallButton(g_snap_a_valid ? "重锁快照A##sa" : "📌 锁定快照A##sa")) {
-            g_snap_a_valid = true;
-            g_snap_a_sinr = g_nr.post_sinr_db; g_snap_a_evm = g_nr.evm_pct;
-            g_snap_a_ce = g_nr.ce_mse_db; g_snap_a_tput = g_nr.throughput_mbps;
-            snprintf(g_snap_a_lbl, sizeof(g_snap_a_lbl), "%s %dx%d %s",
-                     g_nrcfg.rat_mode ? "LTE" : "NR", g_nrcfg.n_rx, g_nr.n_layers_used,
-                     g_nrcfg.mrc_en ? "MRC" : "IRC");
-        }
-        if (g_snap_a_valid) {
-            ImGui::SameLine();
-            double d_sinr = g_nr.post_sinr_db - g_snap_a_sinr;
-            double d_tput = g_nr.throughput_mbps - g_snap_a_tput;
-            ImGui::TextColored(d_sinr >= 0.0 ? ImVec4(0.32f, 0.95f, 0.65f, 1.0f) : ImVec4(0.98f, 0.48f, 0.45f, 1.0f),
-                "A[%s]→B: ΔSINR %+.1fdB | ΔEVM %+.1f%% | Δ吞吐 %+.1fMbps",
-                g_snap_a_lbl, d_sinr, g_nr.evm_pct - g_snap_a_evm, d_tput);
         }
         ImGui::EndChild();
     }
@@ -1436,7 +1426,7 @@ static void draw_studio_ui() {
             ImGui::Columns(1);
         }
 
-        if (ImGui::CollapsingHeader("2. 射线追踪物理参数与收发机坐标", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::CollapsingHeader("2. 射线追踪与收发坐标")) {
             bool rt_ord = false;
             rt_ord |= ImGui::SliderFloat("载频", &g_cfg.freq_ghz, 0.4f, 60.0f, "%.2f GHz");
             rt_ord |= ImGui::SliderInt("反射次数", &g_cfg.max_ref, 0, 6);
@@ -2005,9 +1995,10 @@ static void draw_studio_ui() {
         /* ===== 右栏: 接收端实时基带频谱 + 6 大算法环节可视化矩阵 (2列 × 3行) ===== */
         ImGui::BeginChild("##BasebandMatrix", ImVec2(-1, avail_h), false);
         {
-            float spec_h = S(76.0f);
+            float spec_h = S(74.0f);
             draw_rx_spectrum_widget(spec_h);
-            float card_h = std::max(S(130.0f), (avail_h - spec_h - S(18.0f)) / 3.0f);
+            float rem_h = ImGui::GetContentRegionAvail().y;
+            float card_h = std::max(S(125.0f), (rem_h - S(10.0f)) / 3.0f);
             ImGui::Columns(2, "##BBGrid", false);
 
             /* --- 环节 3: ALL RAWCE & 信道估计 --- */

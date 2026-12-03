@@ -436,8 +436,10 @@ static void draw_sandbox_q8_llr(float w, float h, float *out_d0_sq, float *out_d
 /* ==================== 教学强化: 自动推演 + 生活类比/工程避坑 + 10关随堂测验 ==================== */
 static bool  g_teach_autoplay = false;
 static float g_teach_timer    = 0.0f;
-static int   g_quiz_sel[10]   = { -1,-1,-1,-1,-1,-1,-1,-1,-1,-1 };
-static bool  g_quiz_done[10]  = { false,false,false,false,false,false,false,false,false,false };
+static int   g_quiz_sel[10]     = { -1,-1,-1,-1,-1,-1,-1,-1,-1,-1 };
+static bool  g_quiz_done[10]    = { false,false,false,false,false,false,false,false,false,false };
+static int   g_quiz_sel_lte[10] = { -1,-1,-1,-1,-1,-1,-1,-1,-1,-1 };
+static bool  g_quiz_done_lte[10]= { false,false,false,false,false,false,false,false,false,false };
 
 struct TeachInsight {
     const char *analogy;
@@ -486,6 +488,40 @@ static const ProtoEncyclopedia g_proto_ency[10] = {
     { "3GPP TS 38.214 §5.2.2 (Type I 单面板码本 & 10% BLER CQI 门限表)",
       "【通俗】手机测完信道后不会把庞大的复数矩阵直接传回基站，而是压缩成 3 个精简指令：发几路流（RI）、波束往哪歪（PMI）、能跑多高档位（CQI），让基站下一毫秒立刻精准对焦！\n【专业】① 通过信道奇异值分解 H=UΣV^H 得到条件数 κ=σ1/σ2，决定发 Rank-2 双流还是降秩 Rank-1 集中能量；② 在 3GPP Type I 公共酉码本中遍历求最大互信息确定 PMI；③ 按 10% 初传 BLER 门限映射 CQI (0..15) 与推荐 MCS。",
       "4G→5G演进：5G 引入更精细的 Type I/Type II 多面板高分辨率码本与 256QAM CQI 表，锚定 10% 初传 BLER 配合 1 次 HARQ 重传，在残余误块率 <10^-3 与极限频谱效率之间取得黄金平衡。" }
+};
+
+
+static const ProtoEncyclopedia g_proto_ency_lte[10] = {
+    { "3GPP TS 36.211 §4.1, §6.2~6.3 | TS 36.212 §5.1.2~5.1.4 (Type-1 10ms 帧与 Turbo 速率匹配)",
+      "【通俗】LTE 把 10 ms 无线帧切成 10 个 1 ms 子帧，每个子帧固定 14 个 15 kHz OFDM 符号；发端把数据送进 1/3 码率 Turbo 编码拆成系统位 + 两路校验位，再经 32 列子块交织塞进环形缓冲按 RV0/2/3/1 读出。\n【专业】① 固定 15 kHz SCS 与 Normal CP (l0=160 样点≈5.2μs，其余 144 样点≈4.69μs) 精准覆盖宏观蜂窝多径时延；② 32 列子块交织器将连续突发衰落打散，保证 RV0~RV3 任意起始位置均可自译码。",
+      "3G→4G 演进与 5G 对比：LTE 用全 IP 正交频分 OFDMA 取代了 3G WCDMA 码分多址，彻底消除了小区内多径干扰；但固定 15 kHz 子载波在 5G 毫米波下受相噪与大频偏制约，促使 5G 引入可变 μ 参数集。" },
+    { "3GPP TR 36.873 (3D SCM 信道) & TS 36.101 Annex B.2 (EPA/EVA/ETU 多径模型)",
+      "【通俗】无线电波在 1.8/2.6 GHz 频段的反射、绕射与双极化传播遵循与 5G 完全相同的麦克斯韦物理定律（本关 3D 射线与信道建模完全复用）。\n【专业】① LTE 典型带宽 1.4~20 MHz，15 kHz Normal CP (4.69 μs) 可无 ISI 吸收高达 1.4 km 路程差的多径（覆盖 EPA 45ns / EVA 357ns / ETU 991ns）；② ±45° 双极化阵列为 TM3/TM4 双流与四流空分复用提供满秩信道基础。",
+      "3G→4G 演进与 5G 对比：LTE 首次将 2×2 / 4×4 MIMO 与 3D 空间信道纳入广域蜂窝商用标准，相比 5G 毫米波绕射能力更强、广覆盖穿透损耗更低。" },
+    { "3GPP TS 36.211 §6.11.1~6.11.2 (63点 Zadoff-Chu PSS & 双31点 m-序列 SSS)",
+      "【通俗】LTE 手机开机先在中心 6 PRB 的第 6 号符号捕捉 3 条 Zadoff-Chu 恒包络“哨音”（PSS）对齐半帧并锁定 N_ID^(2)，再向前看紧挨着的第 5 号符号解出 SSS 拼出 504 个小区 ID（PCI）。\n【专业】① PSS 采用长度 63 的 ZC 序列（根 u=25, 29, 34，跳过 DC 子载波），具备 CAZAC 零自相关与极低 PAPR；② FDD 下 SSS 在 l=5、PSS 在 l=6 相邻排列，手机可直接用 PSS 信道估计相干解调 SSS 并区分 SF0/SF5 半帧边界。",
+      "3G→4G 演进与 5G 对比：ZC 序列在大频偏下会产生“定时-频偏耦合伪峰”，且 504 个 PCI 在超密组网下逐渐吃紧，因此 5G NR 将 PSS 改回 127 点 m-序列并将 PCI 翻倍至 1008。" },
+    { "3GPP TS 36.211 §6.10.1 (Cell-specific Reference Signal, CRS 小区参考信号)",
+      "【通俗】LTE 的 CRS 就像铺满整个 14 符号子帧的“常亮路灯”，不管有没有发用户数据都在 l=0,4,7,11 亮着；不同天线端口靠频域错开与“轮流静默打孔 (DTX)”互不打架，邻区再靠 v_shift=PCI mod 6 错开位置。\n【专业】① Port 0/1 映射在 l=0,4,7,11，频域每 6 子载波 1 个且错开 3 SC（形成菱形网格）；② 4×4 MIMO 在 l=1,8 追加 Port 2/3 CRS；③ 端口间采用 FDM+DTX 正交而非 NR 的 FD-CDM2/4 码分正交。",
+      "3G→4G 演进与 5G 对比：全带常开 CRS 让手机随时都能精准测同步与 RSRP，但空闲时无法深度关断功放且 4Tx 导频开销高达 14.3%；因此 5G NR 彻底取消 CRS 改用按需前置 DM-RS。" },
+    { "3GPP TS 36.211 §6.10.1.2 (4符号菱形 CRS 网格与双级 2D Wiener 插值)",
+      "【通俗】LTE 在 1 个 1 ms 子帧里均匀分布了 4 列 CRS 导频（l=0,4,7,11），就像每隔几米就有一个桥墩：先沿频率把每 6 个子载波间的空隙补齐，再沿时间用 4 个 CRS 符号平滑内插出所有数据符号的信道。\n【专业】① 频域 Comb-6 导频间隔 90 kHz，配合 l=0/4 交错 3 SC 形成等效 45 kHz 菱形采样，无混叠支持超过 11 μs 时延扩展；② 时域 4 个 CRS 符号天然抗 350 km/h 高铁多普勒快衰落。",
+      "3G→4G 演进与 5G 对比：LTE 靠密集固定 CRS 换取极简高速信道跟踪；5G 改为动态 1~4 符号 DM-RS，静态低速时大幅节省导频开销，高速场景再按需开启附加导频。" },
+    { "3GPP TS 36.101 §8.2 (LTE MMSE-IRC 与邻区 CRS-IC 干扰消除)",
+      "【通俗】LTE 异构网与同频组网中，邻区常开的 CRS 不仅会碰撞服务小区 CRS，还会污染数据 RE；终端先用 CRS 残差算出干扰空间协方差 R_nn，再经 Cholesky L^-1 白化对准干扰方向挖出零陷（算法与 5G 复用）。\n【专业】① 当邻区与服务小区 v_shift 不同时，邻区 CRS 落入服务小区 PDSCH 数据 RE，高级终端通过 CRS-IC 重建并减去强邻区 CRS；② 随后经分 RB 级 R_nn 与 Cholesky 白化实现 MMSE-IRC 干扰抑制。",
+      "3G→4G 演进与 5G 对比：MMSE-IRC 与 CRS-IC 从 LTE Rel-11 (FeICIC) 起成为小区边缘吞吐的核心增效引擎，并在 5G NR 中延续为强制一致性要求。" },
+    { "3GPP TS 36.211 §6.3.3~6.3.4 & TS 36.213 §7.1 (传输模式 TM2 / TM3 / TM4)",
+      "【通俗】LTE 为不同移动场景设计了多套 MIMO 战法：信号差时用 TM2 (Alamouti 发射分集) 求稳；坐高铁 PMI 来不及反馈时用 TM3 (大延迟 CDD 开环复用)；静止或慢速时切 TM4 靠码本双码字飙峰值。\n【专业】① TM2 采用 2×2 SFBC 空频分组码 [s0,-s1*; s1,s0*] 实现满 2 阶分集；② TM3 通过 W(i)·D(i)·U 将空间相关性转化为频率分集；③ TM4 支持 1~4 层双码字 (CW0+CW1) 闭环码本预编码，接收端复用 QRD+RML 检测。",
+      "3G→4G 演进与 5G 对比：LTE 1~4 层最多需要维护 2 个独立码字（双 HARQ ACK/NACK）；5G NR 将 1~4 层统一精简为单码字，仅在 5~8 层才启用双码字，大幅简化协议与硬件复杂度。" },
+    { "3GPP TS 36.212 §5.1.3.2 (1/3 码率 8 状态双 RSC Turbo 码与 QPP 交织器)",
+      "【通俗】LTE Turbo 译码像两位各自拿着不同提示卡的侦探（DEC1 与 DEC2）：第一位侦探根据线索算出每个比特的“怀疑度”（外信息），经 QPP 密码表打乱顺序交给第二位侦探交叉核对，如此乒乓反复 6~8 轮直至水落石出！\n【专业】① 两个并行级联 8 状态递归系统卷积码 (RSC, G=[13,15]_8) 构成 1/3 母码；② 二次置换多项式交织器 Π(i)=(f1·i+f2·i²) mod K 严格无内存访问冲突，支持多 Radix-4 滑窗并行 Max-Log-MAP (BCJR) 译码。",
+      "3G→4G 演进与 5G 对比：Turbo 码在中低速率与中小码块上逼近香农限，但串行前向/后向递归 (α/β) 限制了数十 Gbps 吞吐且高码率易出现错误平层，因此 5G NR 业务信道全面转向高度并行的 QC-LDPC。" },
+    { "3GPP TS 36.212 §5.1.3.1 & §5.3.3 (PDCCH 咬尾卷积码 TBCC 与 CRC16-RNTI)",
+      "【通俗】LTE 控制信道指令只有几十比特，如果像传统卷积码那样末尾补 6 个零来归零，光“尾巴”就浪费掉 15% 带宽！于是 LTE 用“咬尾”绝招：把指令最后 6 比特预先塞进移位寄存器当初始状态，让起点和终点首尾相接形成闭环！\n【专业】① 约束长度 K=7 (64 状态)、1/3 码率生成多项式 G0=133, G1=171, G2=165 (八进制)；② 接收端用环绕式维特比 (Wrap-Around Viterbi) 跑 2~3 轮收敛起始状态并强制 S_start=S_end 回溯，再用 UE 的 16-bit RNTI 对 CRC16 解掩码盲检 DCI。",
+      "3G→4G 演进与 5G 对比：TBCC 在短控制包上仍有约 0.5~1 dB 编码损失且 64 状态盲检功耗不低，5G NR 引入 Polar 码 + CA-SCL (L=8) + 24-bit CRC24C 进一步逼近有限码长极限并降低虚警率。" },
+    { "3GPP TS 36.211 Table 6.3.4.2.3-1/2 (2Tx/4Tx Householder 码本) & TS 36.213 Table 7.2.3-1 (CQI)",
+      "【通俗】LTE 手机靠常开的 CRS 测量全带宽信道后，从标准码本里挑出最匹配当前通道角度的预编码矩阵编号（PMI）、层数（RI）和 4-bit 速率等级（CQI 0~15），通过 PUCCH/PUSCH 上报基站完成闭环波束对焦。\n【专业】① 2Tx 码本含 4 个 DFT 向量/矩阵，4Tx 采用 16 阶 Householder 反射矩阵 W_n = I - 2·u_n·u_n^H / ||u_n||²，硬件仅需极简加减与移位即可实现无乘法预编码；② CQI 锚定 10% 初传 BLER 门限映射至 QPSK/16QAM/64QAM/256QAM。",
+      "3G→4G 演进与 5G 对比：LTE Householder 码本设计极为精巧低功耗，但 4Tx 以上空间分辨率受限；5G NR 升级为基于过采样 2D DFT 波束的 Type I/Type II 多面板高分辨率码本。" }
 };
 
 static const TeachInsight g_teach_insights[10] = {
@@ -541,6 +577,52 @@ static const TeachInsight g_teach_insights[10] = {
       "高条件数意味着第二特征流 σ2 极弱，强行发双流只会平分功率并产生严重噪声放大；降秩为 RI=1 并配合最优 PMI 波束赋形可最大化有效容量。" }
 };
 
+
+static const TeachInsight g_teach_insights_lte[10] = {
+    { "LTE 子帧像固定 1 ms 一班的准点地铁（14 节车厢，每节 15 kHz 宽）；Turbo 3 路子块交织把系统位和两路校验位重新洗牌放进环形缓冲，重传时换起点继续读。",
+      "LTE 实坑：Normal CP 第 0/7 号符号是 160 样点 (5.2 μs)，其余 1..6/8..13 号符号是 144 样点 (4.69 μs)，FFT 窗定位若误用统一 144 样点会导致整帧定时漂移！",
+      "4G LTE FDD Type-1 无线帧的固定子载波间隔与单个子帧（TTI）时长分别是？",
+      { "A. 30 kHz，0.5 ms", "B. 15 kHz，1 ms（含 14 个 Normal CP OFDM 符号）", "C. 60 kHz，0.25 ms" }, 1,
+      "LTE 下行固定采用 15 kHz 子载波间隔，1 个 10 ms 无线帧包含 10 个 1 ms 子帧，Normal CP 下每子帧由 2 个 0.5 ms 时隙（共 14 个 OFDM 符号）组成。" },
+    g_teach_insights[1],
+    { "63 点 Zadoff-Chu 序列像复平面单位圆上匀速旋转的完美陀螺（恒包络、零自相关），手机听到 3 声不同转速的哨音（u=25,29,34）就能瞬间认出扇区号 N_ID^(2)。",
+      "LTE 实坑：Zadoff-Chu 序列存在定时-频偏耦合效应，当初始频偏超过 ±7.5 kHz（半个子载波）时相关峰会偏移 1~2 样点，必须做多频偏假设联合搜索！",
+      "4G LTE 中，PSS 与 SSS 联合确定的物理小区 ID (PCI) 总数及 PSS 根序列 u 取值是？",
+      { "A. 504 个 PCI，ZC 根序列 u ∈ {25, 29, 34}", "B. 1008 个 PCI，127 点 m-序列", "C. 256 个 PCI，Gold 序列" }, 0,
+      "LTE 通过 3 条 63 点 ZC-PSS (u=25,29,34) 确定 N_ID^(2)∈{0,1,2}，再由双 31 点 SSS 确定 N_ID^(1)∈[0,167]，共 168×3 = 504 个 PCI。" },
+    { "LTE CRS 像全城 24 小时常亮且呈菱形排列的路灯：Port 0 亮灯时 Port 1/2/3 必须在同一个 RE 关灯静默（DTX），邻区则靠 v_shift = PCI mod 6 错开防止灯光互撞。",
+      "LTE 实坑：4×4 MIMO 下 Port 2/3 只在 l=1,8 发射（时域密度减半），高速场景下 Port 2/3 时域插值误差会显著大于 Port 0/1，必须做好多普勒跟踪！",
+      "4G LTE 中，天线端口 0 与端口 1 的小区参考信号（CRS）是如何实现相互正交的？",
+      { "A. 频域错开 3 个子载波且在对方导频 RE 处静默打孔 (FDM + DTX)", "B. 在同一对 RE 上乘 [+1,+1]/[+1,-1] 做 FD-CDM2 码分正交", "C. 使用不同载波频率" }, 0,
+      "LTE CRS 采用频分+打孔静默正交：Port 0 占用某 RE 时，Port 1/2/3 在该 RE 上发射零功率 (DTX)，接收端无需 CDM 蝶形解扩即可直接提取单端口信道。" },
+    { "4 符号 CRS 菱形插值就像在 14 格方阵里已经钉好了 4 排错落有致的坐标桩：先横着补齐频域每 6 个子载波的间隙，再竖着穿过 l=0,4,7,11 画出整帧平滑信道面。",
+      "LTE 实坑：因 l=0 与 l=4 频域交错 3 个子载波，低速下可将相邻两符号 CRS 合并成等效 Comb-3 导频提升抗大时延扩展能力，但高速高多普勒下禁止直接合并！",
+      "Normal CP 下，4G LTE Port 0/1 的 CRS 位于一个 1 ms 子帧的哪 4 个 OFDM 符号上？",
+      { "A. l = 2, 11", "B. l = 0, 4, 7, 11", "C. l = 1, 5, 8, 12" }, 1,
+      "根据 3GPP TS 36.211 §6.10.1，Normal CP 下每个 7 符号时隙的第 0 和第 4 符号放置 Port 0/1 CRS，即整个 14 符号子帧的 l = 0, 4, 7, 11。" },
+    g_teach_insights[5],
+    { "LTE 的 TM2/TM3/TM4 像汽车三档变速箱：路况极差挂 TM2 (Alamouti 发射分集求稳)，高速过弯挂 TM3 (大延迟 CDD 开环复用)，平直高速挂 TM4 (闭环码本双码字冲极速)。",
+      "LTE 实坑：TM4 2~4 层同时传输两个独立码字 (CW0 + CW1)，若接收端两层信道不均衡，其中一个码字错块会单独触发 HARQ 重传，层映射解耦必须严格按 TS 36.211 对齐！",
+      "在高铁（300 km/h）等信道快速变化、PMI 反馈严重滞后的场景下，LTE 最适合采用哪种 MIMO 传输模式？",
+      { "A. TM4（闭环码本预编码）", "B. TM3（开环大延迟 CDD 空分复用）", "C. 单天线 TM1" }, 1,
+      "高速移动时信道相干时间短，基站收到 UE 上报的 PMI 时信道早已变化；TM3 开环大延迟 CDD 无需 PMI 反馈，通过逐子载波循环相位旋转把空间相关转化为频率分集。" },
+    { "Turbo 译码像两位侦探围着一张 QPP 乱序密码表打乒乓球：DEC1 把新算出的外信息打乱交给 DEC2，DEC2 核对后再还原交回 DEC1，每打一个来回误码率就断崖式下跌！",
+      "LTE 实坑：Max-Log-MAP 译码器传给下一级的外信息必须严格减去系统位 LLR 与先验 LLR（L_e = L_app - L_sys - L_a），否则正反馈自激会让译码瞬间发散！",
+      "4G LTE Turbo 码采用 QPP（二次置换多项式）交织器替代 3G 传统交织器的核心硬件优势是什么？",
+      { "A. 完全无内存读写冲突（Contention-Free），支持多并行滑窗高速译码", "B. 不需要校验位", "C. 可直接替代 FFT" }, 0,
+      "QPP 交织器 Π(i)=(f1·i+f2·i²) mod K 具有严格的代数无冲突特性，允许多个并行 Radix-4 MAP 核同时读写交织内存而不发生 Bank 冲突。" },
+    { "TBCC 咬尾卷积码像把一条首尾相连的贪吃蛇：省掉 6 个浪费带宽的归零尾比特，维特比译码器顺着圆环多跑一圈就能自动找准蛇头和蛇尾的唯一接缝！",
+      "LTE 实坑：PDCCH 盲检最多要尝试 44 个候选项（多种聚合等级 AL=1/2/4/8 与 DCI 长度），每次维特比回溯后都必须用本机 C-RNTI 对 16-bit CRC 解掩码确认是否属于自己。",
+      "为什么 4G LTE PDCCH 采用咬尾卷积码（TBCC）而不是传统归零卷积码？",
+      { "A. 省去 6 bit 归零尾比特开销，避免 30~50 bit 短控制包产生显著码率损失", "B. 咬尾卷积码不需要维特比译码", "C. 咬尾卷积码纠错能力强于 Turbo 码" }, 0,
+      "对于仅 30~50 bit 的 DCI 短包，传统 K=7 卷积码补 6 个零尾会造成 >12% 的无效码率损失；TBCC 通过令初始状态等于终止状态彻底消除了尾比特开销。" },
+    { "LTE 4Tx Householder 码本像 16 面用极简整数反射角打磨好的反光镜：手机算出哪面镜子照得最亮，只回传 4 bit 编号（PMI），基站不用做复杂浮点乘法就能精准聚束！",
+      "LTE 实坑：LTE 4-bit CQI (0..15) 同样锚定 10% 初传 BLER，若终端低估干扰导致 CQI 虚高 2 档，会引发连续 HARQ 重传使有效吞吐不升反降。",
+      "4G LTE 4Tx 闭环预编码码本（TS 36.211 Table 6.3.4.2.3-2）采用 Householder 反射矩阵的主要工程考量是？",
+      { "A. 矩阵元素具有恒模与有限字符集特性，极大降低码本存储与预编码乘法复杂度", "B. 提高子载波间隔", "C. 消除循环前缀" }, 0,
+      "Householder 码本由 16 个简单向量 u_n 构造酉矩阵 W_n = I - 2u_n u_n^H/||u_n||²，具备恒模低 PAPR 与极简加减移位实现特性，非常适合低功耗商用终端与基站。" }
+};
+
 static void draw_beginner_classroom_view() {
     float avail_h = ImGui::GetContentRegionAvail().y;
     float avail_w = ImGui::GetContentRegionAvail().x;
@@ -549,10 +631,16 @@ static void draw_beginner_classroom_view() {
     {
         float qbar_h = ImGui::GetFrameHeightWithSpacing() * 2.0f + ImGui::GetStyle().WindowPadding.y * 2.0f + S(6.0f);
         ImGui::BeginChild("##QuestBar10", ImVec2(-1, qbar_h), true, ImGuiWindowFlags_NoScrollbar);
-        const char *qnames[10] = {
-            "1.发射与OFDM/ADC", "2.多径与双极化信道", "3.两级CFO/STO同步", "4.RAWCE与CDM2解正交", "5.2D Wiener信道估计",
+        bool is_lte_cls = (g_nrcfg.rat_mode == 1);
+        static const char *qnames_nr[10] = {
+            "1.发射与OFDM/ADC", "2.多径与双极化信道", "3.两级CFO/STO同步", "4.RAWCE与CDM2/4解扩", "5.2D Wiener信道估计",
             "6.Fused NE与Cholesky", "7.MIMO检测全过程", "8.折叠LLR与LDPC", "9.HARQ与PDCCH Polar", "10.闭环CSI/SVD/PMI"
         };
+        static const char *qnames_lte[10] = {
+            "1.LTE帧与Turbo分段", "2.3D多径与LTE信道", "3.ZC-PSS/SSS与CP同步", "4.LTE CRS菱形打孔", "5.CRS 4符号2D插值",
+            "6.CRS-IC与IRC白化", "7.TM2/TM3/TM4 MIMO", "8.Turbo双BCJR与QPP", "9.PDCCH TBCC维特比", "10.LTE码本PMI与CQI"
+        };
+        const char **qnames = is_lte_cls ? qnames_lte : qnames_nr;
         float gap = S(20.0f);
         float bw = (avail_w - S(26.0f) - 4.0f * gap) / 5.0f;
         ImDrawList *qdl = ImGui::GetWindowDrawList();
@@ -588,7 +676,10 @@ static void draw_beginner_classroom_view() {
     /* 2. 左栏 (45%): 阶段感知 14×N 资源网格标注 + 60FPS 流程动画 + 互动参数微沙盒 */
     ImGui::BeginChild("##BegLeftSandbox", ImVec2(left_w, body_h), true);
     {
-        ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "【资源网格标注 · 60FPS 流程动画 · 互动微沙盒】");
+        bool is_lte_mode = (g_nrcfg.rat_mode == 1);
+        ImGui::TextColored(is_lte_mode ? ImVec4(0.98f, 0.78f, 0.30f, 1.0f) : ImVec4(0.45f, 0.95f, 0.65f, 1.0f),
+                           is_lte_mode ? "【4G LTE 专属网格 · 60FPS 算法动画 · 互动沙盒】"
+                                       : "【5G NR 资源网格 · 60FPS 算法动画 · 互动沙盒】");
         ImGui::SameLine();
         if (ImGui::SmallButton(g_pi_anim_play ? "⏸ 暂停动画" : "▶ 播放动画")) g_pi_anim_play = !g_pi_anim_play;
         ImGui::SameLine();
@@ -732,16 +823,19 @@ static void draw_beginner_classroom_view() {
                 if (st < smax) st++; else g_teach_autoplay = false;
             }
         }
+        bool is_lte_r = (g_nrcfg.rat_mode == 1);
+        bool *qdone_arr = is_lte_r ? g_quiz_done_lte : g_quiz_done;
+        int  *qsel_arr  = is_lte_r ? g_quiz_sel_lte  : g_quiz_sel;
         int mastered = 0;
-        for (int mq = 0; mq < 10; mq++) if (g_quiz_done[mq]) mastered++;
+        for (int mq = 0; mq < 10; mq++) if (qdone_arr[mq]) mastered++;
         ImGui::SameLine();
         ImGui::TextColored(mastered >= 10 ? ImVec4(0.32f, 0.96f, 0.62f, 1.0f) : ImVec4(0.98f, 0.80f, 0.30f, 1.0f),
-                           "  ★ 掌握进度: %d / 10 关", mastered);
+                           "  ★ %s 掌握: %d / 10 关", is_lte_r ? "LTE" : "NR", mastered);
         ImGui::Separator();
 
         /* 【生活类比 + 芯片/工程避坑】双高亮速览卡 */
         {
-            const TeachInsight &ins = g_teach_insights[g_quest_idx];
+            const TeachInsight &ins = is_lte_r ? g_teach_insights_lte[g_quest_idx] : g_teach_insights[g_quest_idx];
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.14f, 0.22f, 0.94f));
             ImGui::BeginChild("##InsightCard", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
             ImGui::TextColored(ImVec4(0.38f, 0.92f, 0.72f, 1.0f), "💡 一句话直觉类比:");
@@ -749,11 +843,12 @@ static void draw_beginner_classroom_view() {
             ImGui::TextColored(ImVec4(0.98f, 0.72f, 0.30f, 1.0f), "⚠ 芯片/工程避坑:");
             ImGui::SameLine(); ImGui::TextWrapped("%s", ins.pitfall);
             ImGui::Separator();
-            const ProtoEncyclopedia &pe = g_proto_ency[g_quest_idx];
-            ImGui::TextColored(ImVec4(0.42f, 0.78f, 1.0f, 1.0f), "📘 3GPP 协议规范: %s", pe.spec_ref);
+            const ProtoEncyclopedia &pe = is_lte_r ? g_proto_ency_lte[g_quest_idx] : g_proto_ency[g_quest_idx];
+            ImGui::TextColored(is_lte_r ? ImVec4(0.98f, 0.80f, 0.30f, 1.0f) : ImVec4(0.42f, 0.78f, 1.0f, 1.0f),
+                               is_lte_r ? "📘 4G LTE 3GPP 协议规范: %s" : "📘 5G NR 3GPP 协议规范: %s", pe.spec_ref);
             ImGui::TextColored(ImVec4(0.82f, 0.70f, 1.0f, 1.0f), "🏛 为什么这么设计 (通俗+专业):");
             ImGui::TextWrapped("%s", pe.why_design);
-            ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.88f, 1.0f), "🔄 4G→5G 演进与权衡:");
+            ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.88f, 1.0f), is_lte_r ? "🔄 3G→4G 演进与 5G 对比:" : "🔄 4G→5G 演进与权衡:");
             ImGui::SameLine(); ImGui::TextWrapped("%s", pe.evolution);
             ImGui::EndChild();
             ImGui::PopStyleColor();
@@ -1164,23 +1259,23 @@ ight))", nb,
         ImGui::Spacing();
         ImGui::Separator();
         {
-            const TeachInsight &ins = g_teach_insights[g_quest_idx];
+            const TeachInsight &ins = is_lte_r ? g_teach_insights_lte[g_quest_idx] : g_teach_insights[g_quest_idx];
             char qhdr[96];
-            snprintf(qhdr, sizeof(qhdr), "🎯 第 %d 关随堂自测 (%s)##Quiz%d",
-                     g_quest_idx + 1, g_quiz_done[g_quest_idx] ? "已掌握 ✓" : "点击作答", g_quest_idx);
+            snprintf(qhdr, sizeof(qhdr), "🎯 %s 第 %d 关随堂自测 (%s)##Quiz%d_%d",
+                     is_lte_r ? "[LTE]" : "[NR]", g_quest_idx + 1, qdone_arr[g_quest_idx] ? "已掌握 ✓" : "点击作答", is_lte_r ? 1 : 0, g_quest_idx);
             if (ImGui::CollapsingHeader(qhdr, ImGuiTreeNodeFlags_DefaultOpen)) {
                 ImGui::TextWrapped("题目: %s", ins.q_text);
                 for (int oi = 0; oi < 3; oi++) {
-                    bool sel = (g_quiz_sel[g_quest_idx] == oi);
+                    bool sel = (qsel_arr[g_quest_idx] == oi);
                     char oid[128];
-                    snprintf(oid, sizeof(oid), "%s##q%d_%d", ins.opts[oi], g_quest_idx, oi);
+                    snprintf(oid, sizeof(oid), "%s##q%d_%d_%d", ins.opts[oi], is_lte_r ? 1 : 0, g_quest_idx, oi);
                     if (ImGui::RadioButton(oid, sel)) {
-                        g_quiz_sel[g_quest_idx] = oi;
-                        if (oi == ins.ans) g_quiz_done[g_quest_idx] = true;
+                        qsel_arr[g_quest_idx] = oi;
+                        if (oi == ins.ans) qdone_arr[g_quest_idx] = true;
                     }
                 }
-                if (g_quiz_sel[g_quest_idx] >= 0) {
-                    bool ok = (g_quiz_sel[g_quest_idx] == ins.ans);
+                if (qsel_arr[g_quest_idx] >= 0) {
+                    bool ok = (qsel_arr[g_quest_idx] == ins.ans);
                     ImGui::TextColored(ok ? ImVec4(0.32f, 0.96f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
                                        ok ? "✓ 回答正确！解析：" : "✗ 再想一下~ 解析：");
                     ImGui::TextWrapped("%s", ins.q_exp);

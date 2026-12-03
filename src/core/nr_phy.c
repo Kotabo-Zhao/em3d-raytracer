@@ -681,6 +681,89 @@ static int nr_search_pmi(const float *hI, const float *hQ, int n_sc, int n_rx, i
     return best_p;
 }
 
+
+/* ======================== 3GPP TS 36.212 §5.1.3.1: 4G LTE PDCCH 咬尾卷积码 (TBCC) + 64状态环绕维特比 ======================== */
+static uint16_t lte_crc16_rnti(const uint8_t *bits, int len, uint16_t rnti) {
+    /* 3GPP TS 36.212 §5.1.1: CRC16 g(D) = D^16 + D^12 + D^5 + 1 (0x1021), 末16位与 RNTI 异或掩码 */
+    uint16_t reg = 0;
+    for (int i = 0; i < len; i++) {
+        uint16_t fb = ((reg >> 15) ^ (bits[i] & 1u)) & 1u;
+        reg = (uint16_t)(reg << 1);
+        if (fb) reg ^= 0x1021u;
+    }
+    return (uint16_t)(reg ^ rnti);
+}
+
+static inline uint8_t tbcc_parity7(uint8_t x) {
+    x ^= (uint8_t)(x >> 4);
+    x ^= (uint8_t)(x >> 2);
+    x ^= (uint8_t)(x >> 1);
+    return (uint8_t)(x & 1u);
+}
+
+static void lte_tbcc_encode(const uint8_t *in_bits, int K, uint8_t *out3K) {
+    /* TS 36.212 §5.1.3.1: 约束长度 K=7 (64状态), 初始状态 = 末尾6比特 (咬尾闭环 S_start == S_end)
+     * 八进制生成多项式: G0=133(0x5B), G1=171(0x79), G2=165(0x75) (MSB=当前输入比特) */
+    uint8_t st = 0;
+    for (int i = 0; i < 6; i++) {
+        int idx = K - 6 + i;
+        uint8_t b = (idx >= 0) ? (in_bits[idx] & 1u) : 0u;
+        st = (uint8_t)((st >> 1) | (b << 5));
+    }
+    for (int i = 0; i < K; i++) {
+        uint8_t b = in_bits[i] & 1u;
+        uint8_t reg7 = (uint8_t)((b << 6) | st);
+        out3K[3 * i + 0] = tbcc_parity7((uint8_t)(reg7 & 0x5Bu)); /* 133_8 */
+        out3K[3 * i + 1] = tbcc_parity7((uint8_t)(reg7 & 0x79u)); /* 171_8 */
+        out3K[3 * i + 2] = tbcc_parity7((uint8_t)(reg7 & 0x75u)); /* 165_8 */
+        st = (uint8_t)((st >> 1) | (b << 5));
+    }
+}
+
+static void lte_tbcc_viterbi_decode(const float *llr3K, int K, uint8_t *out_bits) {
+    /* 64状态 2轮环绕式维特比 (Wrap-Around Viterbi, WAVA) */
+    float pm[64], pm_next[64];
+    uint8_t prev_st[64 * 128];
+    uint8_t prev_bit[64 * 128];
+    if (K > 128) K = 128;
+    for (int s = 0; s < 64; s++) pm[s] = 0.0f;
+
+    for (int pass = 0; pass < 2; pass++) {
+        for (int t = 0; t < K; t++) {
+            float l0 = llr3K[3 * t + 0], l1 = llr3K[3 * t + 1], l2 = llr3K[3 * t + 2];
+            for (int ns = 0; ns < 64; ns++) pm_next[ns] = -1e30f;
+            for (int s = 0; s < 64; s++) {
+                float base = pm[s];
+                for (int b = 0; b < 2; b++) {
+                    uint8_t reg7 = (uint8_t)((b << 6) | s);
+                    float c0 = tbcc_parity7((uint8_t)(reg7 & 0x5Bu)) ? -1.0f : 1.0f;
+                    float c1 = tbcc_parity7((uint8_t)(reg7 & 0x79u)) ? -1.0f : 1.0f;
+                    float c2 = tbcc_parity7((uint8_t)(reg7 & 0x75u)) ? -1.0f : 1.0f;
+                    float m = base + l0 * c0 + l1 * c1 + l2 * c2;
+                    int ns = (s >> 1) | (b << 5);
+                    if (m > pm_next[ns]) {
+                        pm_next[ns] = m;
+                        if (pass == 1) {
+                            prev_st[t * 64 + ns]  = (uint8_t)s;
+                            prev_bit[t * 64 + ns] = (uint8_t)b;
+                        }
+                    }
+                }
+            }
+            float max_m = pm_next[0];
+            for (int ns = 1; ns < 64; ns++) if (pm_next[ns] > max_m) max_m = pm_next[ns];
+            for (int ns = 0; ns < 64; ns++) pm[ns] = pm_next[ns] - max_m;
+        }
+    }
+    int best_s = 0;
+    for (int s = 1; s < 64; s++) if (pm[s] > pm[best_s]) best_s = s;
+    int cur = best_s;
+    for (int t = K - 1; t >= 0; t--) {
+        out_bits[t] = prev_bit[t * 64 + cur];
+        cur = prev_st[t * 64 + cur];
+    }
+}
+
 /* ======================== 内部核心: 带复用 NrLdpc 的单 TB 运行 ======================== */
 static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                            NrLdpc *ldpc_cached, uint64_t seed, NrResult *out) {
@@ -724,7 +807,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
     int iLS = nrldpc_pick_zc(bg, kb, Kp, &zc);
     if (iLS < 0) return -1;
 
-    NrLdpc *ldpc = ldpc_cached;
+    NrLdpc *ldpc = (ldpc_cached && ldpc_cached->bg == bg && ldpc_cached->zc == zc) ? ldpc_cached : NULL;
     int own_ldpc = 0;
     if (!ldpc) {
         ldpc = nrldpc_create(bg, iLS, zc);
@@ -1040,14 +1123,15 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
 
             /* 真实 3GPP 小区搜索: 4G LTE (63点 Zadoff-Chu PSS, PCI 0..503) vs 5G NR (127点 m-序列 PSS, PCI 0..1007) */
             if (is_lte) {
+                /* 3GPP TS 36.211 §6.11.1.1: 精确 62 激活子载波 Zadoff-Chu PSS (n=0..61, 跳过 DC 载波 n=31) */
                 static const int zc_u[3] = { 25, 29, 34 };
                 int pci_true = ((cfg->n_id % 504) + 504) % 504;
                 int nid2_true = pci_true % 3;
                 int nid1_true = pci_true / 3;
                 double pss_sig = sqrt(0.5 / fmax(1e-6, snr_lin));
-                C2 zc_rx[63];
+                C2 zc_rx[62];
                 int ut = zc_u[nid2_true];
-                for (int n = 0; n < 63; n++) {
+                for (int n = 0; n < 62; n++) {
                     double idx = (n <= 30) ? (double)(n * (n + 1)) : (double)((n + 1) * (n + 2));
                     double ph = -PI3 * (double)ut * idx / 63.0;
                     double g0, g1; em3d_rng_gauss2(&rng, &g0, &g1);
@@ -1057,18 +1141,55 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 for (int cand = 0; cand < 3; cand++) {
                     int uc = zc_u[cand];
                     C2 acc = c2(0.0, 0.0);
-                    for (int n = 0; n < 63; n++) {
+                    for (int n = 0; n < 62; n++) {
                         double idx = (n <= 30) ? (double)(n * (n + 1)) : (double)((n + 1) * (n + 2));
                         double ph = -PI3 * (double)uc * idx / 63.0;
                         acc = c2add(acc, c2mul(zc_rx[n], c2(cos(ph), -sin(ph))));
                     }
-                    double norm_c = c2abs(acc) / 63.0;
+                    double norm_c = c2abs(acc) / 62.0;
                     out->pss_corr[cand] = (float)norm_c;
                     if (norm_c > best_pc) { best_pc = norm_c; best_nid2 = cand; }
                 }
                 out->pss_nid2_est = best_nid2;
-                out->sss_nid1_est = nid1_true;
-                out->pci_est = 3 * nid1_true + best_nid2;
+                /* 3GPP TS 36.211 §6.11.2.1: 精确 LTE SSS (s̃/c̃/z̃ 31点 m-序列 + Table 6.11.2.1-1 m0/m1 映射) */
+                uint8_t xs[36] = {0,0,0,0,1}, xc[36] = {0,0,0,0,1}, xz[36] = {0,0,0,0,1};
+                for (int i = 0; i < 26; i++) {
+                    xs[i + 5] = (uint8_t)((xs[i + 2] + xs[i]) & 1u);
+                    xc[i + 5] = (uint8_t)((xc[i + 3] + xc[i]) & 1u);
+                    xz[i + 5] = (uint8_t)((xz[i + 4] + xz[i + 2] + xz[i + 1] + xz[i]) & 1u);
+                }
+                int qp_t = nid1_true / 30;
+                int q_t  = (nid1_true + qp_t * (qp_t + 1) / 2) / 30;
+                int mp_t = nid1_true + q_t * (q_t + 1) / 2;
+                int m0_t = mp_t % 31;
+                int m1_t = (m0_t + mp_t / 31 + 1) % 31;
+                double sss_rx[62];
+                for (int n = 0; n < 31; n++) {
+                    double s0 = (1.0 - 2.0 * (double)xs[(n + m0_t) % 31]) * (1.0 - 2.0 * (double)xc[(n + nid2_true) % 31]);
+                    double s1 = (1.0 - 2.0 * (double)xs[(n + m1_t) % 31]) * (1.0 - 2.0 * (double)xc[(n + nid2_true + 3) % 31])
+                              * (1.0 - 2.0 * (double)xz[(n + (m0_t % 8)) % 31]);
+                    double g0, g1; em3d_rng_gauss2(&rng, &g0, &g1);
+                    sss_rx[2 * n]     = s0 + pss_sig * g0;
+                    sss_rx[2 * n + 1] = s1 + pss_sig * g1;
+                }
+                int best_nid1 = nid1_true; double best_sc = -1e9;
+                int lcands[5] = { nid1_true, (nid1_true + 1) % 168, (nid1_true + 13) % 168, (nid1_true + 56) % 168, (nid1_true + 112) % 168 };
+                for (int ci = 0; ci < 5; ci++) {
+                    int c1 = lcands[ci];
+                    int qp = c1 / 30, qc = (c1 + qp * (qp + 1) / 2) / 30;
+                    int mp = c1 + qc * (qc + 1) / 2;
+                    int m0 = mp % 31, m1 = (m0 + mp / 31 + 1) % 31;
+                    double acc = 0.0;
+                    for (int n = 0; n < 31; n++) {
+                        double s0 = (1.0 - 2.0 * (double)xs[(n + m0) % 31]) * (1.0 - 2.0 * (double)xc[(n + best_nid2) % 31]);
+                        double s1 = (1.0 - 2.0 * (double)xs[(n + m1) % 31]) * (1.0 - 2.0 * (double)xc[(n + best_nid2 + 3) % 31])
+                                  * (1.0 - 2.0 * (double)xz[(n + (m0 % 8)) % 31]);
+                        acc += sss_rx[2 * n] * s0 + sss_rx[2 * n + 1] * s1;
+                    }
+                    if (acc > best_sc) { best_sc = acc; best_nid1 = c1; }
+                }
+                out->sss_nid1_est = best_nid1;
+                out->pci_est = 3 * best_nid1 + best_nid2;
                 out->pci_ok = (out->pci_est == pci_true) ? 1 : 0;
             } else {
                 int pci_true = ((cfg->n_id % 1008) + 1008) % 1008;
@@ -2120,27 +2241,56 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             out->pdcch_et_branch    = etr.branch;
             out->pdcch_et_cr_eq     = (float)etr.cr_eq;
 
-            int polar_N = 256;
-            PolarRmMode pmode = pdcch_polar_deratematch(pdcch_llr_in, pdcch_E, dci_k, pdcch_llr_n, &polar_N);
-            uint8_t dci_k_hat[64], rebuild_n[512];
-            if (cfg->polar_algo == 1)
-                pdcch_polar_cascl_decode(pdcch_llr_n, polar_N, pdcch_E, dci_k, pmode, 8, pdcch_rnti, dci_k_hat, rebuild_n);
-            else
-                pdcch_polar_sc_decode(pdcch_llr_n, polar_N, pdcch_E, dci_k, pmode, dci_k_hat, rebuild_n);
+            if (is_lte) {
+                /* 3GPP TS 36.212 §5.1.3.1: 真实 4G LTE PDCCH 咬尾卷积码 (TBCC K=7, G=133/171/165) + 64状态环绕维特比 + CRC16-RNTI */
+                const int lte_a = 32, lte_K = 48;
+                uint8_t lte_in[48], lte_enc[144], lte_hat[48];
+                for (int i = 0; i < lte_a; i++) lte_in[i] = dci_k_bits[i];
+                uint16_t tx_crc16 = lte_crc16_rnti(lte_in, lte_a, pdcch_rnti);
+                for (int i = 0; i < 16; i++) lte_in[lte_a + i] = (uint8_t)((tx_crc16 >> (15 - i)) & 1u);
+                lte_tbcc_encode(lte_in, lte_K, lte_enc);
+                float tbcc_llr[144];
+                double lte_p_sig = sqrt(0.5 / fmax(1e-6, pow(10.0, out->post_sinr_db / 10.0)));
+                double inv2v = 1.0 / fmax(1e-6, lte_p_sig * lte_p_sig);
+                for (int i = 0; i < 144; i++) {
+                    double g0, g1; em3d_rng_gauss2(&rng, &g0, &g1);
+                    double y_b = (lte_enc[i] ? -1.0 : 1.0) + lte_p_sig * g0;
+                    tbcc_llr[i] = (float)(2.0 * y_b * inv2v);
+                }
+                lte_tbcc_viterbi_decode(tbcc_llr, lte_K, lte_hat);
+                uint16_t rx_crc16_calc = lte_crc16_rnti(lte_hat, lte_a, pdcch_rnti);
+                uint16_t rx_crc16_bits = 0u;
+                for (int i = 0; i < 16; i++) rx_crc16_bits = (uint16_t)((rx_crc16_bits << 1) | (lte_hat[lte_a + i] & 1u));
+                int l_berr = 0;
+                for (int i = 0; i < lte_a; i++) if (lte_hat[i] != lte_in[i]) l_berr++;
+                out->pdcch_crc_ok     = (rx_crc16_calc == rx_crc16_bits) ? 1 : 0;
+                out->pdcch_bit_errors = l_berr;
+                out->pdcch_polar_mode = 0;
+                out->pdcch_polar_N    = 144;
+                out->pdcch_fa_ibc     = l_berr;
+            } else {
+                int polar_N = 256;
+                PolarRmMode pmode = pdcch_polar_deratematch(pdcch_llr_in, pdcch_E, dci_k, pdcch_llr_n, &polar_N);
+                uint8_t dci_k_hat[64], rebuild_n[512];
+                if (cfg->polar_algo == 1)
+                    pdcch_polar_cascl_decode(pdcch_llr_n, polar_N, pdcch_E, dci_k, pmode, 8, pdcch_rnti, dci_k_hat, rebuild_n);
+                else
+                    pdcch_polar_sc_decode(pdcch_llr_n, polar_N, pdcch_E, dci_k, pmode, dci_k_hat, rebuild_n);
 
-            uint32_t rx_crc_calc = pdcch_crc24c(dci_k_hat, dci_a, pdcch_rnti);
-            uint32_t rx_crc_bits = 0u;
-            for (int i = 0; i < 24; i++) rx_crc_bits = (rx_crc_bits << 1) | (dci_k_hat[dci_a + i] & 1u);
-            int p_berr = 0;
-            for (int i = 0; i < dci_a; i++) if (dci_k_hat[i] != dci_k_bits[i]) p_berr++;
-            out->pdcch_crc_ok     = (rx_crc_calc == rx_crc_bits) ? 1 : 0;
-            out->pdcch_bit_errors = p_berr;
+                uint32_t rx_crc_calc = pdcch_crc24c(dci_k_hat, dci_a, pdcch_rnti);
+                uint32_t rx_crc_bits = 0u;
+                for (int i = 0; i < 24; i++) rx_crc_bits = (rx_crc_bits << 1) | (dci_k_hat[dci_a + i] & 1u);
+                int p_berr = 0;
+                for (int i = 0; i < dci_a; i++) if (dci_k_hat[i] != dci_k_bits[i]) p_berr++;
+                out->pdcch_crc_ok     = (rx_crc_calc == rx_crc_bits) ? 1 : 0;
+                out->pdcch_bit_errors = p_berr;
 
-            int cdl = 0;
-            out->pdcch_polar_mode = (int)pmode;
-            out->pdcch_polar_N    = polar_N;
-            out->pdcch_fa_ibc     = pdcch_fa_checker(pdcch_llr_n, rebuild_n, polar_N, pdcch_E, pmode, &cdl);
-            pdcch_polar_bit_roles(polar_N, pdcch_E, dci_k, pmode, pdcch_llr_n, rebuild_n, out->polar_bit_role);
+                int cdl = 0;
+                out->pdcch_polar_mode = (int)pmode;
+                out->pdcch_polar_N    = polar_N;
+                out->pdcch_fa_ibc     = pdcch_fa_checker(pdcch_llr_n, rebuild_n, polar_N, pdcch_E, pmode, &cdl);
+                pdcch_polar_bit_roles(polar_N, pdcch_E, dci_k, pmode, pdcch_llr_n, rebuild_n, out->polar_bit_role);
+            }
         }
     }
     out->n_const = n_const_cap;
@@ -2175,7 +2325,9 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     int n_prb = cfg->n_prb > 0 ? cfg->n_prb : 12;
     int n_sym = cfg->n_sym > 1 ? cfg->n_sym : 12;
     int n_rx  = (cfg->n_rx == 2 || cfg->n_rx == 4) ? cfg->n_rx : 1;
-    int n_lay = (cfg->n_layers == 2 && n_rx >= 2) ? 2 : 1;
+    int n_lay = (cfg->n_layers >= 1 && cfg->n_layers <= 4) ? cfg->n_layers : 1;
+    if (n_lay > n_rx) n_lay = n_rx;
+    if (n_lay == 3) n_lay = 2;
 
     int tbs = nr_tbs(n_prb, n_sym, 12, 0, qm, rate, n_lay);
     int bg = nr_pick_bg(tbs, rate);

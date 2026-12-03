@@ -540,28 +540,28 @@ static const TeachInsight g_teach_insights[10] = {
       "5G NR 接收机中，为什么双符号 DM-RS（l0=2 与 l1=11）的细 CFO 估计比 CP 粗估计精确得多？",
       { "A. 双 DM-RS 间隔 9 个符号，相位累积时间长、抗噪增益高", "B. CP 长度比 DM-RS 更短", "C. DM-RS 不受多径影响" }, 0,
       "CFO 引起的相位旋转 Δφ = 2π·Δf·Δt，双 DM-RS 间隔 9 个符号（远大于单符号 FFT 时长），同样的相位测量噪声除以更大的 Δt，频率估计方差显著降低。" },
-    { "LS 估计像用粗糙渔网直接捞信号（连噪声一起捞）；LMMSE 像先知道水流规律（时延扩展与 SNR），只留下平滑的真实信道波形。",
-      "芯片实坑：在 2 层 FD-CDM2 中相邻两个导频解扩后值相同，若直接按步长 1 做二阶差分估噪，会把噪声方差低估 3 倍（-4.8 dB）！",
+    { "RAWCE 解扰像拿标准密码本还原导频色卡；FD-CDM2/CDM4 像用 [+1,+1]/[+1,-1]（或 4阶 Walsh 码）让多路天线叠在同一组 RE 上，收端靠加减蝶形瞬间拆分且单端口功率翻倍！",
+      "芯片实坑：在 2 层 FD-CDM2（或 4 层 FD-CDM4）中同组导频解扩后值相同，若直接按步长 1 做二阶差分估噪，会把噪声方差低估 3~4 倍！必须按 CDM 步长采样并乘 n_lay 补偿。",
+      "5G NR 中，4×4 MIMO 使用 FD-CDM4 Walsh-Hadamard 码分正交导频分离 4 个端口的核心前提是？",
+      { "A. 连续 4 个导频子载波上的信道近似平坦（需先完成粗 STO 去旋转）", "B. 必须关闭 CP 循环前缀", "C. 只能用于 QPSK" }, 0,
+      "FD-CDM2/CDM4 依靠相邻 2 或 4 个导频上信道响应近似相等来让正交码相互抵消；若存在未补偿的大 STO 相位斜坡，正交性被破坏会产生严重层间导频泄漏。" },
+    { "LS 估计像用粗糙渔网直接捞信号（连噪声一起捞）；2D Wiener/LMMSE 像懂多径与多普勒规律的专家，结合信道相关矩阵和噪声大小平滑还原真实时频信道面。",
+      "芯片实坑：LMMSE 权重依赖信道延迟扩展 τ_rms 与 SNR；若严重低估 τ_rms（滤波器过窄），高速大时延多径边缘会出现不可逆的估计失真平台。",
       "在多径时延扩展较大的 TDL-C (300ns) 信道下，哪种信道估计算法的 NMSE 精度最高？",
       { "A. LS + 线性插值", "B. 频域 Wiener / LMMSE 估计", "C. 最近邻外推" }, 1,
       "LMMSE 利用信道频域自相关矩阵 R_hp 和噪声方差 σ² 构造最优线性滤波器，在多径频率选择性衰落与噪声抑制之间取得均方误差最小。" },
-    { "MRC 像只看各自麦克风音量相加；IRC 像降噪耳机，先测出干扰源来自哪个方向（R_nn 非对角元），再精准对准干扰方向挖出一个零陷！",
+    { "MRC 像只看各自麦克风音量相加；IRC 像降噪耳机，先测出干扰源来自哪个方向（R_nn 非对角元），再精准对准干扰方向挖出一个零陷！4 收天线拥有 3 个自由度可同时压制多路干扰。",
       "芯片实坑：Cholesky 白化 L·L^H = R_nn 在低噪或病态矩阵下容易开方出负数，必须加微小对角加载（如 1+2^-8）保护定点数稳定性。",
       "当同频邻区干扰具有很强的空间相关性（高 INR）时，IRC 相比 MRC 的核心优势来自哪里？",
       { "A. 利用 R_nn 非对角元进行空间白化，在干扰来波方向形成零陷", "B. 提高发射端功率", "C. 降低 LDPC 迭代次数" }, 0,
       "MRC 假设各天线噪声独立（丢弃 R_nn 非对角元），无法抑制空间有色干扰；IRC 通过 L^-1 白化把有色干扰压平，实现最优最大 SINR 合并。" },
-    { "ZF 像强行把两根缠在一起的耳机线硬扯开（容易扯断放大噪声）；MMSE 会权衡轻重；RML 球形树搜索则把所有可能的发送组合拿出来精准比对。",
-      "芯片实坑：线性 MMSE 均衡输出 s_MMSE 存在收缩偏置 α_i = 1 - ||r_i^-1||²，直接送硬判或解调必须先除以 α_i 去偏，否则 64/256QAM 边缘点会全错！",
-      "在强相关（高条件数）2×2 MIMO 16QAM 信道下，三种检测器的误码率从低到高排序是？",
+    { "ZF 像强行把缠在一起的耳机线硬扯开（容易扯断放大噪声）；MMSE 会权衡轻重；MMSE-SIC 先拆最清晰的一流擦掉再拆下一流；RML 球形树搜索则精准比对候选星座组合。",
+      "芯片实坑：线性 MMSE 均衡输出 s_MMSE 存在收缩偏置 α_i = 1 - ||r_i^-1||²，直接送解调必须先除以 α_i 去偏，否则 64/256QAM 边缘点会大面积误判！",
+      "在强相关（高条件数）MIMO 16QAM 信道下，三种检测器的误码率从低到高排序是？",
       { "A. ZF < MMSE < RML", "B. RML < MMSE < ZF", "C. MMSE < ZF < RML" }, 1,
       "ZF 完全忽略噪声在病态矩阵下严重放大噪声；MMSE 引入正则化缓解噪声放大；RML 树搜索逼近最大似然 MLD，在强相关 MIMO 下获得最高分集增益。" },
-    { "硬判决像只说“是/否”的目击证人；LLR 软信息像同时说出“我 95% 确定是 0，但也有 5% 可能是 1”，让后面的 LDPC 译码器知道该信任谁。",
-      "芯片实坑：定点 S(8,3) 量化范围 [-16, +15.875]，若 LLR 漏除 2·σ² 或缩放过大导致大面积削顶饱和，会让 LDPC 译码器丧失软信息区分度。",
-      "对于标准 3GPP Gray-QAM，单个比特的 Max-Log-MAP LLR 与该轴噪声方差 σ_axis² 的关系是？",
-      { "A. LLR 与 σ_axis² 成正比", "B. LLR = (d1² - d0²) / (2·σ_axis²)，与噪声方差成反比", "C. LLR 与噪声方差无关" }, 1,
-      "噪声方差越小（SNR 越高），欧氏距离差对应的对数似然比越大，表示该比特的可靠度越高；漏除因子 2 会导致 LLR 虚高一倍。" },
-    { "LDPC 译码像一场圆桌会议：变量节点（比特）和校验节点（方程）反复交换置信度，只要还有方程不满足，大家就互相修正直到全部达成一致。",
-      "芯片实坑：5G NR LDPC 前 2·Zc 个系统位在发送端被强制打孔（接收 LLR=0），靠高连接度校验节点在头 2~3 次迭代中自动救活。",
+    { "折叠 LLR 软信息像同时给出“0/1 倾向与把握度”；LDPC 译码像一场圆桌核账：变量节点（比特）和校验节点（方程）反复交换置信度直到所有校验方程同时满足。",
+      "芯片实坑：定点 S(8,3) 量化若漏除 2·σ² 会让 LLR 虚高削顶；5G NR LDPC 前 2·Zc 个系统位在发端被强制打孔（收端填 0），靠高连接度校验节点自动救活。",
       "5G NR 硬件译码器广泛采用分层 Offset Min-Sum (OMS) 替代精确 SPA，其核心原因是？",
       { "A. 用比较器+减法替代昂贵的双曲正切 tanh/atanh 查表，且分层更新收敛快约 2 倍", "B. OMS 理论纠错能力超过 SPA", "C. OMS 不需要校验矩阵 H" }, 0,
       "精确 SPA 需要大量非线性的 tanh/atanh 运算，硬件面积功耗极高；OMS 用 min1/min2 和偏移修正 β 即可逼近 SPA 性能（差距 <0.1 dB），且分层调度迭代次数减半。" },
@@ -678,8 +678,8 @@ static void draw_beginner_classroom_view() {
     {
         bool is_lte_mode = (g_nrcfg.rat_mode == 1);
         ImGui::TextColored(is_lte_mode ? ImVec4(0.98f, 0.78f, 0.30f, 1.0f) : ImVec4(0.45f, 0.95f, 0.65f, 1.0f),
-                           is_lte_mode ? "【4G LTE 专属网格 · 60FPS 算法动画 · 互动沙盒】"
-                                       : "【5G NR 资源网格 · 60FPS 算法动画 · 互动沙盒】");
+                           "【%s · %d×%d MIMO · 资源网格与 60FPS 动画】",
+                           is_lte_mode ? "4G LTE" : "5G NR", g_nrcfg.n_rx, g_nrcfg.n_layers);
         ImGui::SameLine();
         if (ImGui::SmallButton(g_pi_anim_play ? "⏸ 暂停动画" : "▶ 播放动画")) g_pi_anim_play = !g_pi_anim_play;
         ImGui::SameLine();
@@ -756,10 +756,17 @@ static void draw_beginner_classroom_view() {
             ImGui::Columns(1);
             draw_sandbox_q7_mimo(ImGui::GetContentRegionAvail().x, std::max(S(260.0f), ImGui::GetContentRegionAvail().y - S(6.0f)), mimo_c);
         } else if (g_quest_idx == 7) {
-            const char *lalgs[4] = { "SPA (精确和积 tanh)", "MSA (标准最小和)", "NMS (归一化最小和 α=0.75)", "OMS (偏置最小和 β=0.5)" };
-            if (ImGui::Combo("经典LDPC算法##la", &g_sb_ldpc_alg, lalgs, 4)) {
-                g_nrcfg.ldpc_offset = (g_sb_ldpc_alg == 1) ? 0.0f : 0.5f;
-                start_nr();
+            if (!is_lte_mode) {
+                const char *lalgs[4] = { "SPA (精确和积 tanh)", "MSA (标准最小和)", "NMS (归一化最小和 α=0.75)", "OMS (偏置最小和 β=0.5)" };
+                if (ImGui::Combo("经典LDPC算法##la", &g_sb_ldpc_alg, lalgs, 4)) {
+                    static const int lmap[4] = { 3, 2, 1, 0 }; /* SPA=3, MSA=2, NMS=1, OMS=0 */
+                    g_nrcfg.ldpc_algo = lmap[g_sb_ldpc_alg & 3];
+                    g_nrcfg.ldpc_q_bits = 0; /* 切换浮点对比 SPA/MSA/NMS/OMS 真实差异 */
+                    g_nrcfg.ldpc_offset = (g_sb_ldpc_alg == 1) ? 0.0f : 0.5f;
+                    start_nr();
+                }
+            } else {
+                ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.30f, 1.0f), "● 4G LTE 模式: 1/3 码率双 RSC Turbo 译码 + QPP 交织 (下方沙盒实时演示 LLR 软输入)");
             }
             ImGui::SliderFloat("接收点 Re(r)", &g_sb_pt_x, -1.30f, 1.30f, "%+.2f");
             ImGui::SliderFloat("噪声标准差 σ_axis", &g_sb_sigma, 0.08f, 0.60f, "%.2f");
@@ -775,17 +782,28 @@ static void draw_beginner_classroom_view() {
             if (ImGui::RadioButton("HARQ-CC (追赶合并)", &hm, NR_HARQ_CC) | (ImGui::SameLine(), ImGui::RadioButton("HARQ-IR (增量冗余)", &hm, NR_HARQ_IR))) {
                 g_nrcfg.harq_mode = hm; start_nr();
             }
-            const char *palgs[2] = { "SC (连续消除译码)", "CA-SCL (CRC辅助列表译码 L=8)" };
-            ImGui::Combo("经典Polar算法##pa", &g_sb_polar_alg, palgs, 2);
-            ImGui::SliderFloat("Polar 输入 L0", &g_sb_pol_l0, -6.0f, 6.0f, "%+.2f");
-            ImGui::SliderFloat("Polar 输入 L1", &g_sb_pol_l1, -6.0f, 6.0f, "%+.2f");
-            ImGui::RadioButton("u0 = 0", &g_sb_pol_u0, 0); ImGui::SameLine(); ImGui::RadioButton("u0 = 1", &g_sb_pol_u0, 1);
-            draw_sandbox_q9_polar(ImGui::GetContentRegionAvail().x, std::max(S(220.0f), ImGui::GetContentRegionAvail().y - S(6.0f)));
+            if (!is_lte_mode) {
+                const char *palgs[2] = { "SC (连续消除译码)", "CA-SCL (CRC辅助列表译码 L=8)" };
+                if (ImGui::Combo("经典Polar算法##pa", &g_sb_polar_alg, palgs, 2)) {
+                    g_nrcfg.polar_algo = g_sb_polar_alg;
+                    start_nr();
+                }
+                ImGui::SliderFloat("Polar 输入 L0", &g_sb_pol_l0, -6.0f, 6.0f, "%+.2f");
+                ImGui::SliderFloat("Polar 输入 L1", &g_sb_pol_l1, -6.0f, 6.0f, "%+.2f");
+                ImGui::RadioButton("u0 = 0", &g_sb_pol_u0, 0); ImGui::SameLine(); ImGui::RadioButton("u0 = 1", &g_sb_pol_u0, 1);
+                draw_sandbox_q9_polar(ImGui::GetContentRegionAvail().x, std::max(S(220.0f), ImGui::GetContentRegionAvail().y - S(6.0f)));
+            } else {
+                ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.30f, 1.0f),
+                    "● 真实 LTE PDCCH (TS 36.212 §5.1.3.1): TBCC K=7 (64状态环绕维特比) + CRC16-RNTI");
+                ImGui::TextColored(g_nr.pdcch_crc_ok ? ImVec4(0.32f, 0.96f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
+                    "   实测 DCI 译码结果: CRC16-RNTI %s | 误比特=%d | 码长=144 bit (3×48)",
+                    g_nr.pdcch_crc_ok ? "通过 ✓" : "失败 ✗", g_nr.pdcch_bit_errors);
+            }
         } else {
             ImGui::SliderFloat("天线间信道相位差 φ (°)", &g_sb_pmi_phi, -180.0f, 180.0f, "%+.0f°");
             ImGui::SliderFloat("链路 SNR (dB)", &g_sb_pmi_snr, 0.0f, 24.0f, "%.1f dB");
             bool pe = g_nrcfg.pmi_precoding_en != 0;
-            if (ImGui::Checkbox("全链路开启 Type I PMI 闭环预编码", &pe)) { g_nrcfg.pmi_precoding_en = pe ? 1 : 0; start_nr(); }
+            if (ImGui::Checkbox(is_lte_mode ? "全链路开启 LTE TM4 码本闭环预编码" : "全链路开启 Type I PMI 闭环预编码", &pe)) { g_nrcfg.pmi_precoding_en = pe ? 1 : 0; start_nr(); }
             draw_sandbox_q10_pmi(ImGui::GetContentRegionAvail().x, std::max(S(220.0f), ImGui::GetContentRegionAvail().y - S(6.0f)), q10_caps, &q10_best);
         }
     }
@@ -857,7 +875,223 @@ static void draw_beginner_classroom_view() {
         char nb[280], tk[220];
         char a00[28], a01[28], a10[28], a11[28], b00[28], b01[28], b10[28], b11[28];
 
-        if (g_quest_idx == 0) {
+        /* 【4-Rx / 4×4 MIMO 实时同步提示条】切换 4×2 或 4×4 时立即更新维度与算法说明 */
+        if (g_nrcfg.n_rx >= 4 && (g_quest_idx == 3 || g_quest_idx == 5 || g_quest_idx == 6 || g_quest_idx == 9)) {
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.20f, 0.28f, 0.94f));
+            ImGui::BeginChild("##Mimo4RxBanner", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+            if (g_quest_idx == 3)
+                ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f),
+                    is_lte_r ? "⚡ 当前为 %d×%d 4收模式: LTE 4Tx 在 l=1,8 追加 Port 2/3 CRS，频分+DTX正交分离全部 4 端口。"
+                             : "⚡ 当前为 %d×%d 4收模式: 5G NR 启用 4点 Walsh-Hadamard FD-CDM4 正交解扩 (W0..W3)，4 路导频功率+6dB！",
+                    g_nrcfg.n_rx, g_nrcfg.n_layers);
+            else if (g_quest_idx == 5)
+                ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f),
+                    "⚡ 当前为 %d×%d 4收模式: 空间协方差矩阵升维至 R_nn ∈ C^{4×4}，4×4 Cholesky L^-1 拥有 3 个空间自由度，可同时零陷最多 3 路定向干扰！",
+                    g_nrcfg.n_rx, g_nrcfg.n_layers);
+            else if (g_quest_idx == 6)
+                ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f),
+                    g_nrcfg.n_layers == 4
+                    ? "⚡ 当前为 4×4 MIMO (4收4流): 白化信道 H_w ∈ C^{4×4}，采用 4×4 增广 QRD / MMSE / SIC / RML 并行解调 4 个独立数据流（峰值速率翻倍）。"
+                    : "⚡ 当前为 4×2 MIMO (4收2流): 4 根接收天线解调 2 路数据流 (H_w ∈ C^{4×2})，具备 2 阶额外接收分集与极强抗干扰余量！");
+            else
+                ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f),
+                    "⚡ 当前为 %d×%d 4收模式: 信道奇异值展开为 σ1 ≥ σ2 ≥ σ3 ≥ σ4，支持最高 Rank-%d RI 反馈与 4Tx 16 阶码本。",
+                    g_nrcfg.n_rx, g_nrcfg.n_layers, g_nrcfg.n_layers);
+            ImGui::EndChild();
+            ImGui::PopStyleColor();
+        }
+
+        /* 【4G LTE 专属步进数学推导】本质不同的关卡 (Q1/Q3/Q4/Q5/Q7/Q8/Q9/Q10) 使用真实 TS 36.211/36.212/36.213 推导，Q2/Q6 复用物理与白化推导 */
+        bool handled_lte_deriv = false;
+        if (is_lte_r) {
+            char lb1[180], lb2[180], lb3[180], lb4[180];
+            if (g_quest_idx == 0) {
+                handled_lte_deriv = true;
+                snprintf(lb3, sizeof(lb3), "R=%.2f,\\quad \\text{当前实测吞吐}=%.1f\\,\\text{Mbps}", g_nr.code_rate, g_nr.throughput_mbps);
+                snprintf(lb4, sizeof(lb4), "B=%d\\,\\text{bit}\\Rightarrow \\text{SQNR}_{max}\\approx %.1f\\,\\text{dB}", g_sb_adc_b, 6.02f * g_sb_adc_b + 1.76f);
+                if (st >= 1) draw_deriv_step_card(1, "LTE Type-1 10ms 无线帧与固定 15 kHz 参数集 (TS 36.211 §4.1)",
+                    "4G LTE FDD 将 10 ms 无线帧均分为 10 个 1 ms 子帧（TTI），每个子帧含 2 个 0.5 ms 时隙共 14 个 Normal CP OFDM 符号，子载波间隔固定 Δf = 15 kHz。",
+                    "T_{frame} = 10\\,ms = 10\\times T_{subframe},\\quad \\Delta f = 15\\,kHz,\\quad T_u = 66.67\\,\\mu s",
+                    "N_{CP,0}=160\\,(5.21\\,\\mu s),\\quad N_{CP,1..6}=144\\,(4.69\\,\\mu s)",
+                    "4.69 μs Normal CP 可无 ISI 吸收高达 1.4 km 路程差的多径（覆盖 EPA/EVA/ETU 全部宏蜂窝模型）。");
+                if (st >= 2) draw_deriv_step_card(2, "1/3 码率 8 状态双 RSC Turbo 编码 (TS 36.212 §5.1.3.2)",
+                    "发端将传输块附着 CRC24A 并按最大 6144 bit 切分为码块，送入两个并行级联的 8 状态递归系统卷积编码器 (RSC)，输出系统位 d^(0) 与两路校验位 d^(1), d^(2)。",
+                    "G(D) = \\left[1,\\; \\frac{g_1(D)}{g_0(D)}\\right],\\quad g_0(D)=1+D^2+D^3\\,(13_8),\\; g_1(D)=1+D+D^3\\,(15_8)",
+                    "R_{mother} = 1/3,\\quad K_{max} = 6144\\,\\text{bit}",
+                    "每个 RSC 尾部自动补 3 个归零尾比特（共 12 个编码尾比特），保证初始与终止状态均回到全 0。");
+                if (st >= 3) draw_deriv_step_card(3, "32 列子块交织与虚拟环形缓冲速率匹配 (TS 36.212 §5.1.4.1)",
+                    "三路比特分别写入 32 列矩阵并按固定列置换表打散，再以“系统位在前、P1/P2 交替在后”拼入虚拟环形缓冲，按 RV0/RV2/RV3/RV1 起始地址 k_0 读出适配 PDSCH 容量。",
+                    "k_0 = R_{sub}\\cdot\\left(2\\left\\lceil\\frac{N_{cb}}{8 R_{sub}}\\right\\rceil rv_{idx} + 2\\right),\\quad rv_{idx}\\in\\{0,2,3,1\\}",
+                    lb3, "与 5G NR LDPC 强打孔前 2Zc 不同，LTE Turbo RV0 直接从系统位起始处读出，保证初传极佳自译码能力。");
+                if (st >= 4) draw_deriv_step_card(4, "Gray-QAM 调制与固定 15 kHz IFFT/ADC 量化",
+                    "速率匹配后的比特经 31 阶 Gold 序列加扰并映射为 QPSK/16QAM/64QAM/256QAM，经 IFFT 变换为时域 OFDM 符号并加 Normal CP 发送。",
+                    "\\text{SQNR}_{dB} \\approx 6.02\\,B + 1.76 - \\text{PAPR}_{dB}",
+                    lb4, "高阶 64/256QAM 对 ADC 动态范围和功放回退极其敏感，必须做好 AGC 电平控制。");
+            } else if (g_quest_idx == 2) {
+                handled_lte_deriv = true;
+                snprintf(lb1, sizeof(lb1), "u=%d\\,(N_{ID}^{(2)}=%d):\\; \\rho=[%.2f,\\,%.2f,\\,%.2f]",
+                         g_nr.pss_nid2_est==0?25:(g_nr.pss_nid2_est==1?29:34), g_nr.pss_nid2_est, g_nr.pss_corr[0], g_nr.pss_corr[1], g_nr.pss_corr[2]);
+                snprintf(lb2, sizeof(lb2), "N_{ID}^{(1)}=%d,\\; N_{ID}^{(2)}=%d \\Rightarrow \\text{PCI}=3\\times%d+%d=%d",
+                         g_nr.sss_nid1_est, g_nr.pss_nid2_est, g_nr.sss_nid1_est, g_nr.pss_nid2_est, g_nr.pci_est);
+                snprintf(lb3, sizeof(lb3), "\\text{STO}_{coarse}=%+.1f\\,\\text{samp},\\quad \\text{CFO}_{coarse}=%+.1f\\,\\text{Hz}",
+                         g_nr.sto_coarse_samp, g_nr.cfo_coarse_hz);
+                snprintf(lb4, sizeof(lb4), "\\text{STO}_{res}=%+.2f\\,\\text{samp},\\quad f_d=%.1f\\,\\text{Hz}",
+                         g_nr.sto_res_samp, g_nr.doppler_hz);
+                if (st >= 1) draw_deriv_step_card(1, "62 子载波 Zadoff-Chu 主同步信号 PSS (TS 36.211 §6.11.1.1)",
+                    "LTE PSS 位于 SF0/SF5 时隙 0 的最后一个符号 (l=6) 中心 6 PRB，跳过 DC 直流子载波共占 62 个激活子载波，使用 3 个互质根 u∈{25, 29, 34}。",
+                    "d_u(n) = e^{-j\\frac{\\pi u n(n+1)}{63}}\\; (n\\le 30),\\quad e^{-j\\frac{\\pi u (n+1)(n+2)}{63}}\\; (31\\le n\\le 61)",
+                    lb1, "ZC 序列具备 CAZAC 恒包络零自相关特性；但大频偏下会产生定时-频偏耦合伪峰，因此 5G NR 改用 127 点 m-序列。");
+                if (st >= 2) draw_deriv_step_card(2, "双 31 点 m-序列辅同步信号 SSS 与 504 PCI (TS 36.211 §6.11.2.1)",
+                    "LTE SSS 紧挨 PSS 位于 l=5，由 s̃(i)、c̃(i)、z̃(i) 三条 31 阶 m-序列交织加扰构成，唯一编码 N_ID^(1) ∈ [0, 167] 并区分 SF0 与 SF5 半帧边界。",
+                    "d(2n)=s_0^{(m_0)}(n)c_0(n),\\quad d(2n+1)=s_1^{(m_1)}(n)c_1(n)z_1^{(m_0)}(n),\\quad N_{ID}^{cell}=3N_{ID}^{(1)}+N_{ID}^{(2)}",
+                    lb2, "FDD 下 SSS(l=5) 与 PSS(l=6) 相邻，接收机可直接复用 PSS 信道估计对 SSS 做相干解调！");
+                if (st >= 3) draw_deriv_step_card(3, "van de Beek Normal CP 盲粗同步 (4.69 μs 保护间隔)",
+                    "利用 Normal CP 144 样点与符号尾部的精确相关性，同时盲估粗定时偏移 STO 与小数倍频偏 FFO。",
+                    "\\hat{\\theta}_{ML}=\\arg\\max_d(|\\gamma(d)|-\\rho\\Phi(d)),\\quad \\widehat{\\Delta f}_{FFO}=-\\frac{\\Delta f}{2\\pi}\\angle\\gamma(\\hat{\\theta})",
+                    lb3, "CP 相关峰同时锁定符号边界与 ±7.5 kHz 内的小数倍频偏。");
+                if (st >= 4) draw_deriv_step_card(4, "基于 4 符号 CRS (l=0,4,7,11) 的细 CFO/STO 闭环跟踪",
+                    "LTE 全带常开 CRS 在 1 ms 内出现 4 次，接收机通过跨符号 CRS 共轭相关持续跟踪高速多普勒频偏与时钟漂移。",
+                    "\\widehat{\\Delta f}_{fine}=\\frac{1}{2\\pi\\Delta t_{CRS}}\\angle\\!\\left(\\sum_p H_{l=11}(p)H^*_{l=0}(p)\\right)",
+                    lb4, "4 符号常开 CRS 让 LTE 细同步极易实现，但代价是基站空闲时无法深度休眠节能。");
+            } else if (g_quest_idx == 3) {
+                handled_lte_deriv = true;
+                int vsh = g_nr.pci_est % 6;
+                snprintf(lb1, sizeof(lb1), "N_{ID}^{cell}=%d,\\quad N_{CP}=1\\,(\\text{Normal CP})", g_nr.pci_est);
+                snprintf(lb2, sizeof(lb2), "v_{shift} = %d \\bmod 6 = %d \\Rightarrow k = 6m + (v + %d)\\bmod 6", g_nr.pci_est, vsh, vsh);
+                snprintf(lb3, sizeof(lb3), "\\text{Array}=%d\\times%d,\\quad \\text{CRS Overhead}=%s", g_nrcfg.n_rx, g_nrcfg.n_layers, g_nrcfg.n_layers>=4 ? "14.3\\%" : "9.5\\%");
+                snprintf(lb4, sizeof(lb4), "\\text{CE NMSE} = %.2f\\,\\text{dB}", g_nr.ce_mse_db);
+                if (st >= 1) draw_deriv_step_card(1, "LTE CRS 伪随机序列初始化 c_init (TS 36.211 §6.10.1.1)",
+                    "每个 OFDM 符号 l 上的 CRS 由 31 阶 Gold 序列按时隙号 n_s、符号号 l、小区 PCI 和 CP 类型生成 QPSK 参考符号。",
+                    "c_{init} = 2^{10}(7(n_s+1)+l+1)(2N_{ID}^{cell}+1) + 2N_{ID}^{cell} + N_{CP}",
+                    lb1, "与 5G NR DM-RS 按用户/时隙动态触发不同，LTE CRS 绑定小区 PCI 且全带宽全子帧常开。");
+                if (st >= 2) draw_deriv_step_card(2, "频移 v_shift = PCI mod 6 与菱形时频网格 (TS 36.211 §6.10.1.2)",
+                    "为了避免相邻小区 CRS 发生同频碰撞，协议将各小区 CRS 沿频域平移 v_shift = N_ID^cell mod 6 个子载波，并在 l=0,4,7,11 交错 3 SC 构成菱形网格。",
+                    "k = 6m + (v + v_{shift})\\bmod 6,\\quad v_{shift} = N_{ID}^{cell}\\bmod 6",
+                    lb2, "频移使最多 6 个相邻小区的 CRS 相互错开，但邻区仍可能碰撞服务小区 PDSCH 数据 RE。");
+                if (st >= 3) draw_deriv_step_card(3, "FDM + DTX 静默打孔实现多端口正交（无 CDM2 蝶形解扩）",
+                    "当 Port 0 在某 RE 发射 CRS 时，Port 1/2/3 必须在该 RE 上静默不发信号（DTX）；4×4 MIMO 在 l=1,8 追加 Port 2/3 CRS。",
+                    "r_{p}(k,l)=0\\;\\text{whenever}\\;(k,l)\\in\\Omega_{CRS}^{(q)},\\; q\\neq p",
+                    lb3, "FDM+DTX 无需跨子载波 CDM 正交假设，对大 STO 更鲁棒，但 4Tx CRS 开销高达 14.3%%。");
+                if (st >= 4) draw_deriv_step_card(4, "LS 导频原始信道提取与频域 DFT 去噪",
+                    "接收端直接在各端口专属 CRS RE 上乘以本地 Gold 共轭序列 r*(k,l) 得到原始估计 H_raw，再经时延域加窗去除带外白噪。",
+                    "\\hat{H}_{raw,p}(k,l) = y(k,l)\\cdot r^*_{l,n_s}(m)",
+                    lb4, "提取出的 4 符号 CRS 网格将直接送入下一关进行双级 2D 菱形插值。");
+            } else if (g_quest_idx == 4) {
+                handled_lte_deriv = true;
+                snprintf(lb2, sizeof(lb2), "\\text{CE NMSE} = %.2f\\,\\text{dB}", g_nr.ce_mse_db);
+                snprintf(lb3, sizeof(lb3), "f_d = %.1f\\,\\text{Hz},\\quad l_{CRS}\\in\\{0,4,7,11\\}", g_nr.doppler_hz);
+                snprintf(lb4, sizeof(lb4), "\\text{Array} = %d\\times%d\\,\\text{MIMO}", g_nrcfg.n_rx, g_nrcfg.n_layers);
+                if (st >= 1) draw_deriv_step_card(1, "Comb-6 频域采样与 4 符号交错菱形等效密度",
+                    "单符号上 CRS 每 6 个子载波出现 1 次（90 kHz 间隔），l=0 与 l=4 错开 3 个子载波，低速下等效为每 3 SC (45 kHz) 的菱形网格。",
+                    "\\Delta f_{pil,1sym}=6\\Delta f=90\\,kHz,\\quad \\Delta f_{pil,diamond}=3\\Delta f=45\\,kHz",
+                    "\\tau_{max,nyq}=\\frac{1}{2\\Delta f_{pil,diamond}} \\approx 11.1\\,\\mu s > 4.69\\,\\mu s",
+                    "菱形交错采样使 LTE 在远超 Normal CP 的超大时延扩展下依然不会发生频域混叠！");
+                if (st >= 2) draw_deriv_step_card(2, "第 1 级：频域 LMMSE / Wiener 滤波去噪",
+                    "利用频域自相关矩阵 R_hp 与噪声方差 σ² 构造最优线性滤波器，把稀疏 CRS 导频插值到全部 12N_RB 个子载波并抑制高斯噪声。",
+                    "\\mathbf{w}_f = \\mathbf{r}_{kp}^H(\\mathbf{R}_{pp} + \\sigma^2 \\mathbf{I})^{-1}",
+                    lb2, "相比简单线性插值，频域 Wiener 滤波可在中等 SNR 下降低 4~6 dB 信道估计误差。");
+                if (st >= 3) draw_deriv_step_card(3, "第 2 级：时域 4 符号 CRS (l=0,4,7,11) Jakes-Wiener 内插",
+                    "结合最大多普勒频移 f_d 对应的零阶贝塞尔自相关 J_0(2πf_d Δt)，对 l=0,4,7,11 四列 CRS 做最优加权内插得到其余 10 个数据符号的信道。",
+                    "R_t(\\Delta l) = J_0(2\\pi f_d \\cdot \\Delta l \\cdot T_{sym}),\\quad l_{CRS}\\in\\{0,4,7,11\\}",
+                    lb3, "密集的 4 列 CRS 使 LTE 天然具备极强的高铁 350 km/h 快衰落跟踪能力。");
+                if (st >= 4) draw_deriv_step_card(4, "4Tx 场景下 Port 2/3 (l=1,8) 时域密度减半补偿",
+                    "4×4 MIMO 中 Port 2/3 仅在 l=1,8 发射（每个子帧仅 2 符号），高速移动时必须跨子帧联合前/后子帧的 l=8/l=1 进行多子帧时域插值。",
+                    "l_{Port2/3} \\in \\{1, 8\\}\\;(\\text{2 symbols/subframe})",
+                    lb4, "这也是 4G LTE 4×4 在高速场景下 Port 2/3 估计精度略低于 Port 0/1 的协议根源。");
+            } else if (g_quest_idx == 6) {
+                handled_lte_deriv = true;
+                snprintf(lb3, sizeof(lb3), "\\text{Array}=%d\\times%d,\\quad \\text{Post-SINR}=%+.1f\\,\\text{dB}", g_nrcfg.n_rx, g_nrcfg.n_layers, g_nr.post_sinr_db);
+                snprintf(lb4, sizeof(lb4), "\\text{EVM}=%.1f\\%%,\\quad \\text{BER}=%.2e", g_nr.evm_pct, g_nr.ber);
+                if (st >= 1) draw_deriv_step_card(1, "TM2 发射分集：2×2 Alamouti 空频分组码 SFBC (TS 36.211 §6.3.4.3)",
+                    "低 SNR 或小区边缘场景采用 TM2，将相邻两个子载波上的符号 (s0, s1) 编码为正交矩阵发射，收端仅需线性共轭合并即可获得满 2 阶分集。",
+                    "\\mathbf{X}_{SFBC} = \\frac{1}{\\sqrt{2}}\\begin{bmatrix} s_0 & -s_1^* \\\\ s_1 & s_0^* \\end{bmatrix},\\quad \\hat{s}_0 = h_0^* y_0 + h_1 y_1^*",
+                    "\\text{2nd-order Tx Diversity, No PMI required}",
+                    "TM2 牺牲了双流峰值速率，换取小区边缘最稳健的覆盖与极低解调复杂度。");
+                if (st >= 2) draw_deriv_step_card(2, "TM3 开环空分复用：大延迟 CDD (TS 36.211 §6.3.4.2.2)",
+                    "高铁高速场景 PMI 反馈严重滞后，TM3 在发端施加逐子载波循环相位旋转矩阵 D(i) 与酉矩阵 U，把空间相关性打散为频率分集。",
+                    "\\mathbf{y}(i) = \\mathbf{H}(i)\\,\\mathbf{W}(i)\\,\\mathbf{D}(i)\\,\\mathbf{U}\\,\\mathbf{x}(i) + \\mathbf{n}(i)",
+                    "\\mathbf{D}(i)=\\text{diag}(1, e^{-j2\\pi i/2})",
+                    "TM3 兼顾高移动性与多流峰值速率，是 4G 高铁专网最核心的 MIMO 模式。");
+                if (st >= 3) draw_deriv_step_card(3, "TM4 闭环码本预编码与双码字 (CW0+CW1) 层映射",
+                    "中低速高 SNR 下切换 TM4，基站按 UE 上报的 PMI 应用闭环预编码 W，2~4 层采用双码字（CW0 映射层 0/1，CW1 映射层 2/3）分别独立做 Turbo 编码与 HARQ。",
+                    "\\mathbf{H}_{eff} = \\mathbf{H}\\cdot\\mathbf{W}_{PMI},\\quad \\mathbf{y}_w = \\mathbf{L}^{-1}\\mathbf{H}_{eff}\\mathbf{x} + \\tilde{\\mathbf{n}}",
+                    lb3, "接收端经 Cholesky 白化后，完全复用增广 Givens QRD + MMSE / MMSE-SIC / RML 树搜索完成多流解调。");
+                if (st >= 4) draw_deriv_step_card(4, "白化增广 QRD 与 RML 树搜索输出软 LLR",
+                    "对白化信道做增广 QR 分解并结合超球半径剪枝，输出各层每比特的最大似然软信息 LLR 送入后续 Turbo 译码器。",
+                    "\\begin{bmatrix}\\mathbf{H}_w\\\\ \\sigma\\mathbf{I}\\end{bmatrix}=\\mathbf{Q}\\mathbf{R},\\quad \\text{LLR}(b_k) = \\frac{1}{2\\sigma^2}\\left(\\min_{b_k=1}d^2 - \\min_{b_k=0}d^2\\right)",
+                    lb4, "MIMO 检测器的软信息精度直接决定了后续 Turbo 双 BCJR 迭代的收敛速度。");
+            } else if (g_quest_idx == 7) {
+                handled_lte_deriv = true;
+                float q8_llr_now = (q8_d1_sq - q8_d0_sq) / (2.0f * std::max(0.005f, g_sb_sigma * g_sb_sigma));
+                snprintf(lb1, sizeof(lb1), "r_I=%+.2f,\\; \\sigma=%.2f \\Rightarrow \\text{LLR}=%+.2f", g_sb_pt_x, g_sb_sigma, q8_llr_now);
+                snprintf(lb4, sizeof(lb4), "\\text{BitErrors}=%d,\\quad \\text{CRC}=%s", g_nr.bit_errors, g_nr.crc_ok ? "PASS" : "FAIL");
+                if (st >= 1) draw_deriv_step_card(1, "Gray-QAM 分段线性折叠 LLR 软解调（与 5G 复用）",
+                    "无论是 LTE Turbo 还是 5G LDPC，均衡后的复数星座符号都必须先转化为精确的 Max-Log-MAP 比特对数似然比 LLR。",
+                    "\\text{LLR}(b_k) = \\frac{1}{2\\sigma_{axis}^2}\\left(\\min_{s\\in S_1}|r-s|^2 - \\min_{s\\in S_0}|r-s|^2\\right)",
+                    lb1, "硬判决会直接损失 2~3 dB 编码增益，软 LLR 是 Turbo 迭代发挥威力的前提。");
+                if (st >= 2) draw_deriv_step_card(2, "双 RSC Max-Log-MAP (BCJR) 前向 α 与后向 β 状态递归",
+                    "每个分量译码器在 8 状态网格图上执行前向递归 α_k(s) 与后向递归 β_k(s)，由分支度量 γ_k(s',s) 算出每比特的后验对数似然比 L_app。",
+                    "L_{app}(u_k) = \\max^*_{u_k=0}(\\alpha_{k-1}+\\gamma_k+\\beta_k) - \\max^*_{u_k=1}(\\alpha_{k-1}+\\gamma_k+\\beta_k)",
+                    "\\text{8-State RSC: } g_0=13_8,\\; g_1=15_8",
+                    "工程芯片常用 Max-Log-MAP（省略修正项并乘 0.75 外信息缩放因子）兼顾性能与面积。");
+                if (st >= 3) draw_deriv_step_card(3, "QPP 无冲突二次置换多项式交织器 (TS 36.212 Table 5.1.3-3)",
+                    "DEC1 算出的外信息经 QPP 交织器打乱后作为先验信息送入 DEC2，代数无冲突特性允许多个并行滑窗核同时读写内存。",
+                    "\\Pi(i) = (f_1\\cdot i + f_2\\cdot i^2)\\bmod K,\\quad i=0,1,\\dots,K-1",
+                    "K=40\\Rightarrow (3,10);\\quad K=6144\\Rightarrow (263,480)",
+                    "这是 LTE Turbo 能跑到百兆级吞吐的核心硬件创新，彻底取代了 3G 易冲突的矩阵交织器。");
+                if (st >= 4) draw_deriv_step_card(4, "外信息扣除与乒乓迭代收敛 (L_e = L_app - L_sys - L_a)",
+                    "每次半迭代传给对方的只能是“新发现的证据”（外信息），必须严格减去系统位 LLR 与对方刚传来的先验 LLR，通常 6~8 次整迭代即可收敛。",
+                    "L_{e,1\\to 2} = L_{app,1} - L_{sys} - L_{a,1},\\qquad L_{a,2} = \\Pi(L_{e,1\\to 2})",
+                    lb4, "若忘记扣除 L_sys 和 L_a，正反馈自激会在 2 轮内让外信息爆炸发散。");
+            } else if (g_quest_idx == 8) {
+                handled_lte_deriv = true;
+                snprintf(lb2, sizeof(lb2), "\\text{WAVA 2-Pass: DCI BitErrors}=%d", g_nr.pdcch_bit_errors);
+                snprintf(lb3, sizeof(lb3), "\\text{CRC16-RNTI}=%s", g_nr.pdcch_crc_ok ? "PASS" : "FAIL");
+                snprintf(lb4, sizeof(lb4), "\\text{HARQ Tx Used}=%d", g_nr.tx_used);
+                if (st >= 1) draw_deriv_step_card(1, "LTE PDCCH 咬尾卷积码 TBCC 编码 (TS 36.212 §5.1.3.1)",
+                    "为了避免 30~50 bit 的短控制信息（DCI）因补 6 个归零尾比特损失 >12% 码率，TBCC 将信息最后 6 比特预装入移位寄存器作为初始状态，使首尾状态完全一致。",
+                    "S_{start} = S_{end} = [u_{K-1}, \\dots, u_{K-6}],\\quad G=[133_8,\\,171_8,\\,165_8]",
+                    "K=48\\,\\text{bit}\\Rightarrow 3K=144\\,\\text{bit}\\,(R=1/3)",
+                    "约束长度 K=7 对应 2^6 = 64 个状态，兼顾极强短包纠错与硬件可实现性。");
+                if (st >= 2) draw_deriv_step_card(2, "64 状态环绕式维特比译码 WAVA (Wrap-Around Viterbi)",
+                    "因为接收端不知道起始状态 S_start，WAVA 将所有 64 状态初态度量清零后，沿着 144 bit 软 LLR 环绕跑 2 轮 ACS（加-比-选），第 2 轮结束时从最大度量状态回溯。",
+                    "PM_{t}(s') = \\max_{s\\to s'}\\!\\left(PM_{t-1}(s) + \\sum_{j=0}^{2} L_{3t+j}(1-2c_j)\\right)",
+                    lb2, "本模拟器在 LTE 模式下已直接运行真实 64 状态 2 轮 WAVA 维特比译码器！");
+                if (st >= 3) draw_deriv_step_card(3, "16-bit CRC-CCITT 与 UE 专属 C-RNTI 掩码盲检",
+                    "LTE PDCCH 不传明文用户 ID，而是将 16 位 CRC 与目标手机的 16 位 C-RNTI 异或加扰；手机盲检候选项，只有用本机 RNTI 解掩码通过 CRC 的才是发给自己的指令！",
+                    "g_{CRC16}(D)=D^{16}+D^{12}+D^5+1,\\quad p'_k = p_k \\oplus \\text{RNTI}_k",
+                    lb3, "16-bit CRC 仍有 2^-16 的虚警概率，因此 5G NR 升级为 24-bit CRC24C + Polar 码。");
+                if (st >= 4) draw_deriv_step_card(4, "LTE 异步自适应 HARQ-IR 软合并（与 5G 环形缓冲思想一脉相承）",
+                    "下行 PDSCH 译码失败时上报 NACK，eNodeB 按 RV0→2→3→1 补发新的 Turbo 校验位，终端在虚拟环形缓冲中将软 LLR 逐比特相加合并。",
+                    "L_{comb}[m] = L_{prev}[m] + L_{new}[m],\\quad m=(k_0(RV)+j)\\bmod N_{cb}",
+                    lb4, "HARQ-IR 同时带来能量合并增益与码率降低的编码增益。");
+            } else if (g_quest_idx == 9) {
+                handled_lte_deriv = true;
+                snprintf(lb1, sizeof(lb1), "\\text{RI}=%d,\\quad \\kappa(\\mathbf{H})=%.1f", g_nr.csi_ri, g_nr.mimo_cond_num);
+                snprintf(lb2, sizeof(lb2), "\\text{Best PMI}=%d,\\quad \\text{Gain}=%+.1f\\,\\text{dB}", g_nr.csi_pmi, g_nr.csi_pmi_gain_db);
+                snprintf(lb3, sizeof(lb3), "\\text{SINR}=%+.1f\\,\\text{dB}\\Rightarrow \\text{CQI}=%d\\,(\\text{MCS}=%d)", g_nr.post_sinr_db, g_nr.csi_cqi, g_nr.csi_rec_mcs);
+                snprintf(lb4, sizeof(lb4), "\\text{Throughput}=%.1f\\,\\text{Mbps}", g_nr.throughput_mbps);
+                if (st >= 1) draw_deriv_step_card(1, "基于全带 CRS 的信道 SVD 分解与秩指示 RI",
+                    "UE 利用常开 CRS 测出全带多天线信道矩阵 H，通过奇异值分解判断空间并行通道数，上报秩指示 RI (1~4)。",
+                    "\\mathbf{H} = \\mathbf{U}\\mathbf{\\Sigma}\\mathbf{V}^H,\\quad \\kappa(\\mathbf{H})=\\sigma_1/\\sigma_{min}",
+                    lb1, "条件数过大时果断降秩上报 RI=1，把发射功率集中到主特征波束上。");
+                if (st >= 2) draw_deriv_step_card(2, "TS 36.211 2Tx 4 阶与 4Tx 16 阶 Householder 预编码码本",
+                    "4G LTE 4Tx 码本由 16 个极简反射向量 u_n 构造 Householder 酉矩阵，元素具备恒模特性，几乎不需要浮点乘法即可完成预编码！",
+                    "\\mathbf{W}_n = \\mathbf{I}_4 - \\frac{2\\,\\mathbf{u}_n\\mathbf{u}_n^H}{\\mathbf{u}_n^H\\mathbf{u}_n},\\quad n\\in\\{0,1,\\dots,15\\}",
+                    lb2, "Householder 码本是 4G 时代兼顾低 PAPR 与超低功耗的经典数学设计。");
+                if (st >= 3) draw_deriv_step_card(3, "4-bit LTE CQI 查表（TS 36.213 Table 7.2.3-1, 10% BLER 门限）",
+                    "UE 根据均衡后有效 SINR 查表上报 0~15 的 4-bit CQI，锚定初传 10% BLER 以最大化 HARQ 闭环有效吞吐。",
+                    "\\text{CQI} = \\arg\\max_{q\\in[1..15]}\\{\\text{SINR}_{eff} \\ge \\gamma_{10\\%}(q)\\}",
+                    lb3, "锚定 10% 初传误块率配合 1 次 HARQ 重传，可将残余误块率压低至 10^-3 以下同时跑满频谱效率。");
+                if (st >= 4) draw_deriv_step_card(4, "PUCCH/PUSCH 周期与非周期 CSI 上报闭环生效",
+                    "UE 通过上行控制信道回传 (RI, PMI, CQI) 三元组，eNodeB 在下一调度周期立即更新 TM4 预编码矩阵与 MCS 档位。",
+                    "\\text{CSI Feedback} = (\\text{RI},\\; \\text{PMI},\\; \\text{CQI}) \\xrightarrow{\\text{PUCCH}} \\text{eNodeB}",
+                    lb4, "从无线信道测量到发端自适应预编码，完整闭环构成 4G LTE 高效空口运转的心脏。");
+            }
+        }
+        if (handled_lte_deriv) {
+            /* LTE 专属推导已渲染完毕 */
+        } else if (g_quest_idx == 0) {
             int scram = (g_sb_tx_b0 ^ g_sb_tx_gold);
             float sqnr = 6.02f * (float)g_sb_adc_b + 1.76f;
             if (st >= 1) {

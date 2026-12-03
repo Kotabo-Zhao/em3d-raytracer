@@ -400,7 +400,7 @@ static void start_nr() {
     if (g_has_probe && g_probe.n > 0) j->pl = g_probe;
     g_nr_busy = 1;
     if (g_nr_th) { CloseHandle(g_nr_th); g_nr_th = nullptr; }
-    g_nr_th = CreateThread(nullptr, 0, nr_worker, j, 0, nullptr);
+    g_nr_th = CreateThread(nullptr, 4 * 1024 * 1024, nr_worker, j, 0, nullptr);
     if (!g_nr_th) { g_nr_busy = 0; free(j); }
 }
 
@@ -2004,7 +2004,7 @@ static void draw_studio_ui() {
                     }
                 }
                 ImGui::SetCursorPosY(ImGui::GetWindowHeight() - 20.0f);
-                ImGui::TextDisabled("紫:PDCCH  橙:DM-RS  青:数据  红:色噪受扰");
+                ImGui::TextDisabled(g_nrcfg.rat_mode == 1 ? "紫:PDCCH(TBCC)  橙:CRS(l=0,4,7,11)  青:数据  红:色噪受扰" : "紫:PDCCH(Polar)  橙:DM-RS(l=2,11)  青:数据  红:色噪受扰");
             } else if (ImPlot::BeginPlot("##P4", ImVec2(-1, std::max(S(105.0f), ImGui::GetContentRegionAvail().y)), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
                 ImPlot::SetupAxes("RB", "噪声(dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                 if (g_nr_ok && g_nr.n_rb_vis > 0) {
@@ -2126,7 +2126,7 @@ static void draw_studio_ui() {
 
             /* --- 环节 7: HARQ-IR 合并与 LDPC 迭代收敛 --- */
             ImGui::BeginChild("##Stg7", ImVec2(-1, card_h), true, ImGuiWindowFlags_NoScrollbar);
-            ImGui::TextColored(ImVec4(0.06f, 0.80f, 0.56f, 1.0f), "环节 7 · LDPC/HARQ");
+            ImGui::TextColored(ImVec4(0.06f, 0.80f, 0.56f, 1.0f), g_nrcfg.rat_mode == 1 ? "环节 7 · Turbo/TBCC/HARQ" : "环节 7 · LDPC/Polar/HARQ");
             ImGui::SameLine();
             const char *hq_it[] = { "无", "CC", "IR" };
             ImGui::SetNextItemWidth(clampf(ImGui::GetContentRegionAvail().x * 0.42f, S(78.0f), S(145.0f)));

@@ -566,5 +566,24 @@ int main(void) {
               r.rat_mode == 1 && r.pci_ok == 1 && r.pci_est == 215 && r.crc_ok == 1 && r.grid_pwr[4 * 24 + 0] == 2.0f);
     }
 
+    /* B16. 4x4 MIMO nr_run_avg (GUI 后台线程同款路径) + 真实 4G LTE TS 36.211 62-SC ZC-PSS/SSS + TS 36.212 64状态 TBCC 环绕维特比 */
+    {
+        NrCfg c4; nr_default_cfg(&c4);
+        c4.n_rx = 4; c4.n_layers = 4; c4.mcs = 12; c4.n_prb = 12;
+        c4.snr_from_rt3 = 0; c4.snr_db = 18.0; c4.eq_mode = MIMO_ALG_RML;
+        NrResult r4;
+        int rc4 = nr_run_avg(&c4, NULL, 2, &r4);
+        CHECK("B16a. 4x4 MIMO nr_run_avg (RML) runs cleanly with 0 BLER & 4 layers",
+              rc4 == 0 && r4.n_layers_used == 4 && r4.crc_ok == 1);
+
+        NrCfg cl; nr_default_cfg(&cl);
+        cl.rat_mode = 1; cl.n_id = 389; cl.n_rx = 2; cl.n_layers = 2;
+        cl.mcs = 10; cl.snr_from_rt3 = 0; cl.snr_db = 15.0;
+        NrResult rl;
+        int rcl = nr_run_avg(&cl, NULL, 2, &rl);
+        CHECK("B16b. 4G LTE TS 36.211 62-SC ZC-PSS/SSS (PCI=389) & TS 36.212 TBCC WAVA CRC16-RNTI PASS",
+              rcl == 0 && rl.rat_mode == 1 && rl.pci_ok == 1 && rl.pci_est == 389 && rl.pdcch_crc_ok == 1 && rl.pdcch_bit_errors == 0 && rl.pdcch_polar_N == 144);
+    }
+
     TEST_SUMMARY("test_calibration_gold");
 }

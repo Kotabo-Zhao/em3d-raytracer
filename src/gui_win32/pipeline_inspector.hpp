@@ -318,10 +318,11 @@ static void pi_anim_ne_cholesky(bool is_lte) {
     int n_ir = 0;
     for (int r = 0; r < (g_nr.n_rb_vis > 0 ? g_nr.n_rb_vis : 12) && r < 24; r++)
         if (g_nr.ne_rb_interf[r] != 0) n_ir++;
+    int nrx_q6 = g_nrcfg.n_rx;
     ImGui::TextColored(ImVec4(0.98f, 0.55f, 0.45f, 1.0f),
-        is_lte ? "▶ [LTE 复用] CRS 残差 R_nn + 邻区 CRS-IC & Cholesky 空间白化动画 (受扰RB=%d)"
-               : "▶ Fused NE 残差 R_nn + Cholesky L^-1 空间白化动画 (检出色噪RB=%d)",
-        n_ir);
+        is_lte ? "▶ [LTE %dRx] CRS 残差 %d×%d R_nn + CRS-IC & Cholesky 白化 (受扰RB=%d, 可零陷%d干扰)"
+               : "▶ [%dRx] Fused NE 残差 %d×%d R_nn + Cholesky L^-1 白化 (受扰RB=%d, 可零陷%d干扰)",
+        nrx_q6, nrx_q6, nrx_q6, n_ir, std::max(0, nrx_q6 - 1));
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x, h = S(88.0f);
@@ -357,8 +358,9 @@ static void pi_anim_ne_cholesky(bool is_lte) {
 /* 复用核心: Givens QR + RML 球形树搜索剪枝动画 (NR Q7 与 LTE TM4 共用) */
 static void pi_anim_mimo_rml_tree(bool is_lte_tm4) {
     ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f),
-        is_lte_tm4 ? "▶ LTE TM4 双码字 (CW0+CW1) Givens QR + RML 球形树搜索与剪枝"
-                   : "▶ Givens QR + RML 球形树搜索遍历与剪枝动画 (实测白化信道)");
+        is_lte_tm4 ? "▶ LTE TM4 [%d×%d MIMO] 双码字 (CW0+CW1) Givens QR + RML 球形树搜索与剪枝"
+                   : "▶ 5G NR [%d×%d MIMO] Givens QR + RML 球形树搜索遍历与剪枝动画",
+        g_nrcfg.n_rx, g_nrcfg.n_layers);
     MimoTeachCalc mc; compute_mimo_teach(mc);
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -890,30 +892,57 @@ static void draw_stage_anim_embed(int q) {
             "▶ RAWCE %s 蝶形正交解扩实时动画 (导频 p=%d)", cdm4 ? "FD-CDM4 (4×4 Walsh)" : "FD-CDM2 (2×2)", sp.pil_sc);
         ImDrawList *dl = ImGui::GetWindowDrawList();
         ImVec2 p0 = ImGui::GetCursorScreenPos();
-        float w = ImGui::GetContentRegionAvail().x, h = S(86.0f);
+        float w = ImGui::GetContentRegionAvail().x, h = cdm4 ? S(116.0f) : S(86.0f);
         dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(12, 18, 30, 235), S(5.0f));
-        ImVec2 in0(p0.x + S(72), p0.y + h * 0.28f), in1(p0.x + S(72), p0.y + h * 0.72f);
-        ImVec2 out0(p0.x + w - S(98), p0.y + h * 0.28f), out1(p0.x + w - S(98), p0.y + h * 0.72f);
         float u = fmodf(g_pi_anim_t * 0.75f, 1.0f);
-        dl->AddLine(in0, out0, IM_COL32(52, 211, 153, 210), 2.0f);
-        dl->AddLine(in1, out0, IM_COL32(52, 211, 153, 180), 1.6f);
-        dl->AddLine(in0, out1, IM_COL32(56, 189, 248, 210), 2.0f);
-        dl->AddLine(in1, out1, IM_COL32(248, 113, 113, 210), 1.6f);
-        pi_draw_pulse(dl, in0, out0, u, IM_COL32(52, 235, 165, 255));
-        pi_draw_pulse(dl, in1, out0, u, IM_COL32(52, 235, 165, 255));
-        pi_draw_pulse(dl, in0, out1, u, IM_COL32(56, 200, 248, 255));
-        pi_draw_pulse(dl, in1, out1, u, IM_COL32(252, 115, 115, 255));
-        dl->AddCircleFilled(in0, S(7), IM_COL32(251, 191, 36, 240));
-        dl->AddCircleFilled(in1, S(7), IM_COL32(251, 191, 36, 240));
-        dl->AddCircleFilled(out0, S(7), IM_COL32(52, 211, 153, 240));
-        dl->AddCircleFilled(out1, S(7), IM_COL32(56, 189, 248, 240));
-        dl->AddText(ImVec2(p0.x + S(6), in0.y - S(7)), IM_COL32(251, 215, 110, 255), cdm4 ? "W0:[++++]" : "d0=H0+H1");
-        dl->AddText(ImVec2(p0.x + S(6), in1.y - S(7)), IM_COL32(251, 215, 110, 255), cdm4 ? "W1:[+-+-]" : "d1=H0-H1");
-        char o0[48], o1[48];
-        snprintf(o0, sizeof(o0), "P0:%+.2f%+.2fj", sp.pil_raw_re[0], sp.pil_raw_im[0]);
-        snprintf(o1, sizeof(o1), "P1:%+.2f%+.2fj", sp.pil_raw_re[1], sp.pil_raw_im[1]);
-        dl->AddText(ImVec2(out0.x + S(10), out0.y - S(7)), IM_COL32(95, 250, 190, 255), o0);
-        dl->AddText(ImVec2(out1.x + S(10), out1.y - S(7)), IM_COL32(115, 215, 255, 255), o1);
+        if (cdm4) {
+            /* 真正 4×4 Walsh-Hadamard FD-CDM4 4点蝶形解扩动画 */
+            const char *in_l[4]  = { "d0(p)", "d1(p+1)", "d2(p+2)", "d3(p+3)" };
+            const char *out_l[4] = { "P0:[++++]/4", "P1:[+-+-]/4", "P2:[++--]/4", "P3:[+--+]/4" };
+            ImU32 oc[4] = { IM_COL32(52,235,165,255), IM_COL32(56,200,248,255), IM_COL32(251,191,36,255), IM_COL32(192,132,252,255) };
+            int act_l = ((int)(g_pi_anim_t * 0.75f)) & 3;
+            ImVec2 ins[4], outs[4];
+            for (int k = 0; k < 4; k++) {
+                float yk = p0.y + S(16) + (h - S(32)) * ((float)k / 3.0f);
+                ins[k]  = ImVec2(p0.x + S(64), yk);
+                outs[k] = ImVec2(p0.x + w - S(94), yk);
+            }
+            for (int i = 0; i < 4; i++) {
+                for (int j = 0; j < 4; j++) {
+                    bool hi = (j == act_l);
+                    dl->AddLine(ins[i], outs[j], hi ? oc[j] : IM_COL32(70, 95, 130, 90), hi ? 2.0f : 1.0f);
+                    if (hi) pi_draw_pulse(dl, ins[i], outs[j], u, oc[j]);
+                }
+            }
+            for (int k = 0; k < 4; k++) {
+                dl->AddCircleFilled(ins[k], S(5.5f), IM_COL32(251, 191, 36, 240));
+                dl->AddCircleFilled(outs[k], S(6.0f), oc[k]);
+                dl->AddText(ImVec2(p0.x + S(6), ins[k].y - S(7)), IM_COL32(251, 215, 110, 245), in_l[k]);
+                dl->AddText(ImVec2(outs[k].x + S(10), outs[k].y - S(7)), oc[k], out_l[k]);
+            }
+        } else {
+            ImVec2 in0(p0.x + S(72), p0.y + h * 0.28f), in1(p0.x + S(72), p0.y + h * 0.72f);
+            ImVec2 out0(p0.x + w - S(98), p0.y + h * 0.28f), out1(p0.x + w - S(98), p0.y + h * 0.72f);
+            dl->AddLine(in0, out0, IM_COL32(52, 211, 153, 210), 2.0f);
+            dl->AddLine(in1, out0, IM_COL32(52, 211, 153, 180), 1.6f);
+            dl->AddLine(in0, out1, IM_COL32(56, 189, 248, 210), 2.0f);
+            dl->AddLine(in1, out1, IM_COL32(248, 113, 113, 210), 1.6f);
+            pi_draw_pulse(dl, in0, out0, u, IM_COL32(52, 235, 165, 255));
+            pi_draw_pulse(dl, in1, out0, u, IM_COL32(52, 235, 165, 255));
+            pi_draw_pulse(dl, in0, out1, u, IM_COL32(56, 200, 248, 255));
+            pi_draw_pulse(dl, in1, out1, u, IM_COL32(252, 115, 115, 255));
+            dl->AddCircleFilled(in0, S(7), IM_COL32(251, 191, 36, 240));
+            dl->AddCircleFilled(in1, S(7), IM_COL32(251, 191, 36, 240));
+            dl->AddCircleFilled(out0, S(7), IM_COL32(52, 211, 153, 240));
+            dl->AddCircleFilled(out1, S(7), IM_COL32(56, 189, 248, 240));
+            dl->AddText(ImVec2(p0.x + S(6), in0.y - S(7)), IM_COL32(251, 215, 110, 255), "d0=H0+H1");
+            dl->AddText(ImVec2(p0.x + S(6), in1.y - S(7)), IM_COL32(251, 215, 110, 255), "d1=H0-H1");
+            char o0[48], o1[48];
+            snprintf(o0, sizeof(o0), "P0:%+.2f%+.2fj", sp.pil_raw_re[0], sp.pil_raw_im[0]);
+            snprintf(o1, sizeof(o1), "P1:%+.2f%+.2fj", sp.pil_raw_re[1], sp.pil_raw_im[1]);
+            dl->AddText(ImVec2(out0.x + S(10), out0.y - S(7)), IM_COL32(95, 250, 190, 255), o0);
+            dl->AddText(ImVec2(out1.x + S(10), out1.y - S(7)), IM_COL32(115, 215, 255, 255), o1);
+        }
         ImGui::Dummy(ImVec2(w, h + S(2.0f)));
         ImGui::EndChild();
     } else if (q == 4) {

@@ -3,6 +3,7 @@ name: Build EM3D-Raytracer
 on:
   push:
     branches: [ main ]
+  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -38,3 +39,27 @@ jobs:
           name: em3d-cli-linux
           path: build/em3d_cli
           if-no-files-found: error
+
+  sanitizers:
+    name: Linux ${{ matrix.san }} (core library + unit tests)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        san: [ tsan, asan ]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 新内核默认的 mmap 随机化位数过高, 会导致 TSan 报 "unexpected memory mapping"
+      - name: Lower ASLR entropy for ThreadSanitizer
+        if: matrix.san == 'tsan'
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Build & run unit tests under ${{ matrix.san }}
+        env:
+          TSAN_OPTIONS: halt_on_error=1 second_deadlock_stack=1
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: make -j$(nproc) ${{ matrix.san }}

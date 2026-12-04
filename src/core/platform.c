@@ -22,9 +22,30 @@ static unsigned __stdcall win_trampoline(void *p) {
     return 0;
 }
 
+_Static_assert(sizeof(INIT_ONCE) == sizeof(em3d_once_t), "em3d_once_t must match INIT_ONCE");
+_Static_assert(sizeof(SRWLOCK) == sizeof(em3d_mutex_t), "em3d_mutex_t must match SRWLOCK");
+
+static BOOL CALLBACK win_once_trampoline(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+    (void)once; (void)ctx;
+    em3d_once_fn fn = *(const em3d_once_fn *)param;
+    fn();
+    return TRUE;
+}
+
+void em3d_once(em3d_once_t *once, em3d_once_fn fn) {
+    InitOnceExecuteOnce((PINIT_ONCE)once, win_once_trampoline, (PVOID)&fn, NULL);
+}
+
+void em3d_mutex_lock(em3d_mutex_t *m)   { AcquireSRWLockExclusive((PSRWLOCK)m); }
+void em3d_mutex_unlock(em3d_mutex_t *m) { ReleaseSRWLockExclusive((PSRWLOCK)m); }
+
+static LARGE_INTEGER g_qpc_freq;
+static em3d_once_t   g_qpc_once = EM3D_ONCE_INIT;
+static void qpc_init(void) { QueryPerformanceFrequency(&g_qpc_freq); }
+
 double em3d_time_ms(void) {
-    static LARGE_INTEGER freq = {0};
-    if (freq.QuadPart == 0) QueryPerformanceFrequency(&freq);
+    em3d_once(&g_qpc_once, qpc_init);
+    LARGE_INTEGER freq = g_qpc_freq;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     return 1000.0 * (double)now.QuadPart / (double)freq.QuadPart;
@@ -99,4 +120,8 @@ void em3d_thread_join(Em3dThread *t) {
     pthread_join(t->tid, NULL);
     free(t);
 }
+
+void em3d_once(em3d_once_t *once, em3d_once_fn fn) { pthread_once(once, fn); }
+void em3d_mutex_lock(em3d_mutex_t *m)   { pthread_mutex_lock(m); }
+void em3d_mutex_unlock(em3d_mutex_t *m) { pthread_mutex_unlock(m); }
 #endif

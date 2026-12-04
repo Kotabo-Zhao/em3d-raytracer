@@ -13,6 +13,16 @@ endif()
 add_executable(em3d_cli src/cli/main.c)
 target_link_libraries(em3d_cli PRIVATE em3d_core)
 
+# 单元测试 (ctest)。与 Makefile 的 `make test` 使用同一组 tests/test_*.c。
+enable_testing()
+file(GLOB EM3D_TEST_SRCS "tests/test_*.c")
+foreach(src ${EM3D_TEST_SRCS})
+    get_filename_component(tname ${src} NAME_WE)
+    add_executable(${tname} ${src})
+    target_link_libraries(${tname} PRIVATE em3d_core)
+    add_test(NAME ${tname} COMMAND ${tname})
+endforeach()
+
 if(WIN32)
     set(STUDIO_SRCS
         src/gui_win32/glcore.c src/gui_win32/gfx.c src/gui_win32/render.c

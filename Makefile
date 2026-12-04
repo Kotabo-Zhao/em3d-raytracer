@@ -1,6 +1,11 @@
 CC      ?= gcc
 CFLAGS  := -O3 -funroll-loops -fno-math-errno -fno-trapping-math -std=c11 -Wall -Wextra -Wno-unused-parameter -Iinclude -Isrc/core
 LDFLAGS := -lm
+# 供 sanitizer 等变体构建追加编译/链接选项 (见 tsan / asan 目标)
+EXTRA_CFLAGS  ?=
+EXTRA_LDFLAGS ?=
+CFLAGS  += $(EXTRA_CFLAGS)
+LDFLAGS += $(EXTRA_LDFLAGS)
 
 UNAME_S := $(shell uname -s 2>/dev/null || echo Windows)
 ifneq ($(UNAME_S),Windows)
@@ -27,7 +32,7 @@ IMGUI_SRCS := \
 CORE_OBJS := $(patsubst src/core/%.c,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 CORE_LIB  := $(BUILD_DIR)/libem3d_core.a
 CLI_BIN   := $(BUILD_DIR)/em3d_cli
-TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage
+TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety
 
 WINCC     ?= x86_64-w64-mingw32-gcc
 WINCXX    ?= x86_64-w64-mingw32-g++
@@ -39,7 +44,7 @@ WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopen
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
 
-.PHONY: all test win64 clean
+.PHONY: all test win64 clean tsan asan
 
 all: $(CORE_LIB) $(CLI_BIN)
 
@@ -77,6 +82,14 @@ $(BUILD_DIR)/winobj/%.o: %.cpp $(HDRS) $(GUI_HDRS)
 win64: $(WIN_C_OBJS) $(WIN_CXX_OBJS)
 	$(WINCXX) -O3 $(WIN_C_OBJS) $(WIN_CXX_OBJS) -o $(BUILD_DIR)/em3d_studio.exe $(WIN_LIBS)
 	@echo "[OK] Built $(BUILD_DIR)/em3d_studio.exe"
+
+# ---- Sanitizer 变体 (Linux / macOS, GCC 或 Clang) ----
+# ThreadSanitizer: 发现数据竞争时测试进程以退出码 66 结束, make test 随之失败
+tsan:
+	$(MAKE) BUILD_DIR=build/tsan EXTRA_CFLAGS="-O1 -g -fsanitize=thread" EXTRA_LDFLAGS="-fsanitize=thread" test
+# AddressSanitizer + UndefinedBehaviorSanitizer
+asan:
+	$(MAKE) BUILD_DIR=build/asan EXTRA_CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined" EXTRA_LDFLAGS="-fsanitize=address,undefined" test
 
 clean:
 	rm -rf $(BUILD_DIR)

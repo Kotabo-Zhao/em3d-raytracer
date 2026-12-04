@@ -15,26 +15,66 @@
 /* 3GPP TS 38.214 Table 5.1.3.1-1 (64QAM, MCS 0..28) */
 #include "nr_phy_internal.h"
 
-typedef struct { int bg, iLS, zc; NrLdpc *g; } LdpcCacheSlot;
-static LdpcCacheSlot g_ldpc_cache[4];
+/* LDPC 图缓存 (线程安全)。
+   旧实现为无锁全局 4 槽缓存: nr_sweep_snr 的并发 nr_run_avg 会同时读写槽位,
+   且驱逐时会 nrldpc_destroy 其它线程可能仍在使用的图。
+   现在: 互斥锁保护查找/插入; 每个槽位带引用计数, 只有 refs==0 的槽位才可被驱逐;
+   若 4 个槽位都被占用, 返回一个不入缓存的私有图, 由 nrldpc_release_cached 销毁。
+   NrLdpc 在 nrldpc_create 后只读 (校验逆矩阵已在建图时求出), 可被多线程共享。 */
+#define LDPC_CACHE_SLOTS 4
+typedef struct { int bg, iLS, zc; NrLdpc *g; int refs; } LdpcCacheSlot;
+static LdpcCacheSlot g_ldpc_cache[LDPC_CACHE_SLOTS];
 static int g_ldpc_cache_next = 0;
+static em3d_mutex_t g_ldpc_cache_mu = EM3D_MUTEX_INIT;
 
 static NrLdpc *nrldpc_get_cached(int bg, int iLS, int zc) {
-    for (int i = 0; i < 4; i++) {
+    NrLdpc *ret = NULL;
+    em3d_mutex_lock(&g_ldpc_cache_mu);
+    for (int i = 0; i < LDPC_CACHE_SLOTS; i++) {
         if (g_ldpc_cache[i].g && g_ldpc_cache[i].bg == bg &&
             g_ldpc_cache[i].iLS == iLS && g_ldpc_cache[i].zc == zc) {
-            return g_ldpc_cache[i].g;
+            g_ldpc_cache[i].refs++;
+            ret = g_ldpc_cache[i].g;
+            break;
         }
     }
-    NrLdpc *g = nrldpc_create(bg, iLS, zc);
-    if (!g) return NULL;
-    int slot = g_ldpc_cache_next++ & 3;
-    if (g_ldpc_cache[slot].g) nrldpc_destroy(g_ldpc_cache[slot].g);
-    g_ldpc_cache[slot].bg = bg;
-    g_ldpc_cache[slot].iLS = iLS;
-    g_ldpc_cache[slot].zc = zc;
-    g_ldpc_cache[slot].g = g;
-    return g;
+    if (!ret) {
+        NrLdpc *g = nrldpc_create(bg, iLS, zc);
+        if (g) {
+            int slot = -1;
+            for (int k = 0; k < LDPC_CACHE_SLOTS; k++) {
+                int cand = (g_ldpc_cache_next + k) % LDPC_CACHE_SLOTS;
+                if (g_ldpc_cache[cand].refs == 0) { slot = cand; break; }
+            }
+            if (slot >= 0) {
+                g_ldpc_cache_next = (slot + 1) % LDPC_CACHE_SLOTS;
+                if (g_ldpc_cache[slot].g) nrldpc_destroy(g_ldpc_cache[slot].g);
+                g_ldpc_cache[slot].bg = bg;
+                g_ldpc_cache[slot].iLS = iLS;
+                g_ldpc_cache[slot].zc = zc;
+                g_ldpc_cache[slot].g = g;
+                g_ldpc_cache[slot].refs = 1;
+            }
+            ret = g;              /* slot < 0: 不入缓存, release 时销毁 */
+        }
+    }
+    em3d_mutex_unlock(&g_ldpc_cache_mu);
+    return ret;
+}
+
+static void nrldpc_release_cached(NrLdpc *g) {
+    if (!g) return;
+    int cached = 0;
+    em3d_mutex_lock(&g_ldpc_cache_mu);
+    for (int i = 0; i < LDPC_CACHE_SLOTS; i++) {
+        if (g_ldpc_cache[i].g == g) {
+            if (g_ldpc_cache[i].refs > 0) g_ldpc_cache[i].refs--;
+            cached = 1;
+            break;
+        }
+    }
+    em3d_mutex_unlock(&g_ldpc_cache_mu);
+    if (!cached) nrldpc_destroy(g);
 }
 
 
@@ -2115,7 +2155,7 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
         tx_sum += (double)cur.tx_used;
     }
     }
-    /* ldpc kept alive in g_ldpc_cache */
+    nrldpc_release_cached(ldpc);   /* 归还引用; 图仍留在缓存中供下次复用 */
     if (n_ok == 0) return -1;
 
     *out = last;

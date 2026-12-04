@@ -50,7 +50,7 @@ WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopen
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
 
-.PHONY: all test win64 clean tsan asan glsl-check bench bench-quick shared test-py
+.PHONY: all test win64 gui gui-smoke clean tsan asan glsl-check bench bench-quick shared test-py
 
 all: $(CORE_LIB) $(CLI_BIN)
 
@@ -128,6 +128,37 @@ $(BUILD_DIR)/winobj/%.o: %.cpp $(HDRS) $(GUI_HDRS)
 win64: $(WIN_C_OBJS) $(WIN_CXX_OBJS)
 	$(WINCXX) -O3 $(WIN_C_OBJS) $(WIN_CXX_OBJS) -o $(BUILD_DIR)/em3d_studio.exe $(WIN_LIBS)
 	@echo "[OK] Built $(BUILD_DIR)/em3d_studio.exe"
+
+# ---- 原生 GUI (Linux / macOS, P8): 同一份 studio_app.cpp, 窗口与输入用 GLFW (Debian/Ubuntu: libglfw3-dev; macOS: brew install glfw) ----
+GUI_BIN      := $(BUILD_DIR)/em3d_studio
+GLFW_CFLAGS  ?= $(shell pkg-config --cflags glfw3 2>/dev/null)
+GLFW_LIBS    ?= $(shell pkg-config --libs glfw3 2>/dev/null || echo -lglfw)
+ifeq ($(UNAME_S),Darwin)
+    GUI_SYS_LIBS := -framework OpenGL -framework Cocoa -framework IOKit
+else
+    GUI_SYS_LIBS := -ldl
+endif
+GUI_INC      := -Iinclude -Isrc/core -Isrc/gui_win32 -Ithird_party/imgui -Ithird_party/implot
+GUI_CXXFLAGS := -O2 -std=c++17 $(GUI_INC) $(GLFW_CFLAGS) $(EXTRA_CFLAGS)
+GUI_CFLAGS   := -O2 -std=c11 $(GUI_INC) $(EXTRA_CFLAGS)
+GUI_IMGUI    := third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp third_party/imgui/imgui_tables.cpp \
+                third_party/imgui/imgui_widgets.cpp third_party/imgui/imgui_impl_glfw.cpp third_party/imgui/imgui_impl_opengl3.cpp \
+                third_party/implot/implot.cpp third_party/implot/implot_items.cpp
+GUI_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/guiobj/%.o,$(GL_C_SRCS))
+GUI_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/guiobj/%.o,$(GUI_IMGUI) src/gui_win32/studio_app.cpp)
+$(BUILD_DIR)/guiobj/%.o: %.c $(GUI_HDRS) src/gui_win32/gfx.h src/gui_win32/render.h src/gui_win32/glcore.h
+	@mkdir -p $(dir $@)
+	$(CC) $(GUI_CFLAGS) -c $< -o $@
+$(BUILD_DIR)/guiobj/%.o: %.cpp $(HDRS) $(GUI_HDRS) src/gui_win32/gui_port.h src/gui_win32/main_glfw.inc
+	@mkdir -p $(dir $@)
+	$(CXX) $(GUI_CXXFLAGS) -c $< -o $@
+$(GUI_BIN): $(GUI_C_OBJS) $(GUI_CXX_OBJS) $(CORE_LIB)
+	$(CXX) $(GUI_C_OBJS) $(GUI_CXX_OBJS) $(CORE_LIB) -o $@ $(GLFW_LIBS) $(GUI_SYS_LIBS) $(LDFLAGS) $(EXTRA_LDFLAGS)
+gui: $(GUI_BIN)
+	@echo "[OK] Built $(GUI_BIN)"
+# 无显示器环境 (CI) 用 Xvfb 启动 GUI 渲染 30 帧, 检查确实画出了界面
+gui-smoke: $(GUI_BIN)
+	sh tools/gui_smoke.sh $(GUI_BIN)
 
 # ---- Sanitizer 变体 (Linux / macOS, GCC 或 Clang) ----
 # ThreadSanitizer: 发现数据竞争时测试进程以退出码 66 结束, make test 随之失败

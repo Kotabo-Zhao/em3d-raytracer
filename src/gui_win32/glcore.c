@@ -71,11 +71,17 @@ GLFN(void, glBindBufferBase, (GLenum, GLuint, GLuint));
 GLFN(void, glGetBufferSubData, (GLenum, GLintptr, GLsizeiptr, void*));
 #undef GLFN
 
+#ifdef _WIN32
 static void *proc(const char *n) {
     void *p = (void *)wglGetProcAddress(n);
     if (!p) p = (void *)GetProcAddress(GetModuleHandleA("opengl32.dll"), n);
     return p;
 }
+#else
+static void *(*g_gl_loader)(const char *) = NULL;
+void gl_set_loader(void *(*loader)(const char *name)) { g_gl_loader = loader; }
+static void *proc(const char *n) { return g_gl_loader ? g_gl_loader(n) : NULL; }
+#endif
 
 int gl_load(void) {
     int missing = 0;

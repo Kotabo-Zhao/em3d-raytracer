@@ -84,6 +84,13 @@ def _load():
                                    C.c_void_p, C.c_void_p, C.c_uint64]),
         "c38_cdl_get_ray": (C.c_int, [C.c_void_p, C.c_int, C.c_void_p]),
         "c38_cdl_cfr": (None, [C.c_void_p, C.c_double, C.c_int, C.c_double, C.c_void_p]),
+        # P3 接收机 (include/em3d/nr_rx.h)
+        "nr_ssb_fmt_default": (None, [C.c_void_p, C.c_int, C.c_double]),
+        "nr_ssb_waveform": (C.c_int, [C.c_void_p, C.c_int, C.c_uint64, C.c_void_p]),
+        "nr_sync_channel": (C.c_int, [C.c_void_p, C.c_void_p, C.c_int, C.c_void_p, C.c_void_p]),
+        "nr_cell_search": (C.c_int, [C.c_void_p, C.c_void_p, C.c_int, C.c_void_p]),
+        "nr_olla_init": (None, [C.c_void_p, C.c_double, C.c_double]),
+        "nr_olla_run_link": (C.c_int, [C.c_void_p, C.c_void_p, C.c_void_p, C.c_double, C.c_int, C.c_void_p, C.c_void_p]),
     }
     for name, (res, args) in sig.items():
         f = getattr(lib, name)
@@ -353,3 +360,69 @@ class Cdl:
         h = np.zeros((n_sc, n_rx, n_tx), dtype=np.complex64)
         _lib.c38_cdl_cfr(self._buf, t_s, n_sc, scs_hz, h.ctypes.data)
         return h
+
+
+# ---------------- P3: 接收机 ----------------
+class SsbFmt(C.Structure):
+    _fields_ = [("n_fft", C.c_int), ("cp", C.c_int), ("scs_hz", C.c_double)]
+
+
+class SyncChan(C.Structure):
+    _fields_ = [("tdl_model", C.c_int), ("ds_ns", C.c_double), ("cfo_hz", C.c_double), ("snr_db", C.c_double),
+                ("offset", C.c_int), ("seed", C.c_uint64)]
+
+
+class CellSearch(C.Structure):
+    _fields_ = [("n_id2", C.c_int), ("n_id1", C.c_int), ("cell_id", C.c_int), ("timing", C.c_int),
+                ("cfo_hz", C.c_double), ("pss_metric", C.c_double), ("sss_metric", C.c_double)]
+
+
+class OllaStat(C.Structure):
+    _fields_ = [("n_tb", C.c_long), ("n_nack", C.c_long), ("bler", C.c_double), ("mean_mcs", C.c_double),
+                ("final_offset_db", C.c_double), ("bler_last_half", C.c_double)]
+
+
+def ssb_fmt(n_fft=256, scs_hz=15e3):
+    f = SsbFmt()
+    _lib.nr_ssb_fmt_default(C.byref(f), n_fft, scs_hz)
+    return f
+
+
+def ssb_waveform(fmt, cell_id, seed=1):
+    import numpy as np
+    out = np.zeros(4 * (fmt.n_fft + fmt.cp), dtype=np.complex64)
+    if _lib.nr_ssb_waveform(C.byref(fmt), cell_id, seed, out.ctypes.data) != 0:
+        raise ValueError("bad SSB format / cell id")
+    return out
+
+
+def sync_channel(fmt, ssb, win_len, tdl=None, ds_ns=300.0, cfo_hz=0.0, snr_db=30.0, offset=0, seed=1):
+    """tdl: None (AWGN) 或 'A'..'E'"""
+    import numpy as np
+    s = np.ascontiguousarray(ssb, dtype=np.complex64)
+    rx = np.zeros(win_len, dtype=np.complex64)
+    ch = SyncChan(-1 if tdl is None else "ABCDE".index(tdl), ds_ns, cfo_hz, snr_db, offset, seed)
+    if _lib.nr_sync_channel(C.byref(fmt), s.ctypes.data, win_len, C.byref(ch), rx.ctypes.data) != 0:
+        raise ValueError("offset outside the window")
+    return rx
+
+
+def cell_search(fmt, rx):
+    import numpy as np
+    r = np.ascontiguousarray(rx, dtype=np.complex64)
+    out = CellSearch()
+    if _lib.nr_cell_search(C.byref(fmt), r.ctypes.data, len(r), C.byref(out)) != 0:
+        raise ValueError("window too short")
+    return out
+
+
+def olla_link(cfg, ch, target=0.1, step_db=0.5, bias_db=3.0, n_tb=100):
+    """真实链路 OLLA -> (OllaStat, trace[n_tb, 3] = (mcs, offset_db, ack))"""
+    import numpy as np
+    o = C.create_string_buffer(128)
+    _lib.nr_olla_init(o, target, step_db)
+    st = OllaStat()
+    tr = np.zeros((n_tb, 3))
+    if _lib.nr_olla_run_link(o, cfg._buf, ch._buf, bias_db, n_tb, C.byref(st), tr.ctypes.data) != 0:
+        raise RuntimeError("olla run failed")
+    return st, tr

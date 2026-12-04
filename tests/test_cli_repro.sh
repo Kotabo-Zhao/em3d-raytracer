@@ -59,5 +59,15 @@ check "errors: unknown option rejected (no silent typos)" test $rc -eq 2
 "$CLI" config-schema > schema.json 2>/dev/null
 check "config-schema: prints all NrCfg fields with defaults" sh -c "grep -q '\"seed\": 20261201' schema.json && grep -q '\"ce_mode\": \"lmmse\"' schema.json"
 
+# P1: nr-grid 资源网格
+"$CLI" nr-grid --dmrs-type 2 --add-pos 2 --set ptrs_en=1 --set n_prb=10 --save-config g.json --out g1.csv --dump gd >/dev/null 2>&1
+"$CLI" nr-grid --config g.json --out g2.csv >/dev/null 2>&1
+check "nr-grid: config reproduces output byte-for-byte (grid params saved in run)" cmp g1.csv g2.csv
+check "nr-grid: RE accounting adds up (14 x 120 RE) and DM-RS/PT-RS present" \
+    awk -F, '$1=="total"{ if ($3+$4+$5+$6+$7 != 14*120 || $5 == 0 || $6 == 0) exit 1; ok=1 } END{ exit !ok }' g1.csv
+check "nr-grid: --dump writes grid_type.npy and tx_slot.npy" sh -c "test -s gd/grid_type.npy && test -s gd/tx_slot.npy"
+"$CLI" nr-grid --l0 5 --out - > /dev/null 2>&1; rc=$?
+check "nr-grid: invalid dmrs-TypeA-Position rejected with exit 2" test $rc -eq 2
+
 echo "[test_cli_repro] $pass passed, $fail failed"
 test "$fail" -eq 0

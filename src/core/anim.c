@@ -499,8 +499,10 @@ long anim_vcd_load(AnimBus *b, const char *path, const char *clk, const char *fi
         while (vcd_tok(f, tok, sizeof tok)) {
             if (tok[0] == '#') {
                 if (have_time) {
-                    VCD_SAMPLE();
+                    /* 有时钟: 先采样 (沿前值) 再应用; 无时钟: 先应用再采样 (每个时间戳结束时的值) */
+                    if (clk_i >= 0) VCD_SAMPLE();
                     for (int k = 0; k < ns; k++) if (dirty[k]) { sig[k].val = nv[k]; dirty[k] = 0; }
+                    if (clk_i < 0) VCD_SAMPLE();
                 }
                 now = atof(tok + 1); have_time = 1;
                 continue;
@@ -524,7 +526,11 @@ long anim_vcd_load(AnimBus *b, const char *path, const char *clk, const char *fi
             if (k == clk_i || !have_time) sig[k].val = v;   /* 时钟立即生效; 第一个时间戳之前的 $dumpvars 也是 */
             else { nv[k] = v; dirty[k] = 1; }
         }
-        if (have_time) VCD_SAMPLE();
+        if (have_time) {
+            if (clk_i >= 0) VCD_SAMPLE();
+            for (int k = 0; k < ns; k++) if (dirty[k]) { sig[k].val = nv[k]; dirty[k] = 0; }
+            if (clk_i < 0) VCD_SAMPLE();
+        }
 #undef VCD_SAMPLE
         free(nv); free(dirty);
     }

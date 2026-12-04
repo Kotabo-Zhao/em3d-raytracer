@@ -22,6 +22,7 @@
 #include "em3d/fxp.h"
 #include "em3d/nr_sls.h"
 #include "em3d/edu.h"
+#include "em3d/anim.h"
 #include "em3d/npy.h"
 #include "em3d/platform.h"
 #include <stdint.h>
@@ -71,6 +72,7 @@ static void usage(void) {
         "                    系统级: 19/7 站 wrap-around, 38.901 UMa, RSRP 关联, 几何 SINR, RR/PF/MaxCI 子带调度 + EESM/OLLA;\n"
         "                    输出 SINR/吞吐分位数与 5%% 边缘吞吐; --per-ue 每 UE 一行 (画 CDF); --tilt-sweep 下倾扫描选最优 (网规闭环)\n"
         "  em3d_cli edu modules|problems|run|slots|template|grade ...   教学平台: 课程模块/排障题库/学员插槽/一键评分 (em3d_cli edu help)\n"
+        "  em3d_cli anim list|run|replay|vcd ...                         动画引擎: 引擎驱动的动画 → JSON 帧 / 单文件 HTML 播放器, RTL VCD 导入 (em3d_cli anim help)\n"
         "  em3d_cli nr-grid [--l0 2|3] [--add-pos 0..3] [--dmrs-type 1|2] [--slot N] [--dump DIR]\n"
         "                    时隙 PDSCH 资源网格 (DM-RS/PT-RS/数据 RE 统计, 每符号 CP); 使用 NrCfg 的 n_prb/scs_khz/n_sym/n_id/ptrs_en;\n"
         "                    --dump 写 DIR/grid_type.npy (u8 [14,12·n_prb]) 与 DIR/tx_slot.npy (c64 时域样点)\n"
@@ -1380,6 +1382,91 @@ static int cmd_edu(int argc, char **argv) {
     return rc;
 }
 
+/* ---- 动画引擎 (P10) ---- */
+static int anim_emit(const AnimBus *b, const char *hdr, const char *json, const char *html, const char *title, int frames, FILE *o) {
+    if (json && anim_bus_save_json(b, json, hdr)) { perror(json); return 1; }
+    if (html && anim_export_html(b, html, title, hdr)) { perror(html); return 1; }
+    fprintf(o, "frames=%ld tracks=%d timebase_unit=%s hash=%016llx\n", anim_bus_nframes(b), anim_bus_ntracks(b),
+            anim_bus_unit(b), (unsigned long long)anim_bus_hash(b));
+    if (frames)
+        for (long i = 0; i < anim_bus_nframes(b); i++) fprintf(o, "%ld,%.6g,%s\n", i, anim_bus_time(b, i), anim_bus_caption(b, i));
+    return 0;
+}
+static int cmd_anim(int argc, char **argv) {
+    const char *sub = argc >= 3 ? argv[2] : "help";
+    const char *id = NULL, *json = NULL, *html = NULL, *clk = NULL, *filter = NULL, *sgn = NULL;
+    const char *sets[ANIM_MAX_PARAMS * 2]; int nset = 0, frames = 0;
+    uint64_t seed = 1;
+    for (int i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--json") && i + 1 < argc) json = argv[++i];
+        else if (!strcmp(argv[i], "--html") && i + 1 < argc) html = argv[++i];
+        else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(argv[i], "--set") && i + 1 < argc && nset < (int)(sizeof sets / sizeof sets[0])) sets[nset++] = argv[++i];
+        else if (!strcmp(argv[i], "--clk") && i + 1 < argc) clk = argv[++i];
+        else if (!strcmp(argv[i], "--filter") && i + 1 < argc) filter = argv[++i];
+        else if (!strcmp(argv[i], "--signed") && i + 1 < argc) sgn = argv[++i];
+        else if (!strcmp(argv[i], "--frames")) frames = 1;
+        else if (argv[i][0] != '-' && !id) id = argv[i];
+        else { fprintf(stderr, "em3d_cli anim: unknown option %s\n", argv[i]); return 2; }
+    }
+    FILE *o = stdout;
+    if (!strcmp(sub, "list")) {
+        for (int i = 0; i < anim_count(); i++) {
+            const AnimDef *d = anim_get(i);
+            fprintf(o, "%-20s %s %s [%s] %s  <- %s\n", d->id, d->module, d->level, d->priority, d->title, d->source);
+            for (int k = 0; k < d->n_params; k++)
+                fprintf(o, "    --set %s=%g  (%g..%g) %s\n", d->params[k].name, d->params[k].def, d->params[k].lo, d->params[k].hi, d->params[k].desc);
+        }
+        return 0;
+    }
+    if (!strcmp(sub, "run")) {
+        const AnimDef *d = anim_find(id);
+        if (!d) { fprintf(stderr, "em3d_cli anim run: unknown animation %s (em3d_cli anim list)\n", id ? id : "(none)"); return 2; }
+        AnimArgs a; anim_args_default(d, &a, seed);
+        for (int k = 0; k < nset; k++) {
+            char key[64]; const char *eq = strchr(sets[k], '=');
+            if (!eq || (size_t)(eq - sets[k]) >= sizeof key) { fprintf(stderr, "em3d_cli anim: bad --set %s\n", sets[k]); return 2; }
+            memcpy(key, sets[k], (size_t)(eq - sets[k])); key[eq - sets[k]] = 0;
+            if (anim_args_set(d, &a, key, atof(eq + 1))) { fprintf(stderr, "em3d_cli anim: bad parameter %s\n", sets[k]); return 2; }
+        }
+        AnimBus *b = anim_bus_new(1 << 16);
+        if (!b) return 1;
+        long n = anim_run(d, &a, b);
+        int rc = 1;
+        if (n > 0) {
+            char hdr[2048]; anim_header_json(d, &a, b, hdr, sizeof hdr);
+            rc = anim_emit(b, hdr, json, html, d->title, frames, o);
+        } else fprintf(stderr, "em3d_cli anim run: %s failed\n", d->id);
+        anim_bus_free(b);
+        return rc;
+    }
+    if (!strcmp(sub, "replay") || !strcmp(sub, "vcd")) {
+        if (!id) { fprintf(stderr, "em3d_cli anim %s: need a file\n", sub); return 2; }
+        AnimBus *b = anim_bus_new(1 << 20);
+        if (!b) return 1;
+        char err[256] = "";
+        long n = !strcmp(sub, "replay") ? (anim_bus_load_json(b, id, err, sizeof err) ? -1 : anim_bus_nframes(b))
+                                        : anim_vcd_load(b, id, clk, filter, sgn, err, sizeof err);
+        int rc = 1;
+        if (n < 0) fprintf(stderr, "em3d_cli anim %s: %s\n", sub, err);
+        else {
+            char hdr[512];
+            snprintf(hdr, sizeof hdr, "{\"id\":\"%s\",\"source\":\"%s\",\"git\":\"%s\"}", !strcmp(sub, "vcd") ? "vcd" : "replay", sub, em3d_git_hash());
+            rc = anim_emit(b, hdr, json, html, id, frames, o);
+        }
+        anim_bus_free(b);
+        return rc;
+    }
+    fprintf(stdout,
+        "em3d_cli anim list                                   已登记的动画 (id、课程模块、驱动函数、参数)\n"
+        "em3d_cli anim run ID [--seed N] [--set k=v]... [--json f.json] [--html f.html] [--frames]\n"
+        "                                                     跑引擎生成帧; 打印帧数与校验和 (同一 seed 逐帧一致)\n"
+        "em3d_cli anim replay f.json [--html f.html]          离线回放转储, 校验和与原始运行相同\n"
+        "em3d_cli anim vcd wave.vcd [--clk clk] [--filter s] [--signed a,b] [--json ..] [--html ..]\n"
+        "                                                     RTL 波形导入: 每个时钟上升沿一帧\n");
+    return strcmp(sub, "help") ? 2 : 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) { usage(); return 0; }
     if (!strcmp(argv[1], "probe"))         return cmd_probe(argc, argv);
@@ -1402,6 +1489,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "fx-loss"))       return cmd_fx_loss(argc, argv);
     if (!strcmp(argv[1], "sls"))           return cmd_sls(argc, argv);
     if (!strcmp(argv[1], "edu"))           return cmd_edu(argc, argv);
+    if (!strcmp(argv[1], "anim"))          return cmd_anim(argc, argv);
     if (!strcmp(argv[1], "config-schema")) return cmd_config_schema();
     if (!strcmp(argv[1], "--version") || !strcmp(argv[1], "version")) { printf("em3d %s\n", em3d_git_hash()); return 0; }
     usage();

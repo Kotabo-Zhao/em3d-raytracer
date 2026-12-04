@@ -54,8 +54,8 @@ int nrldpc_check(NrLdpc *g, const unsigned char *x);
 void nrldpc_syndrome(NrLdpc *g, const unsigned char *x, unsigned char *synd);
 
 /* 分层 offset min-sum 译码。
- * llr: 长度 nb*Zc 的信道 LLR (0..1 约定为正表示比特 0 更可能),
- *      打孔位调用方置 0 (擦除)。
+ * llr: 长度 n = (nb-2)*Zc 的传输码字 LLR (正值表示比特 0 更可能);
+ *      前 2*Zc 个打孔系统位由译码器内部按擦除 (LLR = 0) 补上, 调用方不传。
  * out: 长度 nb*Zc 的硬判决输出, 可为 NULL。
  * max_iter: 迭代轮数 (分层调度下每轮遍历全部校验行)。
  * offset: 归一化偏移 (典型 0.5)。

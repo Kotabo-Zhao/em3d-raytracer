@@ -90,7 +90,7 @@ static void draw_deriv_step_card(int step_no, const char *title, const char *why
     }
 
     if (takeaway && takeaway[0]) {
-        ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.35f, 1.0f), "观察要点: %s", takeaway);
+        draw_colored_wrapped(ImVec4(0.98f, 0.80f, 0.35f, 1.0f), "观察要点: %s", takeaway);
     }
     ImGui::Separator();
     ImGui::PopID();
@@ -653,8 +653,8 @@ static const char *g_eng_simplify_lte[10] = {
 static void draw_quest_body_embedded(int q) {
     g_quest_idx = std::max(0, std::min(9, q));
     float avail_w = ImGui::GetContentRegionAvail().x;
-    float bit_bar_h = ImGui::GetTextLineHeightWithSpacing() * 3.1f + ImGui::GetStyle().WindowPadding.y * 2.0f + S(12.0f);
-    float body_h = std::max(S(260.0f), ImGui::GetContentRegionAvail().y - bit_bar_h - ImGui::GetStyle().ItemSpacing.y);
+    float bit_bar_h = ImGui::GetTextLineHeightWithSpacing() * 4.2f + ImGui::GetStyle().WindowPadding.y * 2.0f + S(18.0f);
+    float body_h = std::max(S(460.0f), ImGui::GetContentRegionAvail().y - bit_bar_h - ImGui::GetStyle().ItemSpacing.y);
     float left_w = clampf(avail_w * 0.45f, S(300.0f), avail_w - S(340.0f));
 
     MimoTeachCalc mimo_c = {};
@@ -1601,28 +1601,29 @@ static void draw_quest_body_embedded(int q) {
                            g_nrcfg.n_rx, g_nrcfg.n_layers, sp.sc, sp.rb);
         ImGui::SameLine();
         if (ImGui::SmallButton("进入 ④ 数字IC · 单子载波矩阵审计 →")) { g_ic_rtl_tab_req = 0; g_active_workspace = 3; }
-        if (sp.valid) {
-            char b0[64], b1[64], b2[64], b3[64], b4[64], b5[64], b6[64];
-            snprintf(b0, sizeof(b0), "1.编码比特\nb0=%d (扰%d)", sp.tx_coded_bits[0], sp.scram_bits[0]);
-            snprintf(b1, sizeof(b1), "2.Gray-QAM\ns=%+.2f%+.2fj", sp.tx_sym_re[0], sp.tx_sym_im[0]);
-            snprintf(b2, sizeof(b2), "3.3D信道\nH00=%+.2f%+.2fj", sp.h_true_re[0], sp.h_true_im[0]);
-            snprintf(b3, sizeof(b3), "4.加噪接收\ny0=%+.2f%+.2fj", sp.y_dfe_re[0], sp.y_dfe_im[0]);
-            snprintf(b4, sizeof(b4), "5.MIMO均衡\ns_hat=%+.2f%+.2fj", sp.s_hat_re[0], sp.s_hat_im[0]);
-            snprintf(b5, sizeof(b5), "6.解扰LLR\nLLR=%+.2f", sp.llr_descr[0]);
-            snprintf(b6, sizeof(b6), "7.译码还原\nb_hat=%d (%s)", sp.hard_bits[0], (sp.hard_bits[0] == sp.tx_coded_bits[0]) ? "正确" : "翻转");
-            const char *nodes[7] = { b0, b1, b2, b3, b4, b5, b6 };
-            ImDrawList *dl = ImGui::GetWindowDrawList();
-            ImVec2 bp = ImGui::GetCursorScreenPos();
-            float bw = (avail_w - S(26.0f) - 6.0f * S(12.0f)) / 7.0f, bh = S(42.0f);
+        if (sp.valid && ImGui::BeginTable("##BitFlow7", 7, ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_RowBg)) {
+            static const char *hdrs[7] = { "1.编码比特", "2.Gray-QAM", "3.信道 H00", "4.加噪接收", "5.MIMO均衡", "6.解扰LLR", "7.译码还原" };
+            char vals[7][64];
+            snprintf(vals[0], 64, "b0=%d (扰%d)", sp.tx_coded_bits[0], sp.scram_bits[0]);
+            snprintf(vals[1], 64, "%+.2f%+.2fj", sp.tx_sym_re[0], sp.tx_sym_im[0]);
+            snprintf(vals[2], 64, "%+.2f%+.2fj", sp.h_true_re[0], sp.h_true_im[0]);
+            snprintf(vals[3], 64, "%+.2f%+.2fj", sp.y_dfe_re[0], sp.y_dfe_im[0]);
+            snprintf(vals[4], 64, "%+.2f%+.2fj", sp.s_hat_re[0], sp.s_hat_im[0]);
+            snprintf(vals[5], 64, "%+.2f", sp.llr_descr[0]);
+            snprintf(vals[6], 64, "b=%d (%s)", sp.hard_bits[0], (sp.hard_bits[0] == sp.tx_coded_bits[0]) ? "✓正确" : "✗翻转");
+            for (int i = 0; i < 7; i++) ImGui::TableSetupColumn(hdrs[i]);
+            ImGui::TableHeadersRow();
+            ImGui::TableNextRow();
             for (int i = 0; i < 7; i++) {
-                float x = bp.x + i * (bw + S(12.0f));
-                bool err = (i == 6 && sp.hard_bits[0] != sp.tx_coded_bits[0]);
-                dl->AddRectFilled(ImVec2(x, bp.y), ImVec2(x + bw, bp.y + bh), err ? IM_COL32(120, 32, 36, 230) : (i == 6 ? IM_COL32(18, 92, 62, 230) : IM_COL32(18, 32, 54, 235)), S(5.0f));
-                dl->AddRect(ImVec2(x, bp.y), ImVec2(x + bw, bp.y + bh), err ? IM_COL32(248, 113, 113, 255) : IM_COL32(62, 165, 225, 220), S(5.0f));
-                dl->AddText(ImVec2(x + S(6.0f), bp.y + S(4.0f)), IM_COL32(236, 244, 255, 255), nodes[i]);
-                if (i < 6) dl->AddLine(ImVec2(x + bw, bp.y + bh * 0.5f), ImVec2(x + bw + S(12.0f), bp.y + bh * 0.5f), IM_COL32(90, 210, 245, 220), 1.8f);
+                ImGui::TableSetColumnIndex(i);
+                if (i == 6) {
+                    bool err = (sp.hard_bits[0] != sp.tx_coded_bits[0]);
+                    ImGui::TextColored(err ? ImVec4(0.98f, 0.42f, 0.42f, 1.0f) : ImVec4(0.30f, 0.94f, 0.65f, 1.0f), "%s", vals[i]);
+                } else {
+                    ImGui::TextUnformatted(vals[i]);
+                }
             }
-            ImGui::Dummy(ImVec2(avail_w - S(16.0f), bh));
+            ImGui::EndTable();
         } else {
             ImGui::TextDisabled("等待链路计算完成后显示第 0 号比特的完整流转过程...");
         }

@@ -130,7 +130,9 @@ static void draw_sls_lab(void) {
 
     /* 右栏: 2x2 宽屏系统级图表区 (每图配独立原理与成因说明) */
     ImGui::BeginChild("##SlsChartCol", ImVec2(-1, avail_h), true);
-    ImGui::Columns(2, "##Sls2x2", false);
+    if (ImGui::BeginTable("##Sls2x2", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
     float plot_h = std::max(S(185.0f), (avail_h - S(150.0f)) * 0.50f);
 
     /* 左上: 拓扑与撒点 SINR */
@@ -156,7 +158,7 @@ static void draw_sls_lab(void) {
         "靠近基站主瓣方向路损小且邻区干扰弱，呈蓝色高 SINR；处于小区交界或室内 O2I 穿损区域时，服务信号衰减且受相邻同频基站干扰叠加，呈红色低 SINR。"
     );
 
-    ImGui::NextColumn();
+    ImGui::TableSetColumnIndex(1);
 
     /* 右上: 几何 SINR CDF */
     if (s_have && ImPlot::BeginPlot("2. 几何 SINR 累积分布曲线 (CDF)##slsg", ImVec2(-1, plot_h))) {
@@ -170,7 +172,7 @@ static void draw_sls_lab(void) {
         "曲线形态由 3GPP TR 38.901 路损、对数正态阴影衰落、室内 O2I 穿损与同频多站干扰共同决定；关闭 Wrap-Around 会使外圈小区缺少邻区干扰导致曲线虚高。"
     );
 
-    ImGui::NextColumn();
+    ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0);
     ImGui::Spacing();
 
     /* 左下: 吞吐 CDF */
@@ -190,7 +192,7 @@ static void draw_sls_lab(void) {
         "Max-C/I 永远把资源给信道最好的近点用户（总吞吐最高但边缘饿死）；RR 机械轮询最公平但损失多用户分集增益；PF 按瞬时速率与历史均速之比选人，兼顾容量与公平性。"
     );
 
-    ImGui::NextColumn();
+    ImGui::TableSetColumnIndex(1);
     ImGui::Spacing();
 
     /* 右下: 电下倾扫描 */
@@ -208,7 +210,8 @@ static void draw_sls_lab(void) {
         "扫描天线垂直电下倾角对全网 5% 边缘与 50% 中位 SINR 的影响，峰值处即为当前站间距下的最优网规下倾角。",
         "下倾过小会导致主瓣打穿本小区、越区干扰邻区（同频干扰激增）；下倾过大则本小区边缘落入垂直旁瓣（覆盖空洞），因此在两者平衡点出现最佳 SINR 峰值。"
     );
-    ImGui::Columns(1);
+        ImGui::EndTable();
+    }
     ImGui::EndChild();
 }
 

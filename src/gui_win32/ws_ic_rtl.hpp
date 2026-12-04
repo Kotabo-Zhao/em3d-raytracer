@@ -117,6 +117,9 @@ static void draw_fx_budget_section(void) {
         ImPlot::PlotLine("SQNR", s_w.data(), s_sq.data(), (int)s_w.size());
         ImPlot::EndPlot();
     }
+                    draw_chart_note(
+                        "量化 bit-true 256 点基-2 FFT 输出信噪量化比 (SQNR) 随数据位宽 (8~16 bit) 增长的规律。",
+                        "定点蝶形运算每增加 1 bit 数据位宽，量化底噪降低约 6.02 dB；若位宽过窄，8 级蝶形舍入误差累积会显著劣化高频子载波 EVM。");
     ImGui::TextDisabled("约 6 dB/bit; 每级 1/2 缩放使总增益 1/N, 随机输入 rms 0.25 时 16 位约 60 dB。全链路定点档的 BLER 损耗用 em3d_cli fx-loss。");
 }
 
@@ -171,6 +174,9 @@ static void draw_probe_replay() {
             ImPlot::PlotLine("估计", xs.data(), me.data(), n_sc);
             ImPlot::EndPlot();
         }
+                    draw_chart_note(
+                        "对比离线回放 .npy 探针中信道估计与真值的幅度曲线，用于 RTL 与 C 黄金模型逐点核对。",
+                        "若 RTL 估计曲线相对 C 模型出现明显偏离，通常源于定点缩放移位、导频索引对齐或复数共轭符号错误。");
         ImGui::TableNextColumn();
         if (sh && sh->ndim == 2 && ImPlot::BeginPlot("均衡输出星座 (层0)", ImVec2(-1, h), ImPlotFlags_Equal)) {
             ImPlot::SetupAxes("I", "Q");
@@ -185,12 +191,18 @@ static void draw_probe_replay() {
             if (b) ImPlot::PlotScatter("发端星座点", ti.data(), tq.data(), n);
             ImPlot::EndPlot();
         }
+                    draw_chart_note(
+                        "展示离线回放 .npy 探针的均衡输出星座点分布，检验定点 MIMO 均衡器是否引入相位或幅度畸变。",
+                        "硬件矩阵求逆/Cholesky 溢出或块浮点指数对齐错误会直接表现为星座点整体缩放异常或旋转发散。");
         ImGui::TableNextColumn();
         if (ld && ImPlot::BeginPlot("解扰后 LLR 分布", ImVec2(-1, h))) {
             ImPlot::SetupAxes("LLR", "计数", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
             ImPlot::PlotHistogram("llr.descr", (const float *)ld->data, (int)ld->count, 60);
             ImPlot::EndPlot();
         }
+                    draw_chart_note(
+                        "展示 .npy 探针解扰后的软比特 LLR 分布，用于核对软解调位宽与饱和截断行为。",
+                        "LLR 符号决定硬判决 0/1，幅度决定译码置信度；若两端出现大量尖峰堆积说明定点 LLR 发生严重饱和截断。");
         ImGui::EndTable();
     }
 }

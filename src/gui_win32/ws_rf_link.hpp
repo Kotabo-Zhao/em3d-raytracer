@@ -297,7 +297,8 @@ static void draw_rf_link_workspace() {
                     "两级频偏 (CFO): 多普勒f_d=%.1f Hz | CP粗估计=%+.1f Hz | 双DM-RS细估计=%+.1f Hz | 补偿后残余=%+.1f Hz",
                     g_nr.doppler_hz, g_nr.cfo_coarse_hz, g_nr.cfo_fine_hz, g_nr.cfo_res_hz);
 
-                ImGui::Columns(2, nullptr, false);
+                if (ImGui::BeginTable("##RfTbl1", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+                    ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0);
                 /* 图1: 真实 van de Beek CP 滑窗自相关 + 定时峰值 */
                 if (ImPlot::BeginPlot("真实 CP 滑窗自相关 (van de Beek ML)", ImVec2(-1, std::max(S(145.0f), ImGui::GetContentRegionAvail().y * 0.34f)))) {
                     ImPlot::SetupAxes("样点索引 d", "Λ(d)");
@@ -307,7 +308,10 @@ static void draw_rf_link_workspace() {
                     ImPlot::PlotInfLines("CP粗同步峰", &pk, 1);
                     ImPlot::EndPlot();
                 }
-                ImGui::NextColumn();
+                    draw_chart_note(
+                        "利用 OFDM 循环前缀与符号尾部的相关性定位符号起始点；尖峰位置即粗定时，峰值相位对应粗频偏。",
+                        "CP 是符号末尾的周期拷贝，滑动相关在对齐点达到最大；信噪比越低或多径越长，主峰越低且旁瓣抬升。");
+                ImGui::TableSetColumnIndex(1);
                 /* 图2: STO 频域相位斜坡 (补偿前 vs 补偿后) */
                 int np_p = std::min(64, std::max(2, g_nr.sto_phase_n));
                 if (ImPlot::BeginPlot("STO 频域导频相位斜坡 (去旋转前后)", ImVec2(-1, std::max(S(145.0f), ImGui::GetContentRegionAvail().y * 0.34f)))) {
@@ -316,9 +320,14 @@ static void draw_rf_link_workspace() {
                     ImPlot::PlotLine("去旋转补偿后", g_nr.sto_phase_comp, np_p);
                     ImPlot::EndPlot();
                 }
-                ImGui::Columns(1);
+                    draw_chart_note(
+                        "展示导频子载波相位随频率的变化斜率；补偿前呈明显斜坡，补偿后应基本拉平。",
+                        "时域采样定时偏移 Δn 在频域产生线性相位旋转 -2π·k·Δn/N，若不补偿会导致高阶 QAM 星座整体旋转错判。");
+                ImGui::EndTable();
+                }
 
-                ImGui::Columns(2, nullptr, false);
+                if (ImGui::BeginTable("##RfTbl2", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+                    ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0);
                 /* 图3: CFO 14符号相位旋转轨迹 (补偿前 vs NCO补偿后) */
                 float sym_x[14];
                 for (int s = 0; s < 14; s++) sym_x[s] = (float)s;
@@ -328,7 +337,10 @@ static void draw_rf_link_workspace() {
                     ImPlot::PlotLine("NCO 补偿后", sym_x, g_nr.cfo_sym_phase_comp, 14);
                     ImPlot::EndPlot();
                 }
-                ImGui::NextColumn();
+                    draw_chart_note(
+                        "追踪一个时隙 14 个 OFDM 符号的累积相位漂移；NCO 补偿后残余相位应贴近 0 rad。",
+                        "收发晶振频差与 UE 高速移动多普勒共同引入载波频偏 Δf，使符号相位随时间线性旋转并产生子载波间干扰 (ICI)。");
+                ImGui::TableSetColumnIndex(1);
                 /* 图4: 时域 14 符号 Jakes-Wiener 插值系数 (l0=2, l1=11) */
                 if (ImPlot::BeginPlot("时域 14 符号 Jakes-Wiener 插值系数", ImVec2(-1, std::max(S(145.0f), ImGui::GetContentRegionAvail().y * 0.34f)))) {
                     ImPlot::SetupAxes("OFDM 符号 l (0..13)", "时域权重 w_t(l)");
@@ -336,7 +348,11 @@ static void draw_rf_link_workspace() {
                     ImPlot::PlotLine("w_t1 (附加DM-RS l=11)", sym_x, g_nr.ce_wt_d1, 14);
                     ImPlot::EndPlot();
                 }
-                ImGui::Columns(1);
+                    draw_chart_note(
+                        "展示由两列 DM-RS 导频 (l0=2, l1=11) 向全部 14 个 OFDM 符号做时域信道插值的最优权重。",
+                        "依据 UE 移动速度对应的多普勒扩展 f_d (Jakes 相关函数 J0(2πf_dΔt))，高速场景下远离导频符号的权重衰减更快。");
+                ImGui::EndTable();
+                }
 
                 /* 图5: 频域信道插值系数对比 (LMMSE/Wiener vs Linear vs Windowed-Sinc) */
                 int wn = std::min(12, std::max(0, g_nr.ce_w_n));
@@ -355,6 +371,9 @@ static void draw_rf_link_workspace() {
                         ImPlot::PlotInfLines("目标 SC k", &tsc, 1);
                         ImPlot::EndPlot();
                     }
+                    draw_chart_note(
+                        "对比 LMMSE/Wiener、线性插值与加窗 Sinc 在频域合并相邻 12 个导频时的抽头权重形状。",
+                        "2D LMMSE 根据信道时延扩展 τ_rms 和当前 SNR 自适应调整滤波带宽，比固定线性插值更能抑噪且保留真实频域起伏。");
                     if (ImGui::BeginTable("##CeWeightsTbl", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
                         ImGui::TableSetupColumn("导频 SC"); ImGui::TableSetupColumn("Wiener/LMMSE");
                         ImGui::TableSetupColumn("Linear"); ImGui::TableSetupColumn("Windowed-Sinc");
@@ -394,6 +413,9 @@ static void draw_rf_link_workspace() {
                         ImPlot::PlotLine("捕获率", s_cap_x, s_cap_y, s_cap_n);
                         ImPlot::EndPlot();
                     }
+                    draw_chart_note(
+                        "统计不同 SNR 下冷启动 PSS/SSS 小区搜索的成功捕获概率及 95% Wilson 置信区间。",
+                        "低 SNR 下噪声淹没 PSS/SSS 相关峰导致漏检或误检 PCI；随着 SNR 升高捕获率迅速爬升至 100%。");
                     if (s_cap_n > 0) ImGui::TextDisabled("CFO 残差 RMS: %.0f Hz @ %.0f dB, %.0f Hz @ %.0f dB", s_cfo_rms[s_cap_n - 1], s_cap_x[s_cap_n - 1], s_cfo_rms[s_cap_n / 2], s_cap_x[s_cap_n / 2]);
                 }
 
@@ -403,20 +425,23 @@ static void draw_rf_link_workspace() {
         }
         if (ImGui::BeginTabItem("接收机与自适应 (AoA/NE/PMI/HARQ/OLLA)", nullptr, f2)) {
             ImGui::BeginChild("##RxAdaptBody", ImVec2(-1, -1), false);
-                ImGui::Columns(2, nullptr, false);
+                if (ImGui::BeginTable("##RfTbl3", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+                    ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0);
                 ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "多径到达角 AoA 极坐标玫瑰图 & SVD 奇异值");
                 draw_aoa_rose(S(145.0f));
                 ImGui::Text("σ1 = %.3f, σ2 = %.3f | κ(H) = %.3f | 建议秩 RI = %d",
                             g_nr.singular_s1, g_nr.singular_s2, g_nr.mimo_cond_num, g_nr.csi_ri);
-                ImGui::NextColumn();
+                ImGui::TableSetColumnIndex(1);
                 ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "Polar N=256 比特角色与 FA 报错热力图");
                 draw_polar_heatmap();
-                ImGui::Columns(1);
+                ImGui::EndTable();
+                }
                 ImGui::Separator();
                 ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "Fused NE 5步判决实时高亮流程图");
                 draw_ne_flowchart();
                 ImGui::Separator();
-                ImGui::Columns(2, nullptr, false);
+                if (ImGui::BeginTable("##RfTbl4", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+                    ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0);
                 ImGui::TextColored(ImVec4(0.98f, 0.82f, 0.32f, 1.0f),
                     "Type I 码本 PMI 搜索: 最优 PMI=%d (增益 %+.2f dB)", g_nr.csi_pmi, g_nr.csi_pmi_gain_db);
                 float pmix[4] = { 0, 1, 2, 3 };
@@ -425,7 +450,10 @@ static void draw_rf_link_workspace() {
                     ImPlot::PlotBars("PMI SINR", pmix, g_nr.csi_pmi_sinr_db, 4, 0.5);
                     ImPlot::EndPlot();
                 }
-                ImGui::NextColumn();
+                    draw_chart_note(
+                        "对比 3GPP Type I 预编码码本中各码字对应的接收等效 SINR，最高柱即 UE 反馈的最优 PMI。",
+                        "发端按最优预编码向量加权发射，使多路发射信号在当前信道矩阵 H 下于接收端同相叠加，获得波束赋形增益。");
+                ImGui::TableSetColumnIndex(1);
                 ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "HARQ-IR 多次重传软合并 |LLR| 能量递增 (实际=%d次)", g_nr.tx_used);
                 float tx_x[4] = {1, 2, 3, 4};
                 if (ImPlot::BeginPlot("HARQ-IR 软合并 |LLR|", ImVec2(-1, std::max(S(145.0f), ImGui::GetContentRegionAvail().y * 0.36f)))) {
@@ -433,7 +461,11 @@ static void draw_rf_link_workspace() {
                     ImPlot::PlotBars("合并后|LLR|", tx_x, g_nr.harq_tx_llr_abs, 4, 0.5);
                     ImPlot::EndPlot();
                 }
-                ImGui::Columns(1);
+                    draw_chart_note(
+                        "展示第 1~4 次 HARQ-IR 传输软合并后的平均 |LLR| 能量；每次重传均使软信息幅度显著抬升。",
+                        "增量冗余 (IR) 每次发送不同冗余版本 (RV) 的校验比特，既累积信号能量又降低等效码率，从而救活初传失败的 TB。");
+                ImGui::EndTable();
+                }
                 if (ImGui::CollapsingHeader("外环链路自适应 OLLA (逐 TB 真实链路)")) {
                     static std::vector<float> s_ol_x, s_ol_off, s_ol_mcs, s_ol_bler;
                     static float s_bias = 3.0f, s_tgt = 0.1f;
@@ -468,6 +500,9 @@ static void draw_rf_link_workspace() {
                         ImPlot::PlotLine("累计 BLER", s_ol_x.data(), s_ol_bler.data(), (int)s_ol_x.size());
                         ImPlot::EndPlot();
                     }
+                    draw_chart_note(
+                        "追踪外环链路自适应 (OLLA) 随 TB 推进动态调整的 SINR 偏置 offset、所选 MCS 与累计 BLER。",
+                        "当实际链路 BLER 高于目标 (10%) 时，OLLA 以 9:1 步长下调 offset 压低 MCS；低于目标时缓慢上调以榨取吞吐。");
                 }
             ImGui::EndChild();
             ImGui::EndTabItem();
@@ -542,28 +577,40 @@ static void draw_rf_link_workspace() {
                     "已仿真 Slot: %d | 累积 PDSCH BLER: %.2f%% (%d/%d PASS) | PDCCH 通过率: %.1f%% | 均吞吐: %.2f Mbps | 累计交付: %.3f Mbits | 均 SINR: %.2f dB",
                     g_live_slots, run_bler * 100.0, g_live_crc_pass, g_live_slots, pdcch_ok, avg_tput, g_live_bits_total * 1e-6, avg_sinr);
 
-                ImGui::Columns(2, nullptr, false);
+                if (ImGui::BeginTable("##RfTbl5", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+                    ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0);
                 if (ImPlot::BeginPlot("实时后均衡 SINR (dB)", ImVec2(-1, std::max(S(155.0f), (ImGui::GetContentRegionAvail().y - S(20.0f)) * 0.48f)))) {
                     ImPlot::SetupAxes("Slot 序号", "SINR (dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                     if (g_live_hist_n > 0) ImPlot::PlotLine("Post-EQ SINR", g_live_slot_x, g_live_sinr, g_live_hist_n);
                     ImPlot::EndPlot();
                 }
-                ImGui::NextColumn();
+                    draw_chart_note(
+                        "实时追踪持续仿真中每个时隙均衡后的有效信噪干扰比波动曲线。",
+                        "UE 移动导致多径快衰落叠加随机噪声与邻区色噪，引发后均衡 SINR 逐时隙起伏。");
+                ImGui::TableSetColumnIndex(1);
                 if (ImPlot::BeginPlot("实时有效吞吐量 (Mbps)", ImVec2(-1, std::max(S(155.0f), (ImGui::GetContentRegionAvail().y - S(20.0f)) * 0.48f)))) {
                     ImPlot::SetupAxes("Slot 序号", "Mbps", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                     if (g_live_hist_n > 0) ImPlot::PlotLine("Throughput", g_live_slot_x, g_live_tput, g_live_hist_n);
                     ImPlot::EndPlot();
                 }
-                ImGui::Columns(1);
+                    draw_chart_note(
+                        "展示持续仿真中逐时隙实测有效净吞吐量变化；CRC 校验失败的时隙净吞吐跌落为 0。",
+                        "受实时 SINR、调制阶数 MCS 与 HARQ 重传状态共同决定，链路处于门限边缘时吞吐会剧烈跳变。");
+                ImGui::EndTable();
+                }
 
-                ImGui::Columns(2, nullptr, false);
+                if (ImGui::BeginTable("##RfTbl6", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+                    ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0);
                 if (ImPlot::BeginPlot("实时累积 BLER 收敛曲线", ImVec2(-1, std::max(S(155.0f), (ImGui::GetContentRegionAvail().y - S(20.0f)) * 0.48f)))) {
                     ImPlot::SetupAxes("Slot 序号", "BLER", ImPlotAxisFlags_AutoFit, 0);
                     ImPlot::SetupAxisLimits(ImAxis_Y1, -0.03, 1.05);
                     if (g_live_hist_n > 0) ImPlot::PlotLine("Running BLER", g_live_slot_x, g_live_bler_ma, g_live_hist_n);
                     ImPlot::EndPlot();
                 }
-                ImGui::NextColumn();
+                    draw_chart_note(
+                        "记录从仿真开始至今的累计误块率 (错块数/总 TB 数)，用于判断当前链路统计是否已收敛。",
+                        "初期样本量少时 BLER 曲线波动剧烈，随着时隙数增加按大数定律逐渐收敛到真实物理层误块率。");
+                ImGui::TableSetColumnIndex(1);
                 if (ImPlot::BeginPlot("实时残余频偏 |ΔCFO| & 残余时偏 |ΔSTO|", ImVec2(-1, std::max(S(155.0f), (ImGui::GetContentRegionAvail().y - S(20.0f)) * 0.48f)))) {
                     ImPlot::SetupAxes("Slot 序号", "残余误差", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                     if (g_live_hist_n > 0) {
@@ -572,7 +619,11 @@ static void draw_rf_link_workspace() {
                     }
                     ImPlot::EndPlot();
                 }
-                ImGui::Columns(1);
+                    draw_chart_note(
+                        "监控两级同步补偿后的残余频偏 (Hz) 与残余时偏 (样点)，检验同步环路跟踪稳定性。",
+                        "加性噪声与多径衰落导致每时隙导频估计存在随机方差，低 SNR 或高速多普勒下残余误差增大。");
+                ImGui::EndTable();
+                }
 
 
             ImGui::EndChild();

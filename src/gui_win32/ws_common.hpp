@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cstdarg>
 #include <string>
 #include <vector>
 #include <algorithm>
@@ -96,13 +97,34 @@ static void start_sweep_async() {
 static void help_tip(const char *desc);
 
 
+static void draw_colored_wrapped(ImVec4 col, const char *fmt, ...) {
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    ImGui::PushStyleColor(ImGuiCol_Text, col);
+    ImGui::TextWrapped("%s", buf);
+    ImGui::PopStyleColor();
+}
+
 static void draw_chart_note(const char *meaning, const char *cause) {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.07f, 0.11f, 0.18f, 0.90f));
+    ImVec4 bg   = g_dark_theme ? ImVec4(0.07f, 0.11f, 0.18f, 0.92f) : ImVec4(0.93f, 0.96f, 0.99f, 0.98f);
+    ImVec4 c_m  = g_dark_theme ? ImVec4(0.35f, 0.88f, 0.96f, 1.0f)  : ImVec4(0.04f, 0.44f, 0.64f, 1.0f);
+    ImVec4 c_c  = g_dark_theme ? ImVec4(0.96f, 0.76f, 0.32f, 1.0f)  : ImVec4(0.72f, 0.42f, 0.04f, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, bg);
     ImGui::BeginChild(ImGui::GetID(meaning), ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
-    ImGui::TextColored(ImVec4(0.35f, 0.88f, 0.96f, 1.0f), "[图意]");
-    ImGui::SameLine(); ImGui::TextWrapped("%s", meaning);
-    ImGui::TextColored(ImVec4(0.96f, 0.76f, 0.32f, 1.0f), "[成因]");
-    ImGui::SameLine(); ImGui::TextWrapped("%s", cause);
+    if (ImGui::BeginTable("##cnote_tbl", 2, ImGuiTableFlags_SizingFixedFit)) {
+        ImGui::TableSetupColumn("tag", ImGuiTableColumnFlags_WidthFixed, S(46.0f));
+        ImGui::TableSetupColumn("txt", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0); ImGui::TextColored(c_m, "[图意]");
+        ImGui::TableSetColumnIndex(1); ImGui::TextWrapped("%s", meaning);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0); ImGui::TextColored(c_c, "[成因]");
+        ImGui::TableSetColumnIndex(1); ImGui::TextWrapped("%s", cause);
+        ImGui::EndTable();
+    }
     ImGui::EndChild();
     ImGui::PopStyleColor();
 }

@@ -1,25 +1,225 @@
-/* ws_edu.hpp — ⑤ 课程与交互实验工作区 (统一 M01~M14 体系目录: 原理+10关交互沙盒+步进动画+排障+自动评分) */
+/* ws_edu.hpp — ⑤ 课程与实验工作区 (统一 M01~M14 目录 + 考题实时联动图示 + 排障实时对比图 + 交互实验与步进动画) */
 #ifndef EM3D_WS_EDU_HPP
 #define EM3D_WS_EDU_HPP
 
 static int edu_mod_primary_quest(int mod_idx) {
     static const int map_q[14] = {
-        7,  /* M01: 调制与 AWGN 下的 LLR -> Q8 折叠LLR与LDPC */
-        0,  /* M02: CRC 与 Gold 加扰 -> Q1 发射与OFDM/ADC */
-        7,  /* M03: LDPC 分层 min-sum 译码 -> Q8 折叠LLR与LDPC */
-        8,  /* M04: 速率匹配与 HARQ -> Q9 HARQ与PDCCH Polar */
-        0,  /* M05: OFDM 参数集与资源网格 -> Q1 发射与OFDM/ADC */
-        1,  /* M06: TR 38.901 信道与路损 -> Q2 多径与双极化信道 */
-        2,  /* M07: 冷启动小区搜索与 CFO -> Q3 两级CFO/STO同步 */
-        4,  /* M08: 信道估计 LS/DFT/LMMSE -> Q5 2D Wiener信道估计 (旁挂 Q4 RAWCE) */
-        6,  /* M09: MIMO 检测与 IRC -> Q7 MIMO检测全过程 (旁挂 Q6 Fused NE) */
-        9,  /* M10: 外环链路自适应 OLLA -> Q10 闭环CSI/SVD/PMI */
-        -1, /* M11: 射频损伤与 DPD -> 联动 ② 射频前端 DFE */
-        -1, /* M12: 定点化与 bit-true -> 联动 ④ 数字IC/RTL */
-        -1, /* M13: 系统级网规 -> 联动 ③ 系统级网规 */
-        -1  /* M14: BLER 统计与置信区间 -> 联动 ② SNR扫频 */
+        7,  /* M01: 调制与 AWGN 下的 LLR -> Q8 */
+        0,  /* M02: CRC 与 Gold 加扰 -> Q1 */
+        7,  /* M03: LDPC 分层 min-sum 译码 -> Q8 */
+        8,  /* M04: 速率匹配与 HARQ -> Q9 */
+        0,  /* M05: OFDM 参数集与资源网格 -> Q1 */
+        1,  /* M06: TR 38.901 信道与路损 -> Q2 */
+        2,  /* M07: 冷启动小区搜索与 CFO -> Q3 */
+        4,  /* M08: 信道估计 LS/DFT/LMMSE -> Q5 (旁挂 Q4) */
+        6,  /* M09: MIMO 检测与 IRC -> Q7 (旁挂 Q6) */
+        9,  /* M10: 外环链路自适应 OLLA -> Q10 */
+        -1, /* M11: 射频损伤与 DPD */
+        -1, /* M12: 定点化与 bit-true */
+        -1, /* M13: 系统级网规 */
+        -1  /* M14: BLER 统计与置信区间 */
     };
     return (mod_idx >= 0 && mod_idx < 14) ? map_q[mod_idx] : -1;
+}
+
+/* 考题右侧实时联动图示：为 M01..M14 每个模块提供与其考题直接对应的实时可调图像 + [图意]/[成因] */
+static void draw_edu_module_live_visual(int mod_idx) {
+    ImGui::TextColored(ImVec4(0.35f, 0.90f, 1.0f, 1.0f), "实时联动观察区 (可边调参数边观察图像，再作答左侧考题)");
+    /* 顶部快捷微调条：实时驱动主链路 */
+    bool chg = false;
+    ImGui::SetNextItemWidth(S(115.0f));
+    chg |= ImGui::SliderInt("MCS##edq", &g_nrcfg.mcs, 0, 27);
+    ImGui::SameLine();
+    float snr = (float)g_nrcfg.snr_db;
+    ImGui::SetNextItemWidth(S(125.0f));
+    if (ImGui::SliderFloat("SNR##edq", &snr, -4.0f, 28.0f, "%.1f dB")) {
+        g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = snr; chg = true;
+    }
+    ImGui::SameLine();
+    float inr = (g_nrcfg.interf_inr_db > -50.0) ? (float)g_nrcfg.interf_inr_db : 0.0f;
+    ImGui::SetNextItemWidth(S(115.0f));
+    if (ImGui::SliderFloat("色噪INR##edq", &inr, 0.0f, 16.0f, "%.1f dB")) {
+        g_nrcfg.interf_inr_db = (inr > 0.5f) ? (double)inr : -100.0; chg = true;
+    }
+    if (chg) start_nr();
+    ImGui::Separator();
+
+    float ph = S(215.0f);
+    if (mod_idx == 0 || mod_idx == 2) {
+        /* M01 调制与 LLR / M03 LDPC: 实时星座图 + LLR 分布直方图 */
+        if (ImPlot::BeginPlot("实时均衡后星座图 (I/Q 散点)##educonst", ImVec2(-1, ph), ImPlotFlags_Equal)) {
+            ImPlot::SetupAxes("同相 I", "正交 Q");
+            ImPlot::SetupAxisLimits(ImAxis_X1, -1.65, 1.65, ImGuiCond_Always);
+            ImPlot::SetupAxisLimits(ImAxis_Y1, -1.65, 1.65, ImGuiCond_Always);
+            if (g_nr_ok) {
+                ImPlot::PlotScatter("均衡符号", g_nr.const_i, g_nr.const_q, 256);
+            }
+            ImPlot::EndPlot();
+        }
+        draw_chart_note(
+            "展示均衡后 256 个 QAM 星座点分布；点团越紧致、越靠近标准格点，EVM 越低、软判决 LLR 越可靠。",
+            "AWGN 噪声方差增大或高阶调制 (64/256QAM) 最小欧氏距离缩小，会导致点团扩散跨过判决边界，引发硬判决误码与低置信度 LLR。");
+
+        float ly[24];
+        for (int i = 0; i < 24; i++) ly[i] = (float)g_nr.llr_hist_y[i];
+        if (ImPlot::BeginPlot("LDPC 输入软信息 LLR 直方图##edullr", ImVec2(-1, S(175.0f)))) {
+            ImPlot::SetupAxes("LLR 值 (正=判0, 负=判1)", "比特计数");
+            if (g_nr_ok) ImPlot::PlotBars("LLR 分布", g_nr.llr_hist_x, ly, 24, 0.65f);
+            ImPlot::EndPlot();
+        }
+        draw_chart_note(
+            "展示解扰后送入 LDPC 译码器的软比特 LLR 统计分布；双峰越远离 0，说明译码器置信度越高。",
+            "高 SNR 下比特 0/1 的似然比呈对称双峰分离；低 SNR 或过窄定点位宽会造成零点附近混叠或两端截断，降低迭代译码纠错能力。");
+    } else if (mod_idx == 1 || mod_idx == 4) {
+        /* M02 CRC/加扰 / M05 OFDM 资源网格: 256点实时频谱仪 + 当前比特流摘要 */
+        draw_rx_spectrum_widget(S(230.0f));
+        ImGui::Separator();
+        if (g_nr_ok) {
+            draw_colored_wrapped(ImVec4(0.35f, 0.94f, 0.72f, 1.0f),
+                "当前 OFDM 参数集: PRB=%d (%d 子载波) | SCS=%.0f kHz | PAPR=%.2f dB | 有效吞吐=%.2f Mbps | BLER=%.3f",
+                g_nrcfg.n_prb, g_nrcfg.n_prb * 12, g_nrcfg.scs_khz, g_nr.papr_db, g_nr.throughput_mbps, g_nr.bler);
+        }
+    } else if (mod_idx == 3) {
+        /* M04 速率匹配与 HARQ: HARQ-IR 多次重传 |LLR| 递增 + 当前 BLER */
+        float tx_x[4] = { 1, 2, 3, 4 };
+        if (ImPlot::BeginPlot("HARQ-IR 多次重传软合并 |LLR| 能量递增##eduharq", ImVec2(-1, ph))) {
+            ImPlot::SetupAxes("传输次数 (RV0 -> RV2 -> RV3 -> RV1)", "平均 |LLR|");
+            if (g_nr_ok) ImPlot::PlotBars("|LLR| 均值", tx_x, g_nr.harq_tx_llr_abs, 4, 0.48f);
+            ImPlot::EndPlot();
+        }
+        draw_chart_note(
+            "展示第 1~4 次 HARQ 传输软合并后的平均 |LLR| 幅度；随重传次数增加，合并后软信息能量单调增强。",
+            "HARQ-IR 每次发送不同冗余版本 (RV) 的校验比特，既累积接收信号能量又降低等效码率，从而在低 SNR 下把初传失败的 TB 救活。");
+    } else if (mod_idx == 5) {
+        /* M06 TR 38.901 信道与路损: 实时 CIR 功率时延谱 + |H(f)| */
+        if (ImPlot::BeginPlot("实时多径功率时延谱 (CIR / PDP)##educir", ImVec2(-1, ph))) {
+            ImPlot::SetupAxes("时延 (ns)", "归一化路径功率 (dB)");
+            if (g_cir_n > 0) ImPlot::PlotBars("多径抽头", g_cir_tau, g_cir_pdb, g_cir_n, 4.0f);
+            ImPlot::EndPlot();
+        }
+        draw_chart_note(
+            "展示当前无线信道的各条多径到达时延与功率分布；抽头跨度决定时延扩展 τ_rms 与相干带宽 B_c。",
+            "反射/绕射径比直视径走过更长几何路程，产生多径时延差；当 τ_rms 增大时，相干带宽 B_c ≈ 1/(5τ_rms) 变窄，频域衰落加剧。");
+        int nsc = std::min(128, std::max(0, g_nr.n_sc_vis));
+        if (nsc > 0 && ImPlot::BeginPlot("频域信道响应 |H(f)| (频率选择性衰落)##educfr", ImVec2(-1, S(175.0f)))) {
+            ImPlot::SetupAxes("子载波索引 k", "|H(k)|");
+            ImPlot::PlotLine("真值 |H_true(k)|", g_nr.h_true_mag, nsc);
+            ImPlot::EndPlot();
+        }
+        draw_chart_note(
+            "展示多径叠加在频域形成的幅度起伏；深陷凹口处的子载波信噪比会骤降。",
+            "不同时延的多径在各子载波频率上以不同相位叠加，相消干涉处形成频域深衰落凹口。");
+    } else if (mod_idx == 6) {
+        /* M07 冷启动小区搜索与 CFO: CP 自相关峰 + 14 符号 CFO 相位旋转轨迹 */
+        if (ImPlot::BeginPlot("CP 滑窗自相关定时同步峰 (van de Beek)##educp", ImVec2(-1, S(185.0f)))) {
+            ImPlot::SetupAxes("样点偏移", "归一化相关度");
+            if (g_nr_ok) ImPlot::PlotLine("CP 相关", g_nr.cp_corr, 64);
+            ImPlot::EndPlot();
+        }
+        draw_chart_note(
+            "利用 OFDM 循环前缀与符号尾部的重复性做滑动相关，尖峰位置即符号起始边界，峰值相位给出粗频偏估计。",
+            "CP 复制了 OFDM 符号末尾样点，对齐时相关度达到最大；噪声越大或多径时延越长，主峰越平缓。");
+        float sx[14]; for (int i = 0; i < 14; i++) sx[i] = (float)i;
+        if (ImPlot::BeginPlot("14 符号 CFO 相位旋转轨迹 (补偿前 vs 补偿后)##educfo", ImVec2(-1, S(185.0f)))) {
+            ImPlot::SetupAxes("OFDM 符号 l", "累积相位 (rad)");
+            if (g_nr_ok) {
+                ImPlot::PlotLine("未补偿 (随符号线性旋转)", sx, g_nr.cfo_sym_phase_raw, 14);
+                ImPlot::PlotLine("NCO 补偿后 (拉平归零)", sx, g_nr.cfo_sym_phase_comp, 14);
+            }
+            ImPlot::EndPlot();
+        }
+        draw_chart_note(
+            "对比载波频偏 (CFO) 补偿前后的 14 符号相位演化；未补偿时相位线性漂移，补偿后趋近 0。",
+            "收发本振频差与高速多普勒造成 Δφ = 2π·Δf·t 随时间累积旋转，若不补偿会导致星座图旋转成圆环并破坏子载波正交性 (ICI)。");
+    } else if (mod_idx == 7) {
+        /* M08 信道估计 LS/DFT/LMMSE: |H_true| vs |H_est| */
+        int nsc = std::min(128, std::max(0, g_nr.n_sc_vis));
+        if (ImPlot::BeginPlot("信道估计对比: 真值 |H_true| vs 估计 |H_est|##educe", ImVec2(-1, ph))) {
+            ImPlot::SetupAxes("子载波索引 k", "|H(k)|");
+            if (g_nr_ok && nsc > 0) {
+                ImPlot::PlotLine("真值 |H_true|", g_nr.h_true_mag, nsc);
+                ImPlot::PlotLine("估计 |H_est|", g_nr.h_est_mag, nsc);
+            }
+            ImPlot::EndPlot();
+        }
+        draw_chart_note(
+            "对比信道估计输出 |H_est(k)| 与真值 |H_true(k)| 的贴合程度；两线越重合，CE NMSE 越低。",
+            "LS 插值直接把导频噪声透传到数据 RE；DFT 截断窗和 2D LMMSE 利用多径有限时延与频域相关性滤除带外噪声，显著降低估计误差。");
+    } else if (mod_idx == 8) {
+        /* M09 MIMO 检测与 IRC: 均衡后星座图 + Cholesky 噪声椭圆 */
+        if (ImPlot::BeginPlot("MIMO 均衡后星座图 (IRC vs MRC 可切换对比)##edumimo", ImVec2(-1, S(195.0f)), ImPlotFlags_Equal)) {
+            ImPlot::SetupAxes("I", "Q");
+            ImPlot::SetupAxisLimits(ImAxis_X1, -1.65, 1.65, ImGuiCond_Always);
+            ImPlot::SetupAxisLimits(ImAxis_Y1, -1.65, 1.65, ImGuiCond_Always);
+            if (g_nr_ok) ImPlot::PlotScatter("均衡输出", g_nr.const_i, g_nr.const_q, 256);
+            ImPlot::EndPlot();
+        }
+        draw_chart_note(
+            "观察同频色噪干扰下 MIMO 均衡输出的星座收敛度；调高上方色噪 INR 可直观对比 IRC 白化抑噪能力。",
+            "邻区定向干扰在多天线间高度相关，IRC 利用噪声协方差 R_nn 的 Cholesky 分解做空间白化，在干扰来波方向形成零陷。");
+        ImGui::TextDisabled("当前主链路空间噪声协方差 R_nn 特征椭圆 (圆=白噪, 扁椭圆=强定向色噪):");
+        draw_cholesky_ellipse(g_nr.ne_rn00, g_nr.ne_rn01_re, g_nr.ne_rn01_im, g_nr.ne_rn11);
+    } else if (mod_idx == 9) {
+        /* M10 OLLA 与闭环 CSI: Type I PMI 码本增益柱状图 */
+        float px[4] = { 0, 1, 2, 3 };
+        if (ImPlot::BeginPlot("Type I 码本 PMI (0..3) 等效 SINR 对比##edupmi", ImVec2(-1, ph))) {
+            ImPlot::SetupAxes("PMI 码字索引", "等效 SINR (dB)");
+            if (g_nr_ok) ImPlot::PlotBars("码字 SINR", px, g_nr.csi_pmi_sinr_db, 4, 0.50f);
+            ImPlot::EndPlot();
+        }
+        draw_chart_note(
+            "展示各 PMI 预编码码字对应的接收等效 SINR；最高柱即为 UE 上报的最优 PMI。",
+            "发端多天线按最优预编码向量加权发射，使多路信号在接收端同相叠加形成波束赋形增益；配合 OLLA 闭环偏移把 BLER 稳在 10%。");
+    } else if (mod_idx == 10) {
+        /* M11 射频与 DPD: 实时 256点主链路频谱仪 */
+        draw_rx_spectrum_widget(S(240.0f));
+    } else if (mod_idx == 11) {
+        /* M12 定点化: 实时 CTP-MIMO 块浮点指数追踪 */
+        int nrb = std::min(24, std::max(1, g_nr.n_rb_vis));
+        float rbx[24], shf[24], exph[24];
+        for (int i = 0; i < nrb; i++) { rbx[i] = (float)i; shf[i] = (float)g_nr.ctp_rb_shift_r[i]; exph[i] = (float)g_nr.ctp_rb_exp_hw[i]; }
+        if (ImPlot::BeginPlot("CTP-MIMO 逐 RB 块浮点指数追踪##edubfp", ImVec2(-1, ph))) {
+            ImPlot::SetupAxes("PRB 索引", "硬件指数/右移位");
+            ImPlot::PlotStairs("shift_r (偶数右移)", rbx, shf, nrb);
+            ImPlot::PlotStairs("n_exp_hw (公共指数)", rbx, exph, nrb);
+            ImPlot::EndPlot();
+        }
+        draw_chart_note(
+            "展示逐 RB 块浮点硬件缩放指数与偶数右移位，反映芯片定点化时兼顾动态范围与位宽面积的核心机制。",
+            "每个 RB 独立维护公共指数可避免全带统一缩放导致的深衰落 RB 下溢或强干扰 RB 饱和溢出。");
+    } else if (mod_idx == 12) {
+        /* M13 系统级网规: 快速预览 7 站几何 SINR CDF */
+        static std::vector<float> s_ex, s_ey;
+        if (s_ex.empty()) {
+            NrSlsCfg sc; nr_sls_default(&sc); sc.n_rings = 1; sc.ue_per_cell = 6;
+            NrSlsResult sr;
+            if (nr_sls_drop(&sc, &sr) == 0) { sls_cdf(sr.geo_sinr_db, sr.n_ue, s_ex, s_ey); nr_sls_free(&sr); }
+        }
+        if (!s_ex.empty() && ImPlot::BeginPlot("7 站 21 扇区 UMa 几何 SINR 分布 (CDF)##edusls", ImVec2(-1, ph))) {
+            ImPlot::SetupAxes("几何 SINR (dB)", "累积概率 CDF");
+            ImPlot::SetupAxisLimits(ImAxis_Y1, 0.0, 1.02, ImGuiCond_Always);
+            ImPlot::PlotLine("UMa 7站 CDF", s_ex.data(), s_ey.data(), (int)s_ex.size());
+            ImPlot::EndPlot();
+        }
+        draw_chart_note(
+            "展示多小区网络中全体 UE 的几何 SINR 累积分布；纵轴 0.05 处对应 5% 小区边缘用户性能。",
+            "多小区同频复用下，边缘用户同时受服务站路损和邻区强同频干扰压制，需依靠电下倾角与 PF 调度平衡吞吐与公平性。");
+    } else {
+        /* M14 BLER 统计与置信区间 */
+        if (g_sweep.valid && ImPlot::BeginPlot("SNR 扫频 BLER 瀑布图##edusw", ImVec2(-1, ph))) {
+            ImPlot::SetupAxes("SNR (dB)", "BLER");
+            ImPlot::SetupAxisLimits(ImAxis_Y1, -0.04, 1.05, ImGuiCond_Always);
+            ImPlot::PlotLine("IRC + LMMSE", g_sweep.snr_db, g_sweep.bler_irc, NR_SWEEP_PTS);
+            ImPlot::PlotLine("MRC (无白化)", g_sweep.snr_db, g_sweep.bler_mrc, NR_SWEEP_PTS);
+            ImPlot::EndPlot();
+        } else {
+            if (ImGui::Button("运行 7 点 SNR 扫频生成瀑布图##eduswbtn")) start_sweep_async();
+            ImGui::TextDisabled("点击按钮或前往 ② 射频与链路 -> SNR 扫频生成实时 BLER 瀑布曲线");
+        }
+        draw_chart_note(
+            "展示 BLER 随 SNR 下降的瀑布曲线；有限 TB 样本统计的 BLER 需结合 Wilson 置信区间评估可信度。",
+            "低 BLER (如 10^-2) 时错块属于稀有事件，至少需累计 30~100 个错块才能使置信区间收敛，否则单次仿真波动极大。");
+    }
 }
 
 static void draw_edu_workspace(void) {
@@ -31,6 +231,10 @@ static void draw_edu_workspace(void) {
     static bool s_have_sym = false;
     static EduSymptom s_sym[2];
     static int s_sym_prob = -1;
+    /* 排障题实时故障 vs 参考单时隙波形快照 (选题目即自动生成可视化诊断图) */
+    static int s_diag_prob = -1;
+    static bool s_have_diag = false;
+    static NrResult s_diag_fault = {}, s_diag_ref = {};
     static double s_score = -1, s_max = 0;
     static char s_grade_msg[160] = "";
     static int s_sub_quest_alt = 0;
@@ -48,27 +252,34 @@ static void draw_edu_workspace(void) {
 
     float avail_w = ImGui::GetContentRegionAvail().x;
     float avail_h = ImGui::GetContentRegionAvail().y;
-    float left_w  = clampf(avail_w * 0.22f, S(230.0f), S(300.0f));
+    float left_w  = clampf(avail_w * 0.21f, S(225.0f), S(285.0f));
 
+    /* 左栏: 唯一主目录 M01..M14 (简洁无截断) */
     ImGui::BeginChild("##EduModDir", ImVec2(left_w, avail_h), true);
-    ImGui::TextColored(ImVec4(0.45f, 0.88f, 1.0f, 1.0f), "通信全栈课程目录 (M01~M14)");
-    ImGui::TextDisabled("统一融合 10 关交互实验 + 步进动画");
+    ImGui::TextColored(ImVec4(0.45f, 0.88f, 1.0f, 1.0f), "全栈课程目录 (M01~M14)");
+    ImGui::TextDisabled("考题、实图、实验与动画统一收口");
     ImGui::Separator();
     for (int i = 0; i < nm; i++) {
         const EduModule *mi = edu_module(i);
         bool sel = (g_edu_sel_mod == i);
-        int pq = edu_mod_primary_quest(i);
         char lbl[160];
-        snprintf(lbl, sizeof(lbl), "%s [%s] %s%s", mi->id, mi->level, mi->title, (pq >= 0) ? " [实验]" : " [实操]");
-        if (ImGui::Selectable(lbl, sel)) {
+        snprintf(lbl, sizeof(lbl), "%s · %s##m%d", mi->id, mi->title, i);
+        if (ImGui::Selectable(lbl, sel, 0, ImVec2(0, ImGui::GetTextLineHeightWithSpacing() + S(4.0f)))) {
             g_edu_sel_mod = i;
             s_sub_quest_alt = 0;
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::BeginTooltip();
+            ImGui::Text("%s [%s] %s", mi->id, mi->level, mi->title);
+            ImGui::TextDisabled("含 %d 道随堂考题 + 实时联动图示", mi->n_quiz);
+            ImGui::EndTooltip();
         }
     }
     ImGui::EndChild();
 
     ImGui::SameLine();
 
+    /* 右栏: 当前模块的 4 个清晰 Tab */
     ImGui::BeginChild("##EduModDetail", ImVec2(0, avail_h), true);
     const EduModule *m = edu_module(g_edu_sel_mod);
     ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f), "%s [%s] %s", m->id, m->level, m->title);
@@ -90,33 +301,229 @@ static void draw_edu_workspace(void) {
     if (ImGui::BeginTabBar("##EduModTabs")) {
         int pq = edu_mod_primary_quest(g_edu_sel_mod);
 
-        if (ImGui::BeginTabItem("原理、交互实验与步进动画")) {
-            ImGui::BeginChild("##EduTab1Body", ImVec2(-1, -1), false);
-            if (ImGui::CollapsingHeader("模块讲义 (原理 / 公式 / 代码 / CLI 实验 / 随堂自测)", (pq < 0) ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
-                ImGui::TextWrapped("原理: %s", m->principle);
-                ImGui::TextWrapped("公式: %s", m->formula);
-                ImGui::TextWrapped("代码: %s", m->code);
-                ImGui::TextWrapped("可视化: %s", m->visual);
-                ImGui::TextWrapped("实验: %s", m->lab_cmd);
-                ImGui::SameLine(); if (ImGui::SmallButton("复制命令##edulab")) ImGui::SetClipboardText(m->lab_cmd);
-                ImGui::TextWrapped("预期: %s", m->lab_expect);
-                for (int q = 0; q < m->n_quiz; q++) {
-                    const EduQuiz *z = &m->quiz[q];
-                    ImGui::PushID(g_edu_sel_mod * 8 + q);
-                    ImGui::TextWrapped("自测 %s: %s", z->id, z->question);
-                    if (z->options) {
-                        char opts[512]; snprintf(opts, sizeof(opts), "%s", z->options);
-                        const char *items[8]; int n = 0;
-                        for (char *t = strtok(opts, "|"); t && n < 8; t = strtok(NULL, "|")) items[n++] = t;
-                        ImGui::Combo("##q", &s_quiz_sel[g_edu_sel_mod][q], items, n);
-                    } else {
-                        ImGui::InputText("数值##qn", s_quiz_num[g_edu_sel_mod][q], sizeof(s_quiz_num[0][0]));
+        /* Tab 1: 随堂考题与实时图示 (左考题卡片 + 右实时联动图像) */
+        if (ImGui::BeginTabItem("随堂考题与实时图示")) {
+            float tw = ImGui::GetContentRegionAvail().x;
+            float th = std::max(S(380.0f), ImGui::GetContentRegionAvail().y - S(4.0f));
+            float q_w = clampf(tw * 0.44f, S(310.0f), S(520.0f));
+
+            /* 左列: 模块核心原理 + 卡片化考题 (换行单选，绝不截断重叠) */
+            ImGui::BeginChild("##EduQuizCol", ImVec2(q_w, th), true);
+            ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.32f, 1.0f), "核心原理与公式速览");
+            ImGui::TextWrapped("%s", m->principle);
+            draw_colored_wrapped(ImVec4(0.45f, 0.88f, 1.0f, 1.0f), "公式: %s", m->formula);
+            ImGui::Separator();
+            ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f), "本模块随堂考题 (%d 题)", m->n_quiz);
+
+            for (int q = 0; q < m->n_quiz; q++) {
+                const EduQuiz *z = &m->quiz[q];
+                ImGui::PushID(g_edu_sel_mod * 16 + q);
+                ImGui::PushStyleColor(ImGuiCol_ChildBg, g_dark_theme ? ImVec4(0.07f, 0.10f, 0.16f, 0.95f) : ImVec4(0.95f, 0.97f, 1.0f, 0.98f));
+                ImGui::BeginChild("##qcard", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+                draw_colored_wrapped(ImVec4(0.96f, 0.86f, 0.45f, 1.0f), "题 %s: %s", z->id, z->question);
+                ImGui::Spacing();
+                if (z->options) {
+                    char opts[512]; snprintf(opts, sizeof(opts), "%s", z->options);
+                    int oi = 0;
+                    for (char *t = strtok(opts, "|"); t && oi < 8; t = strtok(NULL, "|"), oi++) {
+                        bool sel = (s_quiz_sel[g_edu_sel_mod][q] == oi);
+                        char rid[24]; snprintf(rid, sizeof(rid), "##rb%d", oi);
+                        if (ImGui::RadioButton(rid, sel)) s_quiz_sel[g_edu_sel_mod][q] = oi;
+                        ImGui::SameLine();
+                        ImGui::TextWrapped("%s", t);
                     }
-                    ImGui::PopID();
+                    if (s_quiz_sel[g_edu_sel_mod][q] >= 0 && z->answer && z->answer[0]) {
+                        int want = z->answer[0] - 'A';
+                        bool ok = (s_quiz_sel[g_edu_sel_mod][q] == want);
+                        draw_colored_wrapped(ok ? ImVec4(0.30f, 0.95f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
+                            ok ? "✓ 回答正确！可结合右侧实时图像验证物理规律。"
+                               : "✗ 再观察一下右侧实时图像或调整上方参数后再试 (参考答案: %s)", z->answer);
+                    }
+                } else {
+                    ImGui::SetNextItemWidth(S(150.0f));
+                    ImGui::InputText("输入数值##qn", s_quiz_num[g_edu_sel_mod][q], sizeof(s_quiz_num[0][0]));
+                    if (s_quiz_num[g_edu_sel_mod][q][0] && z->answer) {
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("(参考: %s)", z->answer);
+                    }
                 }
+                ImGui::EndChild();
+                ImGui::PopStyleColor();
+                ImGui::Spacing();
+                ImGui::PopID();
+            }
+            ImGui::EndChild();
+
+            ImGui::SameLine();
+
+            /* 右列: 与考题实时联动的图像与参数微调 */
+            ImGui::BeginChild("##EduLiveVisCol", ImVec2(0, th), true);
+            draw_edu_module_live_visual(g_edu_sel_mod);
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
+
+        /* Tab 2: 排障实战 (左题目与判定 | 右实时故障 vs 参考对比图) */
+        if (ImGui::BeginTabItem("排障实战 (带实时故障对比图)")) {
+            float tw = ImGui::GetContentRegionAvail().x;
+            float th = std::max(S(380.0f), ImGui::GetContentRegionAvail().y - S(4.0f));
+            float p_w = clampf(tw * 0.37f, S(290.0f), S(430.0f));
+
+            const EduProblem *p = edu_problem(s_prob);
+            /* 切换题目时自动跑一次快速 1-slot 故障 vs 参考快照，确保立刻看到实时诊断图 */
+            if (s_diag_prob != s_prob) {
+                NrCfg cf, cr; PathList plf, plr;
+                if (edu_problem_setup(p, 1, &cf, &plf) == 0 && edu_problem_setup(p, 0, &cr, &plr) == 0) {
+                    nr_run(&cf, &plf, &s_diag_fault);
+                    nr_run(&cr, &plr, &s_diag_ref);
+                    s_have_diag = true;
+                } else {
+                    s_have_diag = false;
+                }
+                s_diag_prob = s_prob;
+            }
+
+            /* 左列: 排障题与根因提交 */
+            ImGui::BeginChild("##EduFaultLeft", ImVec2(p_w, th), true);
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "排障实战题库 (%d 道)", np);
+            char lbl[160];
+            snprintf(lbl, sizeof(lbl), "%s [%s] %s", p->id, p->level, p->title);
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::BeginCombo("##eduprob", lbl)) {
+                for (int i = 0; i < np; i++) {
+                    const EduProblem *pi = edu_problem(i);
+                    snprintf(lbl, sizeof(lbl), "%s [%s] %s", pi->id, pi->level, pi->title);
+                    if (ImGui::Selectable(lbl, i == s_prob)) s_prob = i;
+                }
+                ImGui::EndCombo();
+            }
+            p = edu_problem(s_prob);
+            ImGui::Separator();
+            draw_colored_wrapped(ImVec4(0.95f, 0.88f, 0.65f, 1.0f), "故障现象: %s", p->symptom);
+            ImGui::TextDisabled("测试配置: %s", p->setup);
+            ImGui::Spacing();
+            ImGui::SliderInt("统计 TB 数##eduntb", &s_ntb, 4, 60);
+            if (ImGui::Button("多帧统计测量 (故障 vs 参考)##edumeas", ImVec2(-1, 0))) {
+                s_have_sym = edu_problem_measure(p, 1, s_ntb, &s_sym[0]) == 0 && edu_problem_measure(p, 0, s_ntb, &s_sym[1]) == 0;
+                s_sym_prob = s_prob;
+            }
+            if (s_have_sym && s_sym_prob == s_prob && ImGui::BeginTable("##edusym", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_RowBg)) {
+                ImGui::TableSetupColumn("指标"); ImGui::TableSetupColumn("带故障"); ImGui::TableSetupColumn("正常参考");
+                ImGui::TableHeadersRow();
+                const char *names[] = { "BLER", "首传 BLER", "EVM (%)", "后均衡 SINR", "CE MSE (dB)", "噪声估计", "|LLR| 均值" };
+                for (int r = 0; r < 7; r++) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(names[r]);
+                    for (int k = 0; k < 2; k++) {
+                        const EduSymptom &s = s_sym[k];
+                        const double v[] = { s.bler, s.bler_first_tx, s.evm_pct, s.post_sinr_db, s.ce_mse_db, s.ne_est_var, s.llr_mean_abs };
+                        ImGui::TableSetColumnIndex(k + 1); ImGui::Text("%.4g", v[r]);
+                    }
+                }
+                ImGui::EndTable();
+            }
+            ImGui::Separator();
+            if (ImGui::TreeNode("查看排查提示##eduhint")) { ImGui::TextWrapped("%s", p->hint); ImGui::TreePop(); }
+            const char *causes[NR_FAULT_COUNT];
+            causes[0] = "(请选择根因...)";
+            for (int f = 1; f < NR_FAULT_COUNT; f++) causes[f] = nr_fault_name(f);
+            s_cause = s_fault_ans[s_prob];
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::Combo("##educause", &s_cause, causes, NR_FAULT_COUNT)) s_fault_ans[s_prob] = s_cause;
+            if (s_cause > 0) {
+                if (s_cause == p->fault) draw_colored_wrapped(ImVec4(0.32f, 0.96f, 0.62f, 1.0f), "✓ 诊断正确！%s", p->fix);
+                else draw_colored_wrapped(ImVec4(0.98f, 0.45f, 0.45f, 1.0f), "✗ 根因不匹配，请结合右侧星座图、信道估计与相位斜坡对比继续排查。");
+            }
+            ImGui::EndChild();
+
+            ImGui::SameLine();
+
+            /* 右列: 实时故障 vs 参考诊断对比图 (星座图 + 信道/相位 + 关键指标柱状对比) */
+            ImGui::BeginChild("##EduFaultPlots", ImVec2(0, th), true);
+            ImGui::TextColored(ImVec4(0.35f, 0.90f, 1.0f, 1.0f), "实时排障诊断对比图 (红 = 带故障 | 绿 = 正常参考)");
+            if (s_have_diag) {
+                if (ImGui::BeginTable("##FaultPlot2", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    if (ImPlot::BeginPlot("1. 均衡后星座图对比##fconst", ImVec2(-1, S(210.0f)), ImPlotFlags_Equal)) {
+                        ImPlot::SetupAxes("I", "Q");
+                        ImPlot::SetupAxisLimits(ImAxis_X1, -1.8, 1.8, ImGuiCond_Always);
+                        ImPlot::SetupAxisLimits(ImAxis_Y1, -1.8, 1.8, ImGuiCond_Always);
+                        ImPlot::PlotScatter("正常参考", s_diag_ref.const_i, s_diag_ref.const_q, 256);
+                        ImPlot::PlotScatter("带故障", s_diag_fault.const_i, s_diag_fault.const_q, 256);
+                        ImPlot::EndPlot();
+                    }
+                    draw_chart_note(
+                        "对比故障链路（红叉）与正常参考（绿点）的均衡输出星座分布。",
+                        "若红点呈圆环旋转多为 CFO/相噪未补偿；若呈方形边界压扁多为 ADC 削波；若整体发散混叠多为定时/CE/IRC 失效。");
+
+                    ImGui::TableSetColumnIndex(1);
+                    int nsc = std::min(128, std::max(0, s_diag_ref.n_sc_vis));
+                    if (ImPlot::BeginPlot("2. 信道估计 |H_est(k)| 对比##fce", ImVec2(-1, S(210.0f)))) {
+                        ImPlot::SetupAxes("子载波索引 k", "|H(k)|");
+                        if (nsc > 0) {
+                            ImPlot::PlotLine("真值 |H_true|", s_diag_ref.h_true_mag, nsc);
+                            ImPlot::PlotLine("参考 |H_est|", s_diag_ref.h_est_mag, nsc);
+                            ImPlot::PlotLine("故障 |H_est|", s_diag_fault.h_est_mag, nsc);
+                        }
+                        ImPlot::EndPlot();
+                    }
+                    draw_chart_note(
+                        "对比带故障与正常参考的信道估计幅度响应，快速定位导频解扰、定时偏移或插值算法故障。",
+                        "定时同步关闭或导频错误会导致频域相位快速卷绕，进而使 CE 插值严重失真、幅度大幅偏离真值。");
+                    ImGui::EndTable();
+                }
+
+                ImGui::Separator();
+                if (ImGui::BeginTable("##FaultPlotBot", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    int np_s = std::min(64, std::max(2, s_diag_fault.sto_phase_n));
+                    if (ImPlot::BeginPlot("3. 频域导频相位斜坡 (定时/STO 诊断)##fsto", ImVec2(-1, S(175.0f)))) {
+                        ImPlot::SetupAxes("导频索引", "相位 (rad)");
+                        ImPlot::PlotLine("故障相位", s_diag_fault.sto_phase_comp, np_s);
+                        ImPlot::PlotLine("参考相位", s_diag_ref.sto_phase_comp, np_s);
+                        ImPlot::EndPlot();
+                    }
+                    draw_chart_note(
+                        "观察去旋转后的频域导频相位是否平直；出现明显斜坡说明残余时偏 STO 未消除。",
+                        "时域采样偏移 Δn 对应频域线性相位斜率 -2π·k·Δn/N，若定时补偿关闭则各子载波相位发生系统性倾斜。");
+
+                    ImGui::TableSetColumnIndex(1);
+                    static const char *mlbl[3] = { "SINR (dB)", "EVM (%)", "CE MSE (dB)" };
+                    double m_ref[3] = { s_diag_ref.post_sinr_db, s_diag_ref.evm_pct, s_diag_ref.ce_mse_db };
+                    double m_flt[3] = { s_diag_fault.post_sinr_db, s_diag_fault.evm_pct, s_diag_fault.ce_mse_db };
+                    double mx1[3] = { -0.18, 0.82, 1.82 }, mx2[3] = { 0.18, 1.18, 2.18 };
+                    if (ImPlot::BeginPlot("4. 单时隙核心 KPI 对比##fkpi", ImVec2(-1, S(175.0f)))) {
+                        ImPlot::SetupAxes("诊断指标", "数值");
+                        ImPlot::SetupAxisTicks(ImAxis_X1, 0, 2, 3, mlbl);
+                        ImPlot::PlotBars("正常参考", mx1, m_ref, 3, 0.34);
+                        ImPlot::PlotBars("带故障", mx2, m_flt, 3, 0.34);
+                        ImPlot::EndPlot();
+                    }
+                    draw_chart_note(
+                        "直观对比故障态与正常态的 SINR、EVM 与 CE MSE 落差，辅助区分前端、同步、CE 与译码类故障。",
+                        "若 CE MSE 正常但 SINR/EVM 恶化，问题多在均衡/IRC/RF；若 CE MSE 与 EVM 均正常仅 BLER 飙升，问题多在解扰/LLR/LDPC。");
+                    ImGui::EndTable();
+                }
+            } else {
+                ImGui::TextDisabled("正在生成实时排障对比图...");
+            }
+            ImGui::EndChild();
+            ImGui::EndTabItem();
+        }
+
+        /* Tab 3: 交互推导沙盒与步进动画 */
+        if (ImGui::BeginTabItem("交互推导沙盒与步进动画")) {
+            ImGui::BeginChild("##EduTab3Body", ImVec2(-1, -1), false);
+            if (ImGui::CollapsingHeader("完整讲义 (代码锚点 / 可视化说明 / CLI 动手实验)", (pq < 0) ? ImGuiTreeNodeFlags_DefaultOpen : 0)) {
+                ImGui::TextWrapped("代码锚点: %s", m->code);
+                ImGui::TextWrapped("可视化: %s", m->visual);
+                ImGui::TextWrapped("CLI 实验: %s", m->lab_cmd);
+                ImGui::SameLine(); if (ImGui::SmallButton("复制命令##edulab")) ImGui::SetClipboardText(m->lab_cmd);
+                ImGui::TextWrapped("预期现象: %s", m->lab_expect);
             }
             draw_anim_module_section(m->id);
-
             if (pq >= 0) {
                 ImGui::Separator();
                 int active_q = pq;
@@ -135,62 +542,13 @@ static void draw_edu_workspace(void) {
             ImGui::EndTabItem();
         }
 
-        if (ImGui::BeginTabItem("排障实战 (隐藏故障注入)")) {
-            ImGui::BeginChild("##EduTab2Body", ImVec2(-1, -1), false);
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "排障题库 (%d 道, 隐藏故障注入接收端并测量症状)", np);
-            char lbl[160];
-            const EduProblem *p = edu_problem(s_prob);
-            snprintf(lbl, sizeof(lbl), "%s [%s] %s", p->id, p->level, p->title);
-            if (ImGui::BeginCombo("选择排障题##eduprob", lbl)) {
-                for (int i = 0; i < np; i++) {
-                    const EduProblem *pi = edu_problem(i);
-                    snprintf(lbl, sizeof(lbl), "%s [%s] %s", pi->id, pi->level, pi->title);
-                    if (ImGui::Selectable(lbl, i == s_prob)) s_prob = i;
-                }
-                ImGui::EndCombo();
-            }
-            p = edu_problem(s_prob);
-            ImGui::TextWrapped("现象: %s", p->symptom);
-            ImGui::TextWrapped("场景: %s", p->setup);
-            ImGui::SliderInt("测量 TB 数##eduntb", &s_ntb, 4, 60);
-            if (ImGui::Button("测量症状 (故障 vs 参考)##edumeas")) {
-                s_have_sym = edu_problem_measure(p, 1, s_ntb, &s_sym[0]) == 0 && edu_problem_measure(p, 0, s_ntb, &s_sym[1]) == 0;
-                s_sym_prob = s_prob;
-            }
-            if (s_have_sym && s_sym_prob == s_prob && ImGui::BeginTable("##edusym", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchSame)) {
-                ImGui::TableSetupColumn("指标"); ImGui::TableSetupColumn("带故障"); ImGui::TableSetupColumn("参考");
-                ImGui::TableHeadersRow();
-                const char *names[] = { "BLER", "首传 BLER", "EVM (%)", "后均衡 SINR (dB)", "CE MSE (dB)", "噪声估计", "|LLR| 均值" };
-                for (int r = 0; r < 7; r++) {
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn(); ImGui::TextUnformatted(names[r]);
-                    for (int k = 0; k < 2; k++) {
-                        const EduSymptom &s = s_sym[k];
-                        const double v[] = { s.bler, s.bler_first_tx, s.evm_pct, s.post_sinr_db, s.ce_mse_db, s.ne_est_var, s.llr_mean_abs };
-                        ImGui::TableNextColumn(); ImGui::Text("%.4g", v[r]);
-                    }
-                }
-                ImGui::EndTable();
-            }
-            if (ImGui::TreeNode("症状提示##eduhint")) { ImGui::TextWrapped("%s", p->hint); ImGui::TreePop(); }
-            const char *causes[NR_FAULT_COUNT];
-            causes[0] = "(未作答)";
-            for (int f = 1; f < NR_FAULT_COUNT; f++) causes[f] = nr_fault_name(f);
-            s_cause = s_fault_ans[s_prob];
-            if (ImGui::Combo("提交根因判断##educause", &s_cause, causes, NR_FAULT_COUNT)) s_fault_ans[s_prob] = s_cause;
-            if (s_cause > 0) {
-                if (s_cause == p->fault) ImGui::TextColored(ImVec4(0.32f, 0.96f, 0.62f, 1.0f), "✓ 正确。%s", p->fix);
-                else ImGui::TextColored(ImVec4(0.98f, 0.45f, 0.45f, 1.0f), "✗ 不对, 对比带故障/参考两列再找找");
-            }
-            ImGui::EndChild();
-            ImGui::EndTabItem();
-        }
-
+        /* Tab 4: 自动评分与作业导出 */
         if (ImGui::BeginTabItem("自动评分与作业导出")) {
-            ImGui::BeginChild("##EduTab3Body", ImVec2(-1, -1), false);
-            ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f), "汇总所有模块自测、排障题与学员算法插槽，一键自动评分并导出 JSON 报告");
+            ImGui::BeginChild("##EduTab4Body", ImVec2(-1, -1), false);
+            draw_colored_wrapped(ImVec4(0.45f, 0.95f, 0.65f, 1.0f),
+                "汇总所有模块随堂考题、排障实战题与学员算法插槽，一键自动评分并导出 edu_grade.json 成绩报告。");
             ImGui::Separator();
-            if (ImGui::Button("一键评分 → edu_grade.json##edugrade")) {
+            if (ImGui::Button("一键评分 -> edu_grade.json##edugrade")) {
                 std::string a = "{\"student\":\"gui\",\"faults\":{";
                 bool first = true;
                 for (int i = 0; i < np; i++) if (s_fault_ans[i] > 0) {
@@ -219,7 +577,7 @@ static void draw_edu_workspace(void) {
                     snprintf(s_grade_msg, sizeof(s_grade_msg), "得分 %.1f / %.0f%s", s_score, s_max, f ? " (已写 edu_grade.json)" : " (写文件失败)");
                 }
             }
-            if (s_grade_msg[0]) ImGui::TextColored(ImVec4(0.32f, 0.95f, 0.65f, 1.0f), "%s", s_grade_msg);
+            if (s_grade_msg[0]) draw_colored_wrapped(ImVec4(0.32f, 0.95f, 0.65f, 1.0f), "%s", s_grade_msg);
             ImGui::TextDisabled("学员插槽: 用 em3d_cli edu grade --slot-lib 或 Python 绑定注册 student_<slot> 后评分");
             ImGui::EndChild();
             ImGui::EndTabItem();

@@ -610,8 +610,9 @@ static void export_csv() {
 /* ==================== UI 辅助组件 ==================== */
 static void kpi_badge(const char *label, const char *val, ImVec4 col, const char *delta = nullptr, bool delta_good = true) {
     ImVec2 p0 = ImGui::GetCursorScreenPos();
-    float w = ImGui::GetContentRegionAvail().x - S(4.0f);
-    float h = S(40.0f);
+    float w = std::max(S(60.0f), ImGui::GetContentRegionAvail().x);
+    float lh = ImGui::GetTextLineHeightWithSpacing();
+    float h = lh * 2.0f + S(8.0f);
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImU32 bg = g_dark_theme ? IM_COL32(10, 16, 28, 235) : IM_COL32(246, 249, 253, 255);
     ImU32 bd = g_dark_theme ? IM_COL32(34, 52, 82, 200) : IM_COL32(205, 216, 230, 255);
@@ -621,21 +622,22 @@ static void kpi_badge(const char *label, const char *val, ImVec4 col, const char
     dl->AddRectFilled(ImVec2(p0.x + 1.0f, p0.y + S(5.0f)), ImVec2(p0.x + S(3.5f), p0.y + h - S(5.0f)), ac, S(2.0f));
 
     ImGui::Dummy(ImVec2(w, h));
-    ImGui::SetCursorScreenPos(ImVec2(p0.x + S(9.0f), p0.y + S(3.0f)));
-    ImGui::BeginGroup();
-    ImGui::TextDisabled("%s", label);
-    ImGui::PushStyleColor(ImGuiCol_Text, col);
-    ImGui::TextUnformatted(val);
-    ImGui::PopStyleColor();
-    if (delta && delta[0]) {
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Text, delta_good ? ImVec4(0.06f, 0.85f, 0.56f, 1.0f) : ImVec4(0.98f, 0.28f, 0.38f, 1.0f));
-        ImGui::Text("(%s)", delta);
-        ImGui::PopStyleColor();
+    dl->PushClipRect(ImVec2(p0.x + S(6.0f), p0.y + S(2.0f)), ImVec2(p0.x + w - S(4.0f), p0.y + h - S(2.0f)), true);
+    ImU32 c_lbl = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    dl->AddText(ImVec2(p0.x + S(9.0f), p0.y + S(4.0f)), c_lbl, label);
+    char full_v[80];
+    if (delta && delta[0]) snprintf(full_v, sizeof(full_v), "%s (%s)", val, delta);
+    else snprintf(full_v, sizeof(full_v), "%s", val);
+    ImU32 c_val = (delta && delta[0])
+        ? ImGui::ColorConvertFloat4ToU32(delta_good ? ImVec4(0.18f, 0.90f, 0.62f, 1.0f) : ImVec4(0.98f, 0.35f, 0.42f, 1.0f))
+        : ac;
+    dl->AddText(ImVec2(p0.x + S(9.0f), p0.y + S(4.0f) + lh), c_val, full_v);
+    dl->PopClipRect();
+    if (ImGui::IsItemHovered()) {
+        ImGui::BeginTooltip();
+        ImGui::Text("%s: %s", label, full_v);
+        ImGui::EndTooltip();
     }
-    ImGui::EndGroup();
-    ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + h));
-    ImGui::Dummy(ImVec2(0.0f, 0.0f));
 }
 
 static bool prop_toggle_pill(const char *label, bool *v, ImVec4 col) {
@@ -887,6 +889,21 @@ static bool g_show_sc_probe = false;
 #include "map_editor.hpp"
 static void fmt_c2(char *buf, size_t n, float re, float im) {
     snprintf(buf, n, "%+.4f%+.4fj", re, im);
+}
+
+static void draw_stage_tip(const char *meaning, const char *cause) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("[?原理]");
+    if (ImGui::IsItemHovered()) {
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(S(360.0f));
+        ImGui::TextColored(ImVec4(0.35f, 0.88f, 0.96f, 1.0f), "[图意]");
+        ImGui::SameLine(); ImGui::TextWrapped("%s", meaning);
+        ImGui::TextColored(ImVec4(0.96f, 0.76f, 0.32f, 1.0f), "[成因]");
+        ImGui::SameLine(); ImGui::TextWrapped("%s", cause);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
 }
 
 static void draw_sc_probe_workspace() {
@@ -1357,7 +1374,8 @@ static void draw_studio_ui() {
 
     /* KPI 仪表条与故障注入条仅在 ① 3D 电磁与工作台显示，释放 ②/③/④ 纵向空间 */
     if (g_active_workspace == 0) {
-        ImGui::BeginChild("##KpiRibbon", ImVec2(-1, ImGui::GetTextLineHeightWithSpacing() * 2.2f + ImGui::GetStyle().WindowPadding.y * 2.0f + S(4.0f)), true, ImGuiWindowFlags_NoScrollbar);
+        float kpi_h = ImGui::GetTextLineHeightWithSpacing() * 2.0f + S(8.0f);
+        ImGui::BeginChild("##KpiRibbon", ImVec2(-1, kpi_h + ImGui::GetStyle().WindowPadding.y * 2.0f + S(6.0f)), true, ImGuiWindowFlags_NoScrollbar);
         char b1[40], b2[40], b3[48], b4[40], b5[40], b6[40], b7[48], b8[40];
         char d_sinr[24] = "", d_nmse[24] = "", d_tput[24] = "";
         snprintf(b1, sizeof(b1), "%d 径 (%s)", g_has_probe ? g_probe.n : 0, (g_has_probe && g_cst.has_los) ? "LOS" : "NLOS");
@@ -1373,16 +1391,18 @@ static void draw_studio_ui() {
             snprintf(d_nmse, sizeof(d_nmse), "%+.1f", g_nr.ce_mse_db - g_baseA.nmse);
             snprintf(d_tput, sizeof(d_tput), "%+.2f", g_nr.throughput_mbps - g_baseA.tput);
         }
-        ImGui::Columns(8, "##kpi8", false);
-        kpi_badge("多径数量", b1, ImVec4(0.13f, 0.83f, 0.93f, 1.0f)); ImGui::NextColumn();
-        kpi_badge("接收功率", b2, ImVec4(0.93f, 0.95f, 0.98f, 1.0f)); ImGui::NextColumn();
-        kpi_badge("τ_rms / 相干带宽", b3, ImVec4(0.96f, 0.62f, 0.04f, 1.0f)); ImGui::NextColumn();
-        kpi_badge("CE NMSE", b4, ImVec4(0.13f, 0.83f, 0.93f, 1.0f), d_nmse, (g_nr.ce_mse_db - g_baseA.nmse) <= 0); ImGui::NextColumn();
-        kpi_badge("EVM / OFDM PAPR", b5, ImVec4(0.93f, 0.95f, 0.98f, 1.0f)); ImGui::NextColumn();
-        kpi_badge("后均衡 SINR", b6, ImVec4(0.06f, 0.80f, 0.56f, 1.0f), d_sinr, (g_nr.post_sinr_db - g_baseA.sinr) >= 0); ImGui::NextColumn();
-        kpi_badge("BLER / 吞吐量", b7, (g_nr_ok && g_nr.bler < 0.1) ? ImVec4(0.06f, 0.80f, 0.56f, 1.0f) : ImVec4(0.96f, 0.25f, 0.37f, 1.0f), d_tput, (g_nr.throughput_mbps - g_baseA.tput) >= 0); ImGui::NextColumn();
-        kpi_badge("闭环 CSI 反馈", b8, ImVec4(0.66f, 0.33f, 0.97f, 1.0f));
-        ImGui::Columns(1);
+        if (ImGui::BeginTable("##kpi8", 8, ImGuiTableFlags_SizingStretchSame)) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0); kpi_badge("多径数量", b1, ImVec4(0.13f, 0.83f, 0.93f, 1.0f));
+            ImGui::TableSetColumnIndex(1); kpi_badge("接收功率", b2, g_dark_theme ? ImVec4(0.93f, 0.95f, 0.98f, 1.0f) : ImVec4(0.10f, 0.18f, 0.32f, 1.0f));
+            ImGui::TableSetColumnIndex(2); kpi_badge("时延扩展 / Bc", b3, ImVec4(0.96f, 0.62f, 0.04f, 1.0f));
+            ImGui::TableSetColumnIndex(3); kpi_badge("CE NMSE", b4, ImVec4(0.13f, 0.83f, 0.93f, 1.0f), d_nmse, (g_nr.ce_mse_db - g_baseA.nmse) <= 0);
+            ImGui::TableSetColumnIndex(4); kpi_badge("EVM / PAPR", b5, g_dark_theme ? ImVec4(0.93f, 0.95f, 0.98f, 1.0f) : ImVec4(0.10f, 0.18f, 0.32f, 1.0f));
+            ImGui::TableSetColumnIndex(5); kpi_badge("后均衡 SINR", b6, ImVec4(0.06f, 0.80f, 0.56f, 1.0f), d_sinr, (g_nr.post_sinr_db - g_baseA.sinr) >= 0);
+            ImGui::TableSetColumnIndex(6); kpi_badge("BLER / 吞吐", b7, (g_nr_ok && g_nr.bler < 0.1) ? ImVec4(0.06f, 0.80f, 0.56f, 1.0f) : ImVec4(0.96f, 0.25f, 0.37f, 1.0f), d_tput, (g_nr.throughput_mbps - g_baseA.tput) >= 0);
+            ImGui::TableSetColumnIndex(7); kpi_badge("闭环 CSI", b8, ImVec4(0.66f, 0.33f, 0.97f, 1.0f));
+            ImGui::EndTable();
+        }
         ImGui::EndChild();
 
         ImGui::BeginChild("##DiagBar", ImVec2(-1, ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f + S(2.0f)), true, ImGuiWindowFlags_HorizontalScrollbar);
@@ -1963,6 +1983,7 @@ static void draw_studio_ui() {
             ImGui::SetNextItemWidth(std::max(S(88.0f), ImGui::GetContentRegionAvail().x - S(62.0f)));
             ImGui::Combo("##rf1", &g_rf_left_mode, rf1m, 4);
             ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f1")) { g_active_workspace = 4; g_edu_sel_mod = 5; }
+            draw_stage_tip("展示 3D 射线追踪捕获的各条多径时延-功率分布 (CIR) 与路径损耗曲线。", "建筑反射、透射与棱边绕射形成多条不同时延的传播路径，路径时延扩展直接决定相干带宽 Bc。");
             draw_formula_line(R"(\mathrm{PL} = 20\log_{10}\left(\frac{4\pi d}{\lambda}\right),\; B_c \approx \frac{1}{5\tau_{\mathrm{rms}}})");
             float ph1 = std::max(S(105.0f), ImGui::GetContentRegionAvail().y);
             if (g_rf_left_mode == 0) {
@@ -2074,6 +2095,7 @@ static void draw_studio_ui() {
             ImGui::SetNextItemWidth(std::max(S(88.0f), ImGui::GetContentRegionAvail().x - S(62.0f)));
             ImGui::Combo("##rf2", &g_rf_right_mode, rf2m, 4);
             ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f2")) { g_active_workspace = 4; g_edu_sel_mod = 6; }
+            draw_stage_tip("展示多径叠加后的频域响应 |H(f)|、CP 定时相关峰以及 256 点接收频谱。", "不同时延多径在频域产生相长/相消干涉形成选择性衰落，CP 自相关峰锁定 OFDM 符号边界。");
             draw_formula_line(R"(H(f_k) = \sum_l \alpha_l \, e^{j\phi_l - j2\pi f_k(\tau_l - \tau_0)})");
             float ph2 = std::max(S(105.0f), ImGui::GetContentRegionAvail().y);
             if (g_rf_right_mode == 0) {
@@ -2153,6 +2175,7 @@ static void draw_studio_ui() {
             ImGui::SameLine();
             ImGui::TextDisabled("%.1fdB", g_nr_ok ? g_nr.ce_mse_db : 0.0);
             ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f3")) { g_active_workspace = 4; g_edu_sel_mod = 7; }
+            draw_stage_tip("对比信道估计输出 |H_est(k)| 与真值 |H_true(k)|，衡量导频解扩与插值精度。", "LS 直接透传导频噪声；DFT 去噪与 2D LMMSE 利用多径有限时延和频域相关性大幅压低 CE NMSE。");
             draw_formula_line(R"(H_{\mathrm{raw}} = y\cdot r^*,\; \mathbf{H}_{\mathrm{DFT}} = \FFT(\mathbf{W}\cdot\IFFT(\mathbf{H}_{\mathrm{LS}})))");
             ImGui::SameLine(); if (ImGui::SmallButton(g_stg3_view ? "频域|H|" : "时域CIR")) g_stg3_view = !g_stg3_view;
             if (g_stg3_view == 0) {
@@ -2202,6 +2225,7 @@ static void draw_studio_ui() {
             ImGui::SameLine();
             ImGui::TextDisabled("ρ=%.2f", g_nr_ok ? g_nr.ne_rho_off : 0.0f);
             ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f4")) { g_active_workspace = 4; g_edu_sel_mod = 8; }
+            draw_stage_tip("展示各 RB 的噪声功率谱与空间噪声协方差 R_nn 估计状态（白噪 vs 色噪）。", "同频邻区定向干扰在多天线间强相关，Fused NE 识别受干扰 RB 并通过 Cholesky 分解实现空间白化。");
             draw_formula_line(R"(\mathbf{R}_{nn} = \mathbb{E}[\mathbf{n}\mathbf{n}^H],\; \mathbf{L}\mathbf{L}^H = \mathbf{R}_{nn},\; \mathbf{H}_w = \mathbf{L}^{-1}\mathbf{H})");
             ImGui::SameLine(); if (ImGui::SmallButton(g_stg4_view ? "RB噪声" : "资源栅格")) g_stg4_view = !g_stg4_view;
             if (g_stg4_view == 1) {
@@ -2255,6 +2279,7 @@ static void draw_studio_ui() {
             ImGui::SameLine();
             ImGui::TextDisabled("EVM%.0f%%", g_nr_ok ? g_nr.evm_pct : 0.0);
             ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f5")) { g_active_workspace = 4; g_edu_sel_mod = 8; }
+            draw_stage_tip("展示 MIMO 均衡前/后的星座散点图及各子载波后均衡 SINR 分布。", "IRC-MMSE/RML 在白化域分离多流并抑制同频干扰，使原本混叠旋转的接收星座重新聚拢到标准 QAM 格点。");
             draw_formula_line(R"(\mathbf{W} = \left(\mathbf{H}^H \mathbf{R}_{nn}^{-1} \mathbf{H} + \mathbf{I}\right)^{-1} \mathbf{H}^H \mathbf{R}_{nn}^{-1})");
             ImGui::SameLine();
             const char *s5b[3] = { "后均衡", "前均衡", "SC信噪" };
@@ -2329,6 +2354,7 @@ static void draw_studio_ui() {
             ImGui::SameLine();
             ImGui::TextDisabled("截%.0f%%", g_nr_ok ? g_nr.llr_clip_pct : 0.0f);
             ImGui::SameLine(); if (ImGui::SmallButton("精讲→##f6")) { g_active_workspace = 4; g_edu_sel_mod = 0; }
+            draw_stage_tip("展示解扰后送入译码器的定点软信息 LLR 分布直方图与截断率。", "Gray-QAM 折叠软解调将星座欧氏距离映射为对数似然比，双峰越分离说明译码置信度越高。");
             draw_formula_line(R"(\mathrm{LLR}_Q = \clip\left(\round(\mathrm{LLR}\cdot 2^f),\; \pm(2^{B-1}-1)\right))");
             if (ImPlot::BeginPlot("##P6", ImVec2(-1, std::max(S(105.0f), ImGui::GetContentRegionAvail().y)), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
                 ImPlot::SetupAxes("LLR", "计数", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
@@ -2501,6 +2527,9 @@ static void draw_studio_ui() {
                 ImPlot::PlotLine("PMI 码字",    g_traj_x, g_traj_pmi,  g_traj_n);
                 ImPlot::EndPlot();
             }
+                    draw_chart_note(
+                        "沿 3D 街道轨迹实时追踪 UE 移动过程中的有效 SINR 与吞吐量演进。",
+                        "UE 穿过建筑遮挡 (LOS -> NLOS) 时接收功率骤降、多普勒频移增大，触发 CQI/MCS 自适应降阶与 HARQ 重传。");
         }
         ImGui::End();
     }

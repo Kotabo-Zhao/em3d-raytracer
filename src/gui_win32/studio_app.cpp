@@ -906,6 +906,27 @@ static void draw_stage_tip(const char *meaning, const char *cause) {
     }
 }
 
+static void draw_ic_step_note(const char *meaning, const char *hw_impl) {
+    ImVec4 bg  = g_dark_theme ? ImVec4(0.06f, 0.10f, 0.16f, 0.92f) : ImVec4(0.93f, 0.96f, 0.99f, 0.98f);
+    ImVec4 c_m = g_dark_theme ? ImVec4(0.35f, 0.88f, 0.96f, 1.0f)  : ImVec4(0.04f, 0.44f, 0.64f, 1.0f);
+    ImVec4 c_h = g_dark_theme ? ImVec4(0.96f, 0.76f, 0.32f, 1.0f)  : ImVec4(0.72f, 0.42f, 0.04f, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, bg);
+    ImGui::BeginChild(ImGui::GetID(meaning), ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    if (ImGui::BeginTable("##icnote", 2, ImGuiTableFlags_SizingFixedFit)) {
+        ImGui::TableSetupColumn("tag", ImGuiTableColumnFlags_WidthFixed, S(68.0f));
+        ImGui::TableSetupColumn("txt", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0); ImGui::TextColored(c_m, "[数学含义]");
+        ImGui::TableSetColumnIndex(1); ImGui::TextWrapped("%s", meaning);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0); ImGui::TextColored(c_h, "[芯片实现]");
+        ImGui::TableSetColumnIndex(1); ImGui::TextWrapped("%s", hw_impl);
+        ImGui::EndTable();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
 static void draw_sc_probe_workspace() {
     ImGui::BeginChild("##ScProbeWorkspace", ImVec2(-1, -1), true);
     {
@@ -960,6 +981,7 @@ static void draw_sc_probe_workspace() {
 
         /* Step 0 */
         if (ImGui::CollapsingHeader("Step 0 · 发端 Gray-QAM 符号 s(k) & 3D 射线追踪真值信道 H_true(k)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            draw_ic_step_note("将加扰后的编码比特按 3GPP Gray 星座映射为复符号 s(k)，并展示该子载波上的 3D 物理真值信道矩阵 H_true(k)。", "发端采用小容量 ROM 查表 (LUT) 完成 QPSK~256QAM 映射，几乎零算力开销；Gray 编码确保相邻星座点仅差 1 bit，最小化误比特率。");
             ImGui::BulletText("发端复符号: s_0(k) = %+.4f%+.4fj%s",
                               sp.tx_sym_re[0], sp.tx_sym_im[0], (sp.n_lay >= 2) ? "" : "  (单层)");
             if (sp.n_lay >= 2) {
@@ -975,6 +997,7 @@ static void draw_sc_probe_workspace() {
 
         /* Step 1 */
         if (ImGui::CollapsingHeader("Step 1 · 过信道 + 噪声/干扰 → RF/DFE (CFO 相位旋转 + ADC 定点量化)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            draw_ic_step_note("展示信号经多径信道、加性白噪/同频色噪、本振频偏 (CFO) 旋转及 ADC 定点量化后的接收向量 y_DFE(k)。", "芯片数字前端 (DFE) 先经 AGC 自动增益控制防 ADC 削峰，再由 NCO + CORDIC 旋转器完成时域/频域 CFO 粗细补偿。");
             ImGui::BulletText("过信道接收 y_ch(k):   Rx0 = %+.4f%+.4fj   |   Rx1 = %+.4f%+.4fj",
                               sp.y_ch_re[0], sp.y_ch_im[0], sp.y_ch_re[1], sp.y_ch_im[1]);
             ImGui::BulletText("残余 CFO/多普勒相移 Δφ = %+.5f rad (%.2f°)  |  ADC 位宽 = %d-bit (0=浮点)",
@@ -986,6 +1009,7 @@ static void draw_sc_probe_workspace() {
 
         /* Step 2 */
         if (ImGui::CollapsingHeader("Step 2 · ALL RAWCE (最近 DM-RS 导频解扰 + CDM2 DeOCC + DC-MMSE)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            draw_ic_step_note("在 DM-RS 导频 RE 上共轭解扰，并通过正交覆盖码 (CDM2/CDM4 DeOCC) 分离多天线端口的原始信道观测 H_raw。", "硬件 RAWCE 模块用定点移位加减 (如 ×181>>8 近似 1/√2) 替代浮点乘法与除法，以极低面积完成全带宽导频预处理。");
             ImGui::BulletText("最近导频 SC=%d | Gold(c_I=%u, c_Q=%u) | 导频接收 y_pil = [%+.4f%+.4fj, %+.4f%+.4fj]",
                               sp.pil_sc, sp.pil_gold_i, sp.pil_gold_q,
                               sp.pil_y_re[0], sp.pil_y_im[0], sp.pil_y_re[1], sp.pil_y_im[1]);
@@ -998,6 +1022,7 @@ static void draw_sc_probe_workspace() {
 
         /* Step 3 */
         if (ImGui::CollapsingHeader("Step 3 · 信道估计 CE (LMMSE / DFT / LS 插值) 输出 H_est(k)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            draw_ic_step_note("利用相邻导频的频域/时域相关性插值推算数据子载波上的估计信道 H_est(k)，并给出相对真值的 NMSE 误差。", "商用基带常用 2D Wiener 预存权重 ROM 或基-2 IFFT/FFT 时域截断窗 (DFT-CE)，在压低噪声的同时把时延控制在微秒级。");
             fmt_c2(a00, sizeof(a00), sp.h_est_re[0], sp.h_est_im[0]);
             fmt_c2(a01, sizeof(a01), sp.h_est_re[1], sp.h_est_im[1]);
             fmt_c2(a10, sizeof(a10), sp.h_est_re[2], sp.h_est_im[2]);
@@ -1008,6 +1033,7 @@ static void draw_sc_probe_workspace() {
 
         /* Step 4 */
         if (ImGui::CollapsingHeader("Step 4 · Fused NE (RB 噪声协方差 R_nn 平滑 + 补偿 + 色噪检测)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            draw_ic_step_note("利用导频残差逐 RB 估计多天线空间噪声与干扰协方差矩阵 R_nn，并自动判决白噪或同频定向色噪。", "硬件按 RB 共享一套 R_nn 及公共块浮点指数，避免逐子载波重复矩阵求逆，大幅节省乘法器与片上 SRAM。");
             ImGui::BulletText("平滑前原始残差对角: R_raw_00 = %.5f, R_raw_11 = %.5f  |  色噪判定: %s",
                               sp.rn_raw_00, sp.rn_raw_11, sp.rb_is_colored ? "有色干扰 (IRC白化)" : "白噪声");
             snprintf(a00, sizeof(a00), "%.5f", sp.rn_fin_00);
@@ -1019,6 +1045,7 @@ static void draw_sc_probe_workspace() {
 
         /* Step 5 */
         if (ImGui::CollapsingHeader("Step 5 · Cholesky 白化分解 L & 空间白化 H_w = L^-1 H_est, y_w = L^-1 y_DFE", ImGuiTreeNodeFlags_DefaultOpen)) {
+            draw_ic_step_note("将正定厄米特矩阵 R_nn 分解为下三角矩阵 L·L^H，通过左乘 L^-1 把有色干扰空间白化为标准单位阵白噪声。", "芯片定点 Cholesky 对输入施加偶数右移 shift_r 对齐块浮点指数，并用牛顿迭代或 CORDIC 计算对角线倒数平方根。");
             if (g_quiz_mask && !g_quiz_reveal_l) {
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "[手算挑战] 请根据 Step 4 的 R_nn 手算下三角 Cholesky L，再点击核对:");
                 if (ImGui::Button("揭晓 Cholesky L 与白化结果")) g_quiz_reveal_l = true;
@@ -1041,6 +1068,7 @@ static void draw_sc_probe_workspace() {
 
         /* Step 6 */
         if (ImGui::CollapsingHeader("Step 6 · PDS-MIMO 均衡 s_hat(k) & Gray-QAM 折叠 LLR 逐比特核对", ImGuiTreeNodeFlags_DefaultOpen)) {
+            draw_ic_step_note("在白化域执行 IRC-MMSE 或 RML 树搜索恢复发送符号 s_hat(k)，再用 Gray 折叠公式逐比特生成软信息 LLR。", "硬件利用对称折叠软解调免去 256QAM 穷举欧氏距离计算，并将输出 LLR 饱和量化为 S(8,3) 压缩 HARQ 缓存 SRAM 面积。");
             if (g_quiz_mask && !g_quiz_reveal_s) {
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "[手算挑战] 请根据 H_w 与 y_w 估算软符号 s_hat 及 LLR 符号，再点击核对:");
                 if (ImGui::Button("揭晓均衡符号与逐比特 LLR 表")) g_quiz_reveal_s = true;
@@ -1082,6 +1110,7 @@ static void draw_sc_probe_workspace() {
 
         /* Step 7 */
         if (ImGui::CollapsingHeader("Step 7 · HARQ-IR / LDPC & 独立 PDCCH Polar 闭环 CRC 校验", ImGuiTreeNodeFlags_DefaultOpen)) {
+            draw_ic_step_note("将解扰后的软 LLR 送入 HARQ-IR 软合并缓存与 LDPC/Turbo 迭代译码，同时独立验证控制信道 PDCCH Polar CRC24C。", "基带 ASIC 译码核采用分层偏移最小和 (Layered OMS) 与 CRC/校验和早停 (Early Termination)，高 SNR 下 1~2 次迭代即关断以省电。");
             ImGui::TextColored(g_nr.crc_ok ? ImVec4(0.3f, 0.95f, 0.5f, 1.0f) : ImVec4(1.0f, 0.35f, 0.35f, 1.0f),
                                "PDSCH TB CRC24A/B: %s  (误比特=%d, HARQ次数=%d, LDPC均迭代=%.1f)",
                                g_nr.crc_ok ? "PASS" : "FAIL", g_nr.bit_errors, g_nr.tx_used, g_nr.avg_iters);
@@ -1943,14 +1972,54 @@ static void draw_studio_ui() {
                         }
                     }
                 }
-                /* 右下角多径颜色图例 */
-                if (g_view.show_rays) {
-                    const char *leg = "●LOS(绿)  ●1反(金)  ●2反(橙)  ●透射(青)  ●绕射(紫)  ●散射(粉)";
-                    ImVec2 lsz = ImGui::CalcTextSize(leg);
-                    ImVec2 lb0(vpos.x + (float)vw - lsz.x - S(22), vpos.y + (float)vh - S(16) - lsz.y);
-                    ImVec2 lb1(vpos.x + (float)vw - S(8), vpos.y + (float)vh - S(6));
-                    dl->AddRectFilled(lb0, lb1, IM_COL32(8, 13, 24, 210), S(5.0f));
-                    dl->AddText(ImVec2(lb0.x + S(7), lb0.y + S(2.5f)), IM_COL32(215, 230, 248, 245), leg);
+                /* 右下角彩色多径图例 + 场强色阶 + 悬停物理原理提示 */
+                {
+                    struct LegItem { const char *txt; ImU32 col; };
+                    static const LegItem items[6] = {
+                        { "LOS直视", IM_COL32(30, 245, 150, 255) },
+                        { "1次反射", IM_COL32(255, 185, 35, 255) },
+                        { "2次反射", IM_COL32(255, 100, 50, 255) },
+                        { "建筑透射", IM_COL32(60, 205, 255, 255) },
+                        { "棱边绕射", IM_COL32(195, 110, 255, 255) },
+                        { "墙面散射", IM_COL32(245, 90, 170, 255) }
+                    };
+                    float lh = ImGui::GetTextLineHeight();
+                    float tot_w = S(12.0f);
+                    for (int k = 0; k < 6; k++) tot_w += S(13.0f) + ImGui::CalcTextSize(items[k].txt).x + S(10.0f);
+                    float box_h = g_view.show_heat ? (lh * 2.0f + S(14.0f)) : (lh + S(10.0f));
+                    ImVec2 lb0(vpos.x + (float)vw - tot_w - S(10.0f), vpos.y + (float)vh - box_h - S(8.0f));
+                    ImVec2 lb1(vpos.x + (float)vw - S(8.0f), vpos.y + (float)vh - S(6.0f));
+                    dl->AddRectFilled(lb0, lb1, IM_COL32(8, 13, 24, 222), S(6.0f));
+                    dl->AddRect(lb0, lb1, IM_COL32(55, 95, 145, 190), S(6.0f));
+                    float cx = lb0.x + S(8.0f);
+                    float cy = lb0.y + S(5.0f);
+                    for (int k = 0; k < 6; k++) {
+                        dl->AddCircleFilled(ImVec2(cx + S(4.0f), cy + lh * 0.5f), S(3.5f), items[k].col);
+                        dl->AddText(ImVec2(cx + S(11.0f), cy), items[k].col, items[k].txt);
+                        cx += S(13.0f) + ImGui::CalcTextSize(items[k].txt).x + S(10.0f);
+                    }
+                    if (g_view.show_heat) {
+                        float y2 = cy + lh + S(4.0f);
+                        dl->AddText(ImVec2(lb0.x + S(8.0f), y2), IM_COL32(185, 205, 230, 235), "场强热图: 弱(-120dBm)");
+                        float gx0 = lb0.x + S(8.0f) + ImGui::CalcTextSize("场强热图: 弱(-120dBm)").x + S(6.0f);
+                        float gw = S(96.0f);
+                        ImU32 gc[4] = { IM_COL32(25, 45, 160, 255), IM_COL32(20, 190, 210, 255), IM_COL32(245, 210, 45, 255), IM_COL32(235, 55, 45, 255) };
+                        for (int s = 0; s < 3; s++) {
+                            dl->AddRectFilledMultiColor(
+                                ImVec2(gx0 + gw * s / 3.0f, y2 + S(3.0f)),
+                                ImVec2(gx0 + gw * (s + 1) / 3.0f, y2 + lh - S(2.0f)),
+                                gc[s], gc[s + 1], gc[s + 1], gc[s]);
+                        }
+                        dl->AddText(ImVec2(gx0 + gw + S(6.0f), y2), IM_COL32(245, 165, 120, 240), "强(-55dBm) | 左键旋转/右键平移/点击探测RX");
+                    }
+                    if (ImGui::IsMouseHoveringRect(lb0, lb1)) {
+                        ImGui::BeginTooltip();
+                        ImGui::PushTextWrapPos(S(380.0f));
+                        ImGui::TextColored(ImVec4(0.35f, 0.88f, 0.96f, 1.0f), "[3D 物理传播机制]");
+                        ImGui::TextWrapped("LOS 遵循 Friis 自由空间路损；反射遵循 Fresnel 极化反射系数；透射遵循多层介质平板衰减；绕射按 ITU-R P.526 刃形绕射计算；散射按 Degli-Esposti 墙面漫散射模型合成多径。");
+                        ImGui::PopTextWrapPos();
+                        ImGui::EndTooltip();
+                    }
                 }
 
                 char hud[192];

@@ -1,6 +1,7 @@
 /* ws_edu.hpp — ⑤ 课程与实验工作区 (统一 M01~M14 目录 + 考题实时联动图示 + 排障实时对比图 + 交互实验与步进动画) */
 #ifndef EM3D_WS_EDU_HPP
 #define EM3D_WS_EDU_HPP
+#include "ws_edu_curriculum.hpp"
 
 static int edu_mod_primary_quest(int mod_idx) {
     static const int map_q[14] = {
@@ -254,25 +255,33 @@ static void draw_edu_workspace(void) {
     float avail_h = ImGui::GetContentRegionAvail().y;
     float left_w  = clampf(avail_w * 0.21f, S(225.0f), S(285.0f));
 
-    /* 左栏: 唯一主目录 M01..M14 (简洁无截断) */
+    /* 左栏: 按信号流连贯编排的 5 阶段 × 14 模块学习路线 */
     ImGui::BeginChild("##EduModDir", ImVec2(left_w, avail_h), true);
-    ImGui::TextColored(ImVec4(0.45f, 0.88f, 1.0f, 1.0f), "全栈课程目录 (M01~M14)");
-    ImGui::TextDisabled("考题、实图、实验与动画统一收口");
+    ImGui::TextColored(ImVec4(0.45f, 0.88f, 1.0f, 1.0f), "信号流体系课程 (14 课)");
+    ImGui::TextDisabled("发端 -> 信道 -> 接收 -> 网规 -> 芯片");
     ImGui::Separator();
-    for (int i = 0; i < nm; i++) {
-        const EduModule *mi = edu_module(i);
-        bool sel = (g_edu_sel_mod == i);
-        char lbl[160];
-        snprintf(lbl, sizeof(lbl), "%s · %s##m%d", mi->id, mi->title, i);
-        if (ImGui::Selectable(lbl, sel, 0, ImVec2(0, ImGui::GetTextLineHeightWithSpacing() + S(4.0f)))) {
-            g_edu_sel_mod = i;
-            s_sub_quest_alt = 0;
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::BeginTooltip();
-            ImGui::Text("%s [%s] %s", mi->id, mi->level, mi->title);
-            ImGui::TextDisabled("含 %d 道随堂考题 + 实时联动图示", mi->n_quiz);
-            ImGui::EndTooltip();
+    int lesson_no = 0;
+    for (int st = 0; st < 5; st++) {
+        ImGui::Spacing();
+        ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.32f, 1.0f), "%s", kEduStages[st].stage_title);
+        for (int j = 0; j < kEduStages[st].count; j++) {
+            int i = kEduStages[st].mods[j];
+            if (i < 0 || i >= nm) continue;
+            lesson_no++;
+            const EduModule *mi = edu_module(i);
+            bool sel = (g_edu_sel_mod == i);
+            char lbl[160];
+            snprintf(lbl, sizeof(lbl), "%02d. %s %s##m%d", lesson_no, mi->id, mi->title, i);
+            if (ImGui::Selectable(lbl, sel, 0, ImVec2(0, ImGui::GetTextLineHeightWithSpacing() + S(3.0f)))) {
+                g_edu_sel_mod = i;
+                s_sub_quest_alt = 0;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::BeginTooltip();
+                ImGui::Text("第 %d 课 · %s [%s] %s", lesson_no, mi->id, mi->level, mi->title);
+                ImGui::TextDisabled("含五段式精讲 + %d 道随堂考题 + 实时联动图示", mi->n_quiz);
+                ImGui::EndTooltip();
+            }
         }
     }
     ImGui::EndChild();
@@ -282,7 +291,16 @@ static void draw_edu_workspace(void) {
     /* 右栏: 当前模块的 4 个清晰 Tab */
     ImGui::BeginChild("##EduModDetail", ImVec2(0, avail_h), true);
     const EduModule *m = edu_module(g_edu_sel_mod);
-    ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f), "%s [%s] %s", m->id, m->level, m->title);
+    int cur_pos = edu_path_pos_of(g_edu_sel_mod);
+    ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f), "第 %d/14 课 · %s [%s] %s", cur_pos + 1, m->id, m->level, m->title);
+    ImGui::SameLine();
+    if (cur_pos > 0) {
+        if (ImGui::SmallButton("← 上一课##eprev")) { g_edu_sel_mod = kEduPathSeq[cur_pos - 1]; s_sub_quest_alt = 0; }
+        ImGui::SameLine();
+    }
+    if (cur_pos < 13) {
+        if (ImGui::SmallButton("下一课 →##enext")) { g_edu_sel_mod = kEduPathSeq[cur_pos + 1]; s_sub_quest_alt = 0; }
+    }
     if (g_edu_sel_mod == 10) {
         ImGui::SameLine();
         if (ImGui::SmallButton("前往 ② 射频前端 DFE 实操 ->")) { g_rf_link_tab_req = 0; g_active_workspace = 1; }
@@ -301,26 +319,41 @@ static void draw_edu_workspace(void) {
     if (ImGui::BeginTabBar("##EduModTabs")) {
         int pq = edu_mod_primary_quest(g_edu_sel_mod);
 
-        /* Tab 1: 随堂考题与实时图示 (左考题卡片 + 右实时联动图像) */
-        if (ImGui::BeginTabItem("随堂考题与实时图示")) {
+        /* Tab 1: 五段式精讲、随堂考题与实时图示 */
+        if (ImGui::BeginTabItem("精讲、考题与实时图示")) {
             float tw = ImGui::GetContentRegionAvail().x;
             float th = std::max(S(380.0f), ImGui::GetContentRegionAvail().y - S(4.0f));
-            float q_w = clampf(tw * 0.44f, S(310.0f), S(520.0f));
+            float q_w = clampf(tw * 0.47f, S(340.0f), S(560.0f));
 
-            /* 左列: 模块核心原理 + 卡片化考题 (换行单选，绝不截断重叠) */
+            /* 左列: 五段式结构化精讲 (含 LaTeX) + 卡片化随堂考题 (含逐题解析) */
             ImGui::BeginChild("##EduQuizCol", ImVec2(q_w, th), true);
-            ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.32f, 1.0f), "核心原理与公式速览");
-            ImGui::TextWrapped("%s", m->principle);
-            draw_colored_wrapped(ImVec4(0.45f, 0.88f, 1.0f, 1.0f), "公式: %s", m->formula);
+            const EduDeepGuide &dg = kEduDeepGuides[(g_edu_sel_mod >= 0 && g_edu_sel_mod < 14) ? g_edu_sel_mod : 0];
+            ImVec4 c_sec = g_dark_theme ? ImVec4(0.35f, 0.88f, 1.0f, 1.0f) : ImVec4(0.04f, 0.42f, 0.68f, 1.0f);
+            ImVec4 c_tip = g_dark_theme ? ImVec4(0.98f, 0.80f, 0.32f, 1.0f) : ImVec4(0.70f, 0.40f, 0.02f, 1.0f);
+
+            ImGui::TextColored(c_sec, "① 链路位置与承上启下");
+            ImGui::TextWrapped("%s", dg.pipeline_link);
+            ImGui::Spacing();
+            ImGui::TextColored(c_sec, "② 物理直觉与核心机理");
+            ImGui::TextWrapped("%s", dg.intuition);
+            ImGui::Spacing();
+            ImGui::TextColored(c_sec, "③ 核心数学公式");
+            draw_latex_eq_box(m->id, dg.latex_tex, "");
+            ImGui::Spacing();
+            ImGui::TextColored(c_sec, "④ 工程权衡与芯片实现");
+            ImGui::TextWrapped("%s", dg.engineering);
+            ImGui::Spacing();
+            draw_colored_wrapped(c_tip, "⑤ 动手观察指引: %s", dg.observe_guide);
+
             ImGui::Separator();
-            ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f), "本模块随堂考题 (%d 题)", m->n_quiz);
+            ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f), "本课随堂考题 (%d 题 · 即时判题与逐题解析)", m->n_quiz);
 
             for (int q = 0; q < m->n_quiz; q++) {
                 const EduQuiz *z = &m->quiz[q];
                 ImGui::PushID(g_edu_sel_mod * 16 + q);
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, g_dark_theme ? ImVec4(0.07f, 0.10f, 0.16f, 0.95f) : ImVec4(0.95f, 0.97f, 1.0f, 0.98f));
                 ImGui::BeginChild("##qcard", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
-                draw_colored_wrapped(ImVec4(0.96f, 0.86f, 0.45f, 1.0f), "题 %s: %s", z->id, z->question);
+                draw_colored_wrapped(c_tip, "题 %s: %s", z->id, z->question);
                 ImGui::Spacing();
                 if (z->options) {
                     char opts[512]; snprintf(opts, sizeof(opts), "%s", z->options);
@@ -336,15 +369,18 @@ static void draw_edu_workspace(void) {
                         int want = z->answer[0] - 'A';
                         bool ok = (s_quiz_sel[g_edu_sel_mod][q] == want);
                         draw_colored_wrapped(ok ? ImVec4(0.30f, 0.95f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
-                            ok ? "✓ 回答正确！可结合右侧实时图像验证物理规律。"
-                               : "✗ 再观察一下右侧实时图像或调整上方参数后再试 (参考答案: %s)", z->answer);
+                            ok ? "✓ 回答正确！" : "✗ 答案有误（正确选项: %s）", z->answer);
+                        ImGui::TextWrapped("%s", edu_quiz_explain(z->id));
                     }
                 } else {
                     ImGui::SetNextItemWidth(S(150.0f));
                     ImGui::InputText("输入数值##qn", s_quiz_num[g_edu_sel_mod][q], sizeof(s_quiz_num[0][0]));
-                    if (s_quiz_num[g_edu_sel_mod][q][0] && z->answer) {
+                    int chk = edu_check_numeric_ans(s_quiz_num[g_edu_sel_mod][q], z->answer);
+                    if (chk != 0) {
                         ImGui::SameLine();
-                        ImGui::TextDisabled("(参考: %s)", z->answer);
+                        ImGui::TextColored(chk > 0 ? ImVec4(0.30f, 0.95f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
+                            chk > 0 ? "✓ 正确" : "✗ 偏差 (参考: %s)", z->answer);
+                        ImGui::TextWrapped("%s", edu_quiz_explain(z->id));
                     }
                 }
                 ImGui::EndChild();

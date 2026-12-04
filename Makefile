@@ -50,7 +50,7 @@ WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopen
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
 
-.PHONY: all test win64 gui gui-smoke package package-win quickstart-test clean tsan asan glsl-check bench bench-quick shared test-py
+.PHONY: rtl rtl-rom rtl-sim rtl-synth all test win64 gui gui-smoke package package-win quickstart-test clean tsan asan glsl-check bench bench-quick shared test-py
 
 all: $(CORE_LIB) $(CLI_BIN)
 
@@ -167,6 +167,20 @@ package-win:
 	sh tools/package.sh --windows
 quickstart-test:
 	sh tests/test_quickstart.sh
+
+# ---- ASIC 参考设计线 (P9): RTL 与 bit-true 模型逐位比对 + 综合/时序 ----
+# 依赖: iverilog, yosys, opensta(sta), python3 -m pip install cocotb
+# rtl-rom: 从 em3d 导出的 ROM 向量重新生成 hw/rtl/*.svh (CI 用 git diff 检查同源)
+rtl-rom: $(CLI_BIN)
+	mkdir -p $(BUILD_DIR)/rtl/rom
+	$(CLI_BIN) fx-vectors --dir $(BUILD_DIR)/rtl/rom --n 64 --out - > /dev/null
+	python3 hw/gen_rom.py $(BUILD_DIR)/rtl/rom
+	python3 hw/lib/gen_lib.py
+rtl-sim: $(CLI_BIN)
+	python3 hw/run_rtl.py --cli $(CLI_BIN) --out $(BUILD_DIR)/rtl
+rtl-synth:
+	python3 hw/synth.py --out $(BUILD_DIR)/rtl
+rtl: rtl-sim rtl-synth
 
 # ---- Sanitizer 变体 (Linux / macOS, GCC 或 Clang) ----
 # ThreadSanitizer: 发现数据竞争时测试进程以退出码 66 结束, make test 随之失败

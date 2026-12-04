@@ -62,6 +62,7 @@ build/em3d_cli olla --target 0.1 --bias 3 --ntb 300          # 外环链路自�
 build/em3d_cli rf-chain --bo 6:2:16 --dpd both                # 记忆多项式 PA 回退扫描, ILA DPD 前后 EVM / ACLR
 build/em3d_cli fx-table --prb 273 --set scs_khz=30            # bit-true 模块位宽表 + 每时隙复杂度/时延/时钟占用
 build/em3d_cli fx-vectors --dir vec/                           # 8 个模块的 bit-true 激励/期望 (.vec, Verilog $readmemh 可读)
+make rtl                                                        # 参考 RTL: cocotb 逐比特对拍 + 覆盖率, Yosys 面积 + OpenSTA 时序 (需 iverilog/yosys/opensta/cocotb)
 build/em3d_cli fx-loss --snr 8:0.25:10 --ntb 200               # 浮点 vs 定点档全链路 BLER, 目标 BLER 处实现损耗
 build/em3d_cli sls --sched all                                 # 19 站 wrap-around 系统级: 几何 SINR + RR/PF/MaxCI 吞吐与 5% 边缘
 build/em3d_cli sls --geo --tilt-sweep 0:2:20 --obj geo          # 下倾扫描网规闭环 (5% 几何 SINR 最优下倾)
@@ -80,6 +81,7 @@ build/em3d_cli nr-grid --dmrs-type 2 --add-pos 2 --set ptrs_en=1 --dump grid/   
 | `src/cli/` | 跨平台无头实验 CLI（`probe` / `nr-sweep` / `ce-compare` / `ne-color-demo` / `harq-compare` / `ldpc-quant` / `mimo-compare` / `pdcch-demo` / `nr-grid` / `chan-model` / `pathloss` / `sync-sweep` / `ce-stats` / `olla` / `rf-chain` / `fx-table` / `fx-vectors` / `fx-loss` / `sls` / `config-schema`），全部支持 `--config` / `--save-config` / `--seed` / `--set key=value` |
 | `src/gui_win32/` | 原生 Windows 桌面工作室（Win32 + OpenGL 3.3 + Dear ImGui/ImPlot；界面与文字全部由 ImGui 绘制）：3D PBR 场景渲染、TX/RX 布点、RF/DFE 前端与 8 级 PHY 图表，构建为 `build/em3d_studio.exe`。射线追踪可选 OpenGL 4.3 compute 后端（`gpu_compute.hpp`），驱动不支持或 BVH 栈溢出时自动回退 CPU |
 | `src/core/gpu_pack.c` | GPU（OpenGL 4.3 compute，GUI 中可选）后端的三角形/BVH 打包与 shader 遍历的 CPU 参考实现，由 `tests/test_gpu_pack.c` 在无 GPU 环境下测试；`make glsl-check` 离线编译 shader |
+| `hw/` | ASIC 参考设计线：7 个参考 RTL（CRC24A、Gold 加扰、min-sum CNU、CORDIC NCO、16QAM LLR、CIC、R2SDF FFT）、cocotb 逐比特对拍 em3d 导出向量 + 功能覆盖率、Yosys 面积与 OpenSTA 时序（`make rtl`），ROM 常数由 `hw/gen_rom.py` 从 bit-true 模型生成 |
 | `bench/` | 固定种子基准 `em3d_bench`：场景/BVH 构建、`scene_hit`、`scene_occluded`、多线程 `rt3_run`、`nr_run_avg`，输出最小/中位耗时与 FNV-1a 结果校验和 |
 | `third_party/` | vendored Dear ImGui + ImPlot 源码（MIT），随仓库一起提交，编译期无外部依赖 |
 | `tests/` | 纯 C11 单元测试，17 个测试程序共 421 个用例（`test_edu` / `test_nr_sls` / `test_fxp` / `test_nr_rf` / `test_nr_rx` / `test_chan38901` / `test_nr_grid` / `test_rt3_physics` / `test_nr_3gpp` / `test_nr_baseband` / `test_nr_rx_algos` / `test_calibration_gold` / `test_full_pipeline_coverage` / `test_thread_safety` / `test_gpu_pack` / `test_bvh_brute` / `test_run_meta`）+ CLI 端到端可复现性测试 `test_cli_repro.sh`（52 项）+ Python 绑定测试 `test_python_binding.py`（15 项）与独立参考实现对比 `test_nr_grid_ref.py`（48 组配置）/ `test_chan38901_ref.py`（路损 360 点 < 0.01 dB、CDL 公式 7.5-22）/ `test_nr_rx_ref.py`（小区搜索、OLLA）/ `test_nr_rf_ref.py`（PA/DPD/IQ/相噪/SFO/EVM/ACLR）/ `test_fxp_ref.py`（8 个 bit-true 模块逐比特、导出向量复算）/ `test_nr_sls_ref.py`（站点、wrap、耦合增益、关联、几何 SINR），`make test-py`，可在任意工作目录运行（临时文件写入 `TMPDIR`/`TEMP`）；`make test`/`tsan`/`asan` 与 CMake `ctest` 运行同一套测试 |

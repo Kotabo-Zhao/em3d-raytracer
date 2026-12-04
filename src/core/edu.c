@@ -195,7 +195,7 @@ static const EduModule k_modules[] = {
       "src/core/fxp.c:fx_shift; src/core/fxp.c:fxb_fft",
       "GUI 实验室 \"数字IC定点与硬件权衡\" 页; CLI fx-table / fx-loss",
       "em3d_cli fx-table --prb 52",
-      "8 个模块的位宽、乘加数、时延和时钟占用; 提交位宽表并说明 CNU 为何需要并行",
+      "8 个模块的位宽、乘加数、时延和时钟占用; 提交位宽表并说明 CNU 为何需要并行; 进阶: make rtl 让 hw/rtl 参考 RTL 与导出向量逐比特对拍, 读 Yosys 面积与 OpenSTA slack",
       1, { { "M12.1", "16 位满幅正弦的理论 SQNR 约多少 dB?", NULL, "98±1" } } },
     { "M13", "系统级: 关联、调度与边缘吞吐", "L3",
       "19 站 wrap-around 撒点, 按 RSRP 关联, 100% 负载下得几何 SINR; PF 调度在吞吐和公平间折中; 下倾决定过覆盖与覆盖空洞。",

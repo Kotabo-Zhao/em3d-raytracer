@@ -53,6 +53,9 @@ int  fxb_fft(int32_t *re, int32_t *im, int n, int dw, int tw_bits, int inverse);
 void fxb_cnu_minsum(const int32_t *in, int deg, int offset, int q_bits, int32_t *out);
 /* CORDIC NCO: 32 位相位累加器 (步进 phase_inc), n 个样点, iters 次迭代, 输出 s(out_bits).(out_bits-2) 的 cos / sin
    (x0 预乘 1/K, 象限预旋转, 内部 4 位保护位, 输出前四舍五入); 返回 0 */
+/* CORDIC 常数: atan ROM at[i] = round(atan(2^-i)/(2π)·2^32), x0 = round(2^(out_bits-2+G)/K) (G = FXB_CORDIC_GUARD 保护位) */
+#define FXB_CORDIC_GUARD 4
+int  fxb_cordic_rom(int iters, int out_bits, int64_t *at, int64_t *x0);
 int  fxb_cordic_nco(uint32_t phase0, uint32_t phase_inc, int n, int iters, int out_bits, int32_t *cos_out, int32_t *sin_out);
 /* max-log LLR (逐轴分段线性, 38.211 Gray 映射): qm = 2 (QPSK) / 4 (16QAM); y 为 s(dw).f 的 I/Q, a_raw = 星座单位 a·2^f
    (QPSK a = 1/√2, 16QAM a = 1/√10), LLR = metric · gain >> shift (四舍五入), 对称饱和到 ±(2^(llr_bits-1)-1); 输出顺序与 38.211 比特序一致 */
@@ -88,7 +91,8 @@ int  fxb_budget(int n_prb, int scs_khz, int n_layers, int ldpc_iter, double clk_
 int  fx_vec_write(const char *path, const char *module, int fields, int rows, const int64_t *data, const FxFmt *fmt, const char *meta);
 /* 读回 (符号按头部 fmt 扩展); 返回行数, 失败 -1; data 至多 cap 个整数 */
 int  fx_vec_read(const char *path, int *fields, int64_t *data, int cap, FxFmt *fmt);
-/* 为模块 name 生成随机激励与 bit-true 期望输出, 写 dir/<name>_in.vec 与 dir/<name>_out.vec; 返回 0 */
+/* 为模块 name 生成随机激励与 bit-true 期望输出, 写 dir/<name>_in.vec 与 dir/<name>_out.vec; 返回 0
+   fft 另写 dir/fft_tw.vec (旋转因子 ROM), cordic 另写 dir/cordic_rom.vec (x0 + atan ROM), 供 RTL $readmemh */
 int  fxb_export_vectors(const char *name, const char *dir, int n, uint64_t seed);
 
 #ifdef __cplusplus

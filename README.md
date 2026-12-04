@@ -26,7 +26,10 @@ make bench          # 完整规模, 结果另存 build/bench.csv
 make bench-quick    # 缩小规模 (CI 冒烟)
 #    参数: build/em3d_bench [--quick] [--reps N] [--seed S] [--threads 1,2,4,8] [--csv out.csv]
 
-# 3. 编译原生桌面工作室（Win32 + OpenGL 3.3 + Dear ImGui/ImPlot）
+# 2d. 离线编译 GUI 的 GPU compute shader（需 glslangValidator；从 gpu_compute.hpp 抽取后按 GLSL 4.30 校验）
+make glsl-check
+
+# 3. 编译原生桌面工作室（Win32 + OpenGL 3.3 + Dear ImGui/ImPlot；Linux 上需 mingw-w64 交叉编译器）
 #    MSYS2 ucrt64 环境下一键（自动在 make / mingw32-make 之间选择）：
 ./build_win_gui.bat
 #    或直接走 make 目标：
@@ -42,15 +45,19 @@ python3 labs/run_all_labs.py
 | 目录 | 定位与核心内容 |
 |---|---|
 | `include/em3d/` | 纯 C11 公共头文件（零 `<windows.h>`、`cir.h` 解耦契约、UTF-8 字符串） |
-| `src/core/` | 14 个核心计算模块：EM 射线追踪（`scene`/`curved`/`rt3`/`channel`/`models`/`interf`）+ 融合基带 基带（`rawce`/`ne_engine`/`mimo_rx`/`pdcch_rx`）+ 3GPP NR PHY（`nrldpc`/`nr_phy`/`phy_legacy`） |
+| `src/core/` | 20 个核心计算模块：EM 射线追踪与信道（`scene`/`curved`/`rt3`/`channel`/`models`/`interf`/`gpu_pack`）+ 融合基带 接收机（`rawce`/`ne_engine`/`mimo_rx`/`pdcch_rx`）+ 3GPP NR / LTE PHY（`nr_phy`/`nr_tx`/`nr_ce`/`nr_csi`/`nrldpc`/`lte_turbo`/`nr_ic_audit`/`phy_legacy`）+ 平台抽象（`platform`：线程、计时、`em3d_once`/`em3d_mutex`） |
 | `src/cli/` | 跨平台无头实验 CLI（`probe` / `nr-sweep` / `ce-compare` / `ne-color-demo` / `harq-compare` / `ldpc-quant` / `mimo-compare` / `pdcch-demo`） |
-| `src/gui_win32/` | 原生 Windows 桌面工作室（Win32 + OpenGL 3.3 + Dear ImGui/ImPlot）：3D PBR 场景渲染、TX/RX 布点、RF/DFE 前端与 8 级 PHY 图表，构建为 `build/em3d_studio.exe` |
+| `src/gui_win32/` | 原生 Windows 桌面工作室（Win32 + OpenGL 3.3 + Dear ImGui/ImPlot；界面与文字全部由 ImGui 绘制）：3D PBR 场景渲染、TX/RX 布点、RF/DFE 前端与 8 级 PHY 图表，构建为 `build/em3d_studio.exe`。射线追踪可选 OpenGL 4.3 compute 后端（`gpu_compute.hpp`），驱动不支持或 BVH 栈溢出时自动回退 CPU |
 | `src/core/gpu_pack.c` | GPU（OpenGL 4.3 compute，GUI 中可选）后端的三角形/BVH 打包与 shader 遍历的 CPU 参考实现，由 `tests/test_gpu_pack.c` 在无 GPU 环境下测试；`make glsl-check` 离线编译 shader |
 | `bench/` | 固定种子基准 `em3d_bench`：场景/BVH 构建、`scene_hit`、`scene_occluded`、多线程 `rt3_run`、`nr_run_avg`，输出最小/中位耗时与 FNV-1a 结果校验和 |
 | `third_party/` | vendored Dear ImGui + ImPlot 源码（MIT），随仓库一起提交，编译期无外部依赖 |
-| `tests/` | 纯 C11 单元测试（`test_rt3_physics` / `test_nr_3gpp` / `test_nr_baseband` / `test_nr_rx_algos` / `test_calibration_gold` / `test_full_pipeline_coverage` / `test_thread_safety` / `test_gpu_pack` / `test_bvh_brute`），可在任意工作目录运行（临时文件写入 `TMPDIR`/`TEMP`） |
-| `labs/` | 5 组循序渐进的物理层与数字基带 IC 学习实验指南 + 一键跑数脚本 `run_all_labs.py` |
-| `docs/` | `ARCHITECTURE.md`（分层架构设计）与 `AUDIT_AND_CHANGELOG.md`（原仓库缺陷复盘与修复台账） |
+| `tests/` | 纯 C11 单元测试，9 个测试程序共 141 个用例（`test_rt3_physics` / `test_nr_3gpp` / `test_nr_baseband` / `test_nr_rx_algos` / `test_calibration_gold` / `test_full_pipeline_coverage` / `test_thread_safety` / `test_gpu_pack` / `test_bvh_brute`），可在任意工作目录运行（临时文件写入 `TMPDIR`/`TEMP`）；`make test`/`tsan`/`asan` 与 CMake `ctest` 运行同一套测试 |
+| `tools/` | `extract_gpu_shader.py`：从 `gpu_compute.hpp` 抽取 compute shader 源码供 `make glsl-check` 离线编译 |
+| `.github/workflows/build.yml` | CI：Linux 构建 + 单元测试、`bench-quick`、`glsl-check`、Win64 交叉编译（上传 exe 产物），以及 `tsan`/`asan` 矩阵；push 到 `main`、pull_request 与手动触发 |
+| `labs/` | 5 组循序渐进的物理层与数字基带 IC 学习实验指南 + 一键跑数脚本 `run_all_labs.py`；`labs/results/` 为已提交的参考输出（CSV + 汇总图） |
+| `docs/` | `ARCHITECTURE.md`（分层架构与模块清单）与 `AUDIT_AND_CHANGELOG.md`（原仓库缺陷复盘、修复台账与变更记录） |
+
+> 重构前的旧版单体实现 `src3/` 与 `build3.bat` 已从仓库删除（功能已被 `src/core` + `src/gui_win32` 完整取代）。审计台账中引用的 `src3/...` 行号可在提交 `501ccd1` 中查阅，例如 `git show 501ccd1:src3/nr.c`。
 
 ## 物理层学习路径（5 大核心实验）
 

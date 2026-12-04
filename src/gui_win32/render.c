@@ -710,8 +710,6 @@ void render_heat_src(const float *vals, int res, float lo, float hi, int invert)
     g_heat_srcdirty = 1;          /* 数值/范围可能未变, 仍强制重传一次 */
 }
 
-int render_heat_active(void) { return g_heat_src ? 1 : 0; }
-
 /* 着色并上传: vals 为 res*res 逐点数值, 与 rt3_rx_grid 的点序一致。 */
 static void heat_upload(const Rx3 *rx) {
     const float *vals = NULL;
@@ -1134,13 +1132,6 @@ static void draw_rays(const Viz3 *viz, int stride) {
 }
 
 /* ===================== 主帧 ===================== */
-
-void render_frame(int w, int h, const Camera *cam, const Scene *sc,
-                  const Viz3 *viz, const Rx3 *rx, int rxmode,
-                  const ViewOpts *opt, const V3 *txs, int ntx,
-                  V3 ra, V3 rb, float t) {
-    render_frame_rect(0, 0, w, h, cam, sc, viz, rx, rxmode, opt, txs, ntx, ra, rb, t);
-}
 
 void render_frame_rect(int vx, int vy, int vw, int vh, const Camera *cam, const Scene *sc,
                        const Viz3 *viz, const Rx3 *rx, int rxmode,

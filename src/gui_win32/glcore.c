@@ -71,10 +71,6 @@ GLFN(void, glBindBufferBase, (GLenum, GLuint, GLuint));
 GLFN(void, glGetBufferSubData, (GLenum, GLintptr, GLsizeiptr, void*));
 #undef GLFN
 
-PF_wglCreateContextAttribsARB p_wglCreateContextAttribsARB = NULL;
-PF_wglSwapIntervalEXT       p_wglSwapIntervalEXT = NULL;
-PF_wglChoosePixelFormatARB  p_wglChoosePixelFormatARB = NULL;
-
 static void *proc(const char *n) {
     void *p = (void *)wglGetProcAddress(n);
     if (!p) p = (void *)GetProcAddress(GetModuleHandleA("opengl32.dll"), n);
@@ -160,11 +156,4 @@ int gl_load(void) {
 
 int gl_has_compute(void) {
     return (glDispatchCompute && glMemoryBarrier && glBindBufferBase && glGetBufferSubData) ? 1 : 0;
-}
-
-void gl_load_wgl(HDC dc) {
-    (void)dc;
-    p_wglCreateContextAttribsARB = (PF_wglCreateContextAttribsARB)proc("wglCreateContextAttribsARB");
-    p_wglSwapIntervalEXT = (PF_wglSwapIntervalEXT)proc("wglSwapIntervalEXT");
-    p_wglChoosePixelFormatARB = (PF_wglChoosePixelFormatARB)proc("wglChoosePixelFormatARB");
 }

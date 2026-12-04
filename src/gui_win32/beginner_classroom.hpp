@@ -652,7 +652,6 @@ static const char *g_eng_simplify_lte[10] = {
 
 
 static void draw_beginner_classroom_view() {
-    float avail_h = ImGui::GetContentRegionAvail().y;
     float avail_w = ImGui::GetContentRegionAvail().x;
 
     /* 1. 顶部 10 关两行导航栏 */
@@ -1436,7 +1435,6 @@ static void draw_beginner_classroom_view() {
             float sgn_prod = ((g_sb_q1 >= 0.0f) ? 1.0f : -1.0f) * ((g_sb_q2 >= 0.0f) ? 1.0f : -1.0f);
             float min_abs = std::min(fabsf(g_sb_q1), fabsf(g_sb_q2));
             float m_c2v = sgn_prod * std::max(0.0f, min_abs - 0.5f);
-            float app_new = g_sb_q0 + m_c2v;
             if (st >= 1) {
                 snprintf(nb, sizeof(nb), R"(\mathrm{LLR} = %+.2f \iff P(b=0 \mid r) = \frac{1}{1+e^{-(%+.2f)}} = %.1f%%)", llr_exact, llr_exact, p0_prob * 100.0f);
                 draw_deriv_step_card(1, "软判决 LLR 定义", "【为什么硬判决会损失 2~3 dB？】如果解调器只输出硬比特 0 或 1，那么落在星座点正中心的“99.9% 把握”和落在判决边界旁边的“51% 勉强猜测”会被 LDPC 当成同等可信！\n【LLR 定义】对数似然比 LLR = ln(P(b=0|r) / P(b=1|r)) 用一个实数同时传递两件事：正号表示更可能是 0、负号表示更可能是 1；绝对值 |LLR| 越大说明越确信，|LLR|≈0 说明模棱两可，译码器可以放心让校验方程去修改它。",

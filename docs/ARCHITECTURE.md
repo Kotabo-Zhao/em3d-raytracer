@@ -43,8 +43,8 @@
 | 目标 | 内容 |
 |---|---|
 | `make all` | `build/libem3d_core.a` + `build/em3d_cli` |
-| `make test` | 11 个测试程序（`tests/test_*.c`，共 216 个用例）+ `tests/test_cli_repro.sh`（19 项 CLI 可复现性），任一失败即非零退出 |
-| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置），需 numpy |
+| `make test` | 12 个测试程序（`tests/test_*.c`，共 243 个用例）+ `tests/test_cli_repro.sh`（25 项 CLI 可复现性），任一失败即非零退出 |
+| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置）+ `test_chan38901_ref.py`（TR 38.901），需 numpy |
 | `make tsan` / `make asan` | 同一套测试在 ThreadSanitizer / ASan+UBSan 下运行（独立构建目录） |
 | `make bench` / `make bench-quick` | `bench/em3d_bench.c` 固定种子基准；校验和不一致时退出码 2 |
 | `make glsl-check` | `tools/extract_gpu_shader.py` 抽取 compute shader，`glslangValidator` 离线编译 |
@@ -64,6 +64,16 @@
 - 与 `nr_phy.c` 端到端链路并列的逐条款构件：numerology / CP 长度（§5.3.1，含每 0.5 ms 首符号的 16κ）、任意 2 的幂 FFT 的真实时域 OFDM 调制/解调、38.101-1 N_RB 表、PDSCH DM-RS 序列与 Type 1/2 RE、映射类型 A 符号位置表、CDM 权重、PT-RS 时频位置、PSS/SSS/PBCH DM-RS、CSI-RS（第 1..3 行）、1..8 层的层映射、LBRM `N_cb`。
 - `nr_build_pdsch_slot` 把这些组合成整时隙网格（RE 类型 + 符号值），CLI `nr-grid`、GUI 教学实验抽屉的“时隙资源网格”页、Python `tools/em3d.py` 共用同一函数。
 - 验证：`test_nr_grid.c`（条款不变量）+ `test_nr_grid_ref.py`（按条款文字从零写的独立 Python 参考实现，48 组配置逐比特/逐样点）。方案里的“对 MATLAB 5G Toolbox ≥30 组逐比特”在 CI 无授权，先以独立参考实现替代。CSI-RS 目前只实现 Table 7.4.1.5.3-1 第 1..3 行（TRS 与 1/2 端口）。
+
+## TR 38.901 信道与传播 (`chan38901.h`)
+
+- 表格：`tools/data/tr38901/*.json`（TDL/CDL-A..E，V16.1.0 §7.7）经 `tools/gen_38901_tables.py` 生成 `src/core/chan38901_tables.h`。
+- TDL：归一化时延 × DS，TDL-D/E 首径为 LOS（Rician），§7.7.6 K 因子重标定；时变衰落为每径 32 条随机到达角的正弦和，集合平均自相关 = J0(2π f_D τ)（`test_chan38901` 实测偏差 < 0.02，验收 < 0.05）。
+- CDL：每簇 20 条射线（Table 7.5-3 偏移，随机耦合）、XPR、四个初相、Table 7.3-1 单元方向图、极化模型 2（斜极化 ζ）、ULA/UPA 阵列、UE 速度多普勒，信道系数按公式 7.5-22 / 7.5-29。
+- 路损：UMa / UMi-Street Canyon / RMa / InH-Office（Mixed/Open）LOS/NLOS、LOS 概率 Table 7.4.2-1、阴影 σ、O2I 低损/高损/车辆。
+- 衔接既有平台：`c38_make_pathlist("tdl-a".."cdl-e")` 生成 `PathList` 快照，CLI `--chan tdl-x/cdl-x`（`probe` / `nr-sweep`）、GUI “信道源”下拉框直接复用现有 `chan_cfr` 与整条接收链；GUI 路损对照图叠加 38.901 LOS/NLOS/期望曲线；CLI `chan-model` / `pathloss`。
+- 验证：`test_chan38901.c`（条款不变量、J0、断点连续性、K 因子、多普勒）+ `test_chan38901_ref.py`（独立实现：路损 360 点、LOS 概率、O2I、TDL 表、CDL 2×8 交叉极化 UPA 含多普勒的 CFR）。
+- 未做：空间一致性 / LSP 互相关 / 阴影空间相关、角度缩放 (§7.7.5.1)、链路内逐符号时变（链路仍为每 TB 一次快照）；方案中“对 Sionna / 实测标定”在本环境不可做，以独立实现替代。
 
 ## 线程与 GPU 约定
 

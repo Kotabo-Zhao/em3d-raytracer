@@ -69,5 +69,21 @@ check "nr-grid: --dump writes grid_type.npy and tx_slot.npy" sh -c "test -s gd/g
 "$CLI" nr-grid --l0 5 --out - > /dev/null 2>&1; rc=$?
 check "nr-grid: invalid dmrs-TypeA-Position rejected with exit 2" test $rc -eq 2
 
+# P2: TR 38.901 信道 / 路损
+"$CLI" chan-model --chan tdl-d --ds 50 --fd 200 --save-config cm.json --out cm1.csv >/dev/null 2>&1
+"$CLI" chan-model --config cm.json --out cm2.csv >/dev/null 2>&1
+check "chan-model: config reproduces output byte-for-byte" cmp cm1.csv cm2.csv
+check "chan-model: tdl-d has 14 taps, LOS first, fading ACF within 0.05 of J0" \
+    awk -F, '$1=="tap"{n++; if ($2==0 && $5!=1) bad=1} $1=="acf"{d=$4-$5; if (d<0) d=-d; if (d>=0.05) bad=1; a++} END{ exit !(n==14 && a>0 && !bad) }' cm1.csv
+"$CLI" chan-model --chan cdl-b --out cdl.csv >/dev/null 2>&1
+check "chan-model: cdl-b lists 23 clusters and 460 rays" sh -c "test \$(grep -c '^cluster,' cdl.csv) -eq 23 && test \$(grep -c '^ray,' cdl.csv) -eq 460"
+"$CLI" pathloss --scen umi --freq 28 --out pl.csv >/dev/null 2>&1
+check "pathloss: NLOS >= LOS, 0 <= P_LOS <= 1 on every row" \
+    awk -F, 'NR>2{ if ($3 < $2 || $4 < 0 || $4 > 1) bad=1; n++ } END{ exit !(n==41 && !bad) }' pl.csv
+"$CLI" nr-sweep --chan cdl-c --ds 100 --snr 20:5:25 --ntb 3 --mcs 5 --prb 6 --out cs.csv >/dev/null 2>&1
+check "nr-sweep: runs on TR 38.901 cdl-c (meta records ds_ns)" sh -c "grep -q '\"ds_ns\":100' cs.csv && test \$(grep -vc '^#' cs.csv) -eq 3"
+"$CLI" nr-sweep --chan tdl-f --out - >/dev/null 2>&1; rc=$?
+check "nr-sweep: unknown 38.901 model rejected with exit 2" test $rc -eq 2
+
 echo "[test_cli_repro] $pass passed, $fail failed"
 test "$fail" -eq 0

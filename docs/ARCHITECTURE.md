@@ -43,8 +43,8 @@
 | 目标 | 内容 |
 |---|---|
 | `make all` | `build/libem3d_core.a` + `build/em3d_cli` |
-| `make test` | 15 个测试程序（`tests/test_*.c`，共 346 个用例）+ `tests/test_cli_repro.sh`（40 项 CLI 可复现性），任一失败即非零退出 |
-| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置）+ `test_chan38901_ref.py`（TR 38.901）+ `test_nr_rx_ref.py`（接收机）+ `test_nr_rf_ref.py`（射频前端）+ `test_fxp_ref.py`（bit-true 模块），需 numpy |
+| `make test` | 16 个测试程序（`tests/test_*.c`，共 386 个用例）+ `tests/test_cli_repro.sh`（45 项 CLI 可复现性），任一失败即非零退出 |
+| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置）+ `test_chan38901_ref.py`（TR 38.901）+ `test_nr_rx_ref.py`（接收机）+ `test_nr_rf_ref.py`（射频前端）+ `test_fxp_ref.py`（bit-true 模块）+ `test_nr_sls_ref.py`（系统级），需 numpy |
 | `make tsan` / `make asan` | 同一套测试在 ThreadSanitizer / ASan+UBSan 下运行（独立构建目录） |
 | `make bench` / `make bench-quick` | `bench/em3d_bench.c` 固定种子基准；校验和不一致时退出码 2 |
 | `make glsl-check` | `tools/extract_gpu_shader.py` 抽取 compute shader，`glslangValidator` 离线编译 |
@@ -104,6 +104,17 @@
 - 测试向量：`.vec` 文本，`//` 头（模块、行列数、格式、参数）+ 每行若干补码十六进制字，可直接 `$readmemh`；CLI `fx-vectors`，Python `em3d.read_vec`。
 - 全链路实现损耗：CLI `fx-loss` 在相同 TB 种子下对比浮点与定点档（ADC 10 位 + RAWCE 定点 + LLR S(8,3) + LDPC 信道 LLR 6.2 位），TDL-C 300 ns 静态快照、MCS 14：BLER 0.1 处损耗 0.01 dB（38.901 TDL-C 100 ns：−0.01 dB），满足 ≤ 0.2 dB；6 位 ADC + 4 位 LLR 档损耗 1.1 dB。
 - 偏差：链路中的“定点档”是现有各定点开关的组合，而不是把 `nr_phy` 每个模块都换成 bit-true 模型（FFT、MMSE 等 bit-true 模块独立存在，供向量导出和 RTL 对拍）；复杂度/时延表是结构假设下的估算，不是综合结果（综合与时序在 P9）。
+
+## 系统级 (`nr_sls.h`)
+
+- 拓扑：六边形站点（1 圈 7 站 / 2 圈 19 站）× 3 扇区（方位 30°/150°/270°）；wrap-around 对每条 UE-站链路取 7 个平移副本（19 站平移 ISD·(4, √3)、7 站 ISD·(2.5, √3/2) 及其 60° 旋转）中最近的一个，`test_nr_sls` 验证原簇与 6 个副本恰好铺满晶格、外圈与内圈 SINR 统计等价。
+- 大尺度：TR 38.901 §7.4 路损 / LOS 概率 / 阴影（复用 `chan38901`），室内 UE 比例默认 0.8（低损 O2I，d_in = 25·min(u1,u2)），每站点最小距离 35 m；天线为 36.814 / 38.901 Table 7.3-1 形式的 3D 扇区方向图（默认 70°/10°、A_m 25 dB、SLA_v 20 dB、17 dBi、下倾 12°）。
+- 关联与几何 SINR：按 RSRP 选 57 个小区之一，100% 负载下 S / (ΣI + N)。默认 UMa 3.5 GHz ISD 500 m：5%/50%/95% 几何 SINR ≈ −2.4 / 5.6 / 19 dB，与公开 UMa 校准曲线同一区间（趋势对比，不是逐点复现）。
+- 动态：服务链路用 `c38_tdl_fading_*`（默认 TDL-C 300 ns、3 km/h）逐子带 |H|²，干扰按平均功率（教学简化）；调度器 RR / PF（log2(1+SINR̂)/R̄，窗口 100 TTI）/ Max-C/I 逐子带分配；L2S 为 EESM（β 随调制阶数取文献量级，未用本仓库链路级标定）→ MCS 表 1 的 10% BLER 阈值（`nr_olla_default_thr`）→ logistic BLER → `nr_tbs`；CQI 延迟 + `nr_olla_*` 外环。
+- 输出：几何 SINR 与 UE 吞吐的 CDF、小区平均吞吐与频谱效率、5% 边缘吞吐、Jain 公平性；7 站 × 6 UE/扇区 × 200 TTI 的典型结果 PF 相对 RR 小区吞吐 +45%、边缘吞吐 ×3，Max-C/I 小区吞吐最高但边缘为 0。
+- 网规闭环：`nr_sls_tilt_sweep` 在同一撒点（公共随机数）上扫下倾，按 5% 边缘吞吐 / 小区吞吐 / 5% 几何 SINR 选最优，默认配置最优 10°（0° 过覆盖、20° 过倾都差 > 1 dB）；CLI `sls --tilt-sweep`，GUI 系统级面板“下倾扫描”。
+- 入口：CLI `em3d_cli sls`（汇总 / `--per-ue` 每 UE 一行 / `--tilt-sweep`），GUI 左栏“4. 射频损伤 / 3D邻区基站”面板内的系统级子节点，Python `em3d.sls_drop` / `sls_run` / `sls_tilt_sweep`；`test_nr_sls_ref.py` 用独立 numpy 实现复算站点、wrap 距离、耦合增益、关联、几何 SINR、EESM 与汇总指标。
+- 未做：干扰链路快衰落与 MIMO/波束赋形、非满缓冲业务模型、上行与功控、站间阴影相关、L2S 的链路级标定（β 与 BLER 曲线来自近似）；与 IMT-2020 / 38.802 校准结果只做了区间与趋势对比。
 
 ## 线程与 GPU 约定
 

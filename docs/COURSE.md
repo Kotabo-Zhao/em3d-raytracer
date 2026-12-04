@@ -90,7 +90,7 @@
 **速率匹配与 HARQ**（L2）
 
 - **原理**: 38.212 §5.4.2 循环缓冲 + 冗余版本 RV 起点 k0; IR 重传发送不同 RV, 接收端按位置软合并, 同一码块的有效码率逐次降低。
-- **公式**: k0(rv) = ⌊(a_rv·N_cb)/(66 Z_c)⌋·Z_c (BG1, a = 0, 17, 33, 56);  RV 顺序 0, 2, 3, 1
+- **公式**: k0(rv) = floor((a_rv·N_cb)/(66 Z_c))·Z_c (BG1, a = 0, 17, 33, 56);  RV 顺序 0, 2, 3, 1
 - **代码**: src/core/nr_tx.c:nr_rate_dematch_cb_accum; src/core/nr_phy.c:nr_run
 - **可视化**: GUI 主工作台 Stg8 HARQ 逐次 CRC; CLI harq-compare
 - **实验**:
@@ -170,7 +170,7 @@
 **信道估计 LS / DFT / LMMSE**（L2）
 
 - **原理**: DM-RS 处 LS 估计后插值; DFT 法在时域截断 CP 窗内的抽头去噪; LMMSE 用频域相关 R_hh 和噪声方差做维纳滤波。
-- **公式**: Ĥ_LMMSE = R_hp (R_pp + σ² I)^{-1} Ĥ_LS
+- **公式**: H_hat_LMMSE = R_hp (R_pp + σ² I)^{-1} H_hat_LS
 - **代码**: src/core/nr_ce.c:nr_compute_ce_interp_weights; src/core/nr_rx.c:nr_ce_stats
 - **可视化**: GUI 主工作台 Step 3 CE 与 NMSE; CLI ce-compare / ce-stats
 - **实验**:
@@ -189,7 +189,7 @@
 **MIMO 检测与 IRC**（L2）
 
 - **原理**: 有色干扰下先用噪声协方差 R_nn 的 Cholesky 因子白化 (IRC), 再做 MMSE; 关掉白化退化为 MRC, 干扰方向上的损失很大。
-- **公式**: R_nn = L Lᴴ;  H_w = L⁻¹ H, y_w = L⁻¹ y;  ŝ = (H_wᴴ H_w + I)⁻¹ H_wᴴ y_w
+- **公式**: R_nn = L L^H;  H_w = L^-1 H, y_w = L^-1 y;  s_hat = (H_wᴴ H_w + I)⁻¹ H_wᴴ y_w
 - **代码**: src/core/mimo_rx.c:mimo_cholesky_decomp; src/core/mimo_rx.c:pds_mimo_detect_re
 - **可视化**: GUI 主工作台 Step 5 Cholesky 白化; CLI ne-color-demo / mimo-compare
 - **实验**:
@@ -268,7 +268,7 @@
 **系统级: 关联、调度与边缘吞吐**（L3）
 
 - **原理**: 19 站 wrap-around 撒点, 按 RSRP 关联, 100% 负载下得几何 SINR; PF 调度在吞吐和公平间折中; 下倾决定过覆盖与覆盖空洞。
-- **公式**: PF: k* = argmax r_k(t)/R̄_k;  R̄_k ← (1 − 1/t_c) R̄_k + r_k/t_c;  EESM: γ_eff = −β ln(1/N Σ e^{−γ_i/β})
+- **公式**: PF: k* = argmax r_k(t)/R_bar_k;  R_bar_k ← (1 − 1/t_c) R_bar_k + r_k/t_c;  EESM: γ_eff = −β ln(1/N Σ e^{−γ_i/β})
 - **代码**: src/core/nr_sls.c:nr_sls_drop; src/core/nr_sls.c:nr_sls_run
 - **可视化**: GUI "4. 射频损伤 / 3D邻区基站" 面板系统级子节点; CLI sls
 - **实验**:
@@ -286,7 +286,7 @@
 **BLER 统计与置信区间**（L1）
 
 - **原理**: BLER 点是二项分布估计; 每点至少 100 个错误块或达到最大块数即停, 给 Wilson 区间, 否则比较两条曲线没有意义。
-- **公式**: n ≈ z²(1 − p)/(p ε²);  Wilson: (p̂ + z²/2n ± z√(p̂(1−p̂)/n + z²/4n²)) / (1 + z²/n)
+- **公式**: n ≈ z²(1 − p)/(p ε²);  Wilson: (p_hat + z²/2n ± z√(p_hat(1−p_hat)/n + z²/4n²)) / (1 + z²/n)
 - **代码**: src/core/nr_phy.c:nr_wilson_ci; src/core/nr_phy.c:nr_run_until
 - **可视化**: CLI nr-sweep 的 bler_lo95 / bler_hi95 列
 - **实验**:
@@ -355,7 +355,7 @@
 
 - **现象**: CE 正常, 但数据星座点落在错误象限, BLER = 1
 - **场景**: chan=awgn;mcs=9;n_prb=12;snr_db=12
-- **提示**: 看 eq.s_hat 与 eq.x_tx: 是否 ŝ ≈ j·conj(x)
+- **提示**: 看 eq.s_hat 与 eq.x_tx: 是否 s_hat ≈ j·conj(x)
 
 ### F10 高 SNR 下出现 BLER 地板（L2）
 

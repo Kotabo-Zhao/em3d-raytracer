@@ -49,6 +49,7 @@
 | `make bench` / `make bench-quick` | `bench/em3d_bench.c` 固定种子基准；校验和不一致时退出码 2 |
 | `make glsl-check` | `tools/extract_gpu_shader.py` 抽取 compute shader，`glslangValidator` 离线编译 |
 | `make win64` | MinGW-w64 交叉编译 `build/em3d_studio.exe` |
+| `make rtl` (`rtl-rom` / `rtl-sim` / `rtl-synth`) | ASIC 参考 RTL：从 bit-true 模型导出的 ROM 重新生成 `hw/rtl/*.svh`、Icarus + cocotb 用 `fx-vectors` 向量逐比特对拍并出功能覆盖率报告、Yosys 综合 + OpenSTA 目标频率时序；需 iverilog / yosys / opensta / cocotb |
 | CMake | `em3d_core` / `em3d_cli` / 测试 / `em3d_bench`，`ctest` 运行全部测试 |
 
 ## 配置、元数据与探针
@@ -104,6 +105,23 @@
 - 测试向量：`.vec` 文本，`//` 头（模块、行列数、格式、参数）+ 每行若干补码十六进制字，可直接 `$readmemh`；CLI `fx-vectors`，Python `em3d.read_vec`。
 - 全链路实现损耗：CLI `fx-loss` 在相同 TB 种子下对比浮点与定点档（ADC 10 位 + RAWCE 定点 + LLR S(8,3) + LDPC 信道 LLR 6.2 位），TDL-C 300 ns 静态快照、MCS 14：BLER 0.1 处损耗 0.01 dB（38.901 TDL-C 100 ns：−0.01 dB），满足 ≤ 0.2 dB；6 位 ADC + 4 位 LLR 档损耗 1.1 dB。
 - 偏差：链路中的“定点档”是现有各定点开关的组合，而不是把 `nr_phy` 每个模块都换成 bit-true 模型（FFT、MMSE 等 bit-true 模块独立存在，供向量导出和 RTL 对拍）；复杂度/时延表是结构假设下的估算，不是综合结果（综合与时序在 P9）。
+
+## ASIC 参考设计线 (`hw/`)
+
+`fxp.h` 的 bit-true 模型就是 RTL 的黄金参考，`hw/` 里放对应的参考 RTL 和验证/综合流程，入口全部挂在原有的 `Makefile`、CI 和 `fx-vectors` 上。
+
+- 参考 RTL（`hw/rtl/`，SystemVerilog，Icarus 与 Yosys 都能读）：`crc24a_serial`（CRC24A 串行 LFSR）、`gold_scrambler`（Gold 序列加扰，含 Nc=1600 预跑）、`minsum_cnu`（offset min-sum 校验节点，两最小值 + 符号积）、`cordic_nco`（32 位相位、象限折叠、18 级流水 CORDIC）、`llr_demod16`（16QAM 分段 max-log LLR + 对称饱和）、`cic_decim`（Hogenauer CIC 抽取，模 2^B 回绕）、`fft_r2sdf`（基 2 单路延迟反馈 DIF FFT，1 样点/周期，位反序输出）。
+- 常数同源：`fft_tw_rom.svh`、`cordic_rom.svh` 由 `hw/gen_rom.py` 从 `fx-vectors` 导出的 `fft_tw.vec` / `cordic_rom.vec` 生成，不手改；CI 重新生成后 `git diff --exit-code hw/rtl/` 检查与 C 模型一致。
+- 验证（`make rtl-sim` → `hw/run_rtl.py` + `hw/tb/test_rtl.py`）：每个模块先由 `em3d_cli fx-vectors --module <m>` 导出激励/期望，cocotb 逐拍驱动、逐比特比较，第一处不一致打印下标、期望和实际值；每个模块定义功能覆盖 bin（例如 CNU 的“最小值落在每个位置”“校验奇/偶”“offset 截到 0”“最小值并列”“反压”，CORDIC 的四象限与残差正负，LLR 的内/外区与正负饱和，CIC 的积分器回绕，FFT 的背靠背两帧与大幅输出），未全部命中即失败。报告 `build/rtl/coverage_report.md`。
+- 综合与时序（`make rtl-synth` → `hw/synth.py`）：Yosys `synth -flatten` → `dfflibmap` / `abc` 映射到教学单元库 `hw/lib/em3d_edu45.lib`（`hw/lib/gen_lib.py` 生成；面积为 NanGate45 X1 量级、延迟为线性负载模型）→ `stat` 面积 → OpenSTA 在目标频率下 `report_checks` / `report_wns`，有违例即失败。报告 `build/rtl/synth_report.md`。当前结果：
+
+# Yosys 面积与 OpenSTA 时序 (教学单元库 em3d_edu45)
+
+| 模块 | 目标频率 | 单元数 | 触发器 | 面积 (µm², 教学库) | 关键路径到达 (ns) | 最差 slack (ns) | 结论 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| fft_r2sdf | 125 MHz (8.00 ns) | 23380 | 656 | 28366.0 | 4.124 | 3.846 | 无违例 |
+
+- 偏差与边界：单元库是教学用简化库，数字只用于比较结构（如流水级数、乘法器位宽对面积/频率的影响），不是签核；FFT 综合用 N=16（4 级，每级结构相同，N=64 的 ABC 映射超过 5 分钟），仿真仍是 N=64；CORDIC 在 500 MHz 时输出级（象限取反 + 舍入加法）违例约 0.06 ns，目标定为 400 MHz；方案里的 2×2 MMSE RTL 还没做（bit-true 模型与向量已有）；CRC 只对 1 个 1024 比特块对拍。
 
 ## 系统级 (`nr_sls.h`)
 

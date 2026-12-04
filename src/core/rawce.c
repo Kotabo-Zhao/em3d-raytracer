@@ -1,4 +1,5 @@
 /* rawce.c — 融合基带 ALL RAWCE 实现 */
+#include "em3d/trace.h"
 #include "em3d/rawce.h"
 #include <math.h>
 #include <string.h>
@@ -27,8 +28,24 @@ uint8_t gold_next_bit(GoldSeq *g) {
 void gold_generate(uint32_t c_init, int nc_skip, int len, uint8_t *out_bits) {
     if (!out_bits || len <= 0) return;
     GoldSeq g;
-    gold_init(&g, c_init, nc_skip);
-    for (int i = 0; i < len; i++) out_bits[i] = gold_step(&g);
+    EM3D_WATCH("x1", &g.x1, EM3D_TV_U32, 1);
+    EM3D_WATCH("x2", &g.x2, EM3D_TV_U32, 1);
+    g.x1 = 1u;
+    g.x2 = c_init & 0x7FFFFFFFu;
+    EM3D_SCALAR("c_init", c_init);
+    EM3D_STEP("gold.load", 0, 0); /* @step gold.load */
+    int skip = nc_skip >= 0 ? nc_skip : 1600;
+    for (int i = 0; i < skip; i++) (void)gold_step(&g);
+    EM3D_STEP("gold.skip", skip, 0); /* @step gold.skip */
+    memset(out_bits, 0, (size_t)len);
+    EM3D_WATCH("c", out_bits, EM3D_TV_U8, len);
+    for (int i = 0; i < len; i++) {
+        out_bits[i] = gold_step(&g);
+        EM3D_STEP("gold.out", 0, i); /* @step gold.out */
+    }
+    EM3D_WATCH("c", NULL, EM3D_TV_U8, len);
+    EM3D_WATCH("x1", NULL, EM3D_TV_U32, 1);
+    EM3D_WATCH("x2", NULL, EM3D_TV_U32, 1);
 }
 
 uint32_t rawce_cinit_nr_pdcch(int slot, int sym, int n_id) {

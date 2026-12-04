@@ -187,5 +187,19 @@ check "anim html: single-file player with embedded frames" sh -c "grep -q 'em3d-
 "$CLI" anim run a03 --set zc=17 >/dev/null 2>&1; rc=$?
 check "anim run: bad parameter fails with non-zero exit" test $rc -ne 0
 
+# ---- 算法步进动画 (P11, 同一套 anim 入口) ----
+"$CLI" anim list > al2.txt 2>/dev/null
+check "anim list: includes s01.fft8 and s02.ldpc74" sh -c "grep -q '^s01.fft8' al2.txt && grep -q '^s02.ldpc74' al2.txt"
+check "anim list: >= 16 algorithm-step animations" sh -c "test \$(grep -c '^s[0-9]' al2.txt) -ge 16"
+"$CLI" anim run s01.fft8 --seed 1 --set variant=0 --html fft8.html > f1.txt 2>/dev/null
+"$CLI" anim run s01.fft8 --seed 1 --set variant=0 > f2.txt 2>/dev/null
+check "s01.fft8: same seed -> same frame hash" cmp f1.txt f2.txt
+check "s01.fft8 html export exists" test -s fft8.html
+"$CLI" anim run s01.fft8 --seed 1 --set variant=2 --frames > fdiv.txt 2>/dev/null
+check "s01.fft8 twsign caption marks first divergence" grep -q '第一处分叉' fdiv.txt
+"$CLI" anim run s02.ldpc74 --seed 7 --set msg=11 --set flips=4 --json ldpc74.json > l1.txt 2>/dev/null
+"$CLI" anim run s02.ldpc74 --seed 7 --set msg=11 --set flips=4 > l2.txt 2>/dev/null
+check "s02.ldpc74: same seed -> same frame hash" cmp l1.txt l2.txt
+
 echo "[test_cli_repro] $pass passed, $fail failed"
 test "$fail" -eq 0

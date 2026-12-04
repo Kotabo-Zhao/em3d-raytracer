@@ -37,6 +37,10 @@ foreach(src ${EM3D_TEST_SRCS})
     get_filename_component(tname ${src} NAME_WE)
     add_executable(${tname} ${src})
     target_link_libraries(${tname} PRIVATE em3d_core)
+    if(tname STREQUAL "test_trace_off")
+        # 与 Makefile 一致: 该测试必须在宏展开为空的编译单元里运行
+        target_compile_definitions(${tname} PRIVATE EM3D_TRACE=0)
+    endif()
     add_test(NAME ${tname} COMMAND ${tname})
 endforeach()
 

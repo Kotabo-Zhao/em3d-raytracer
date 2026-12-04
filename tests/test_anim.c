@@ -96,7 +96,11 @@ static void test_registry_and_determinism(void) {
             all_rt = 0; printf("    %s: json replay mismatch %s\n", d->id, err);
         }
         /* 用随机激励的动画, 换 seed 结果应不同 */
-        if (strcmp(d->id, "a04.harq_ir") && strcmp(d->id, "a05.grid") && strcmp(d->id, "a06.pathloss")) {   /* 这三个没有随机激励 */
+        /* 下列动画的结果只由参数决定, 不用 seed */
+        if (strcmp(d->id, "a04.harq_ir") && strcmp(d->id, "a05.grid") && strcmp(d->id, "a06.pathloss")
+            && strcmp(d->id, "s01.fft8") && strcmp(d->id, "s04.gold") && strcmp(d->id, "s05.rm")
+            && strcmp(d->id, "s07.bvh") && strcmp(d->id, "s08.tri") && strcmp(d->id, "s09.traverse")
+            && strcmp(d->id, "s17.cordic")) {
             run_id(d->id, 12, b2);
             if (anim_bus_hash(b2) == anim_bus_hash(b1)) { all_seed = 0; printf("    %s: seed has no effect\n", d->id); }
         }

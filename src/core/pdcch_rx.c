@@ -1,4 +1,5 @@
 /* pdcch_rx.c — 融合基带 NR PDCCH 盲检控制与 BRP 模块实现 */
+#include "em3d/trace.h"
 #include "em3d/pdcch_rx.h"
 #include <string.h>
 
@@ -164,6 +165,7 @@ int pdcch_fa_checker(const float *llr_n, const uint8_t *rebuild_bits,
 
 #include <math.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 uint32_t pdcch_crc24c(const uint8_t *dci_bits, int a_len, uint16_t rnti) {
     /* 3GPP TS 38.212 §5.1.2 CRC24C: 0x1B2B117, PDCCH 需先输入 24 个全 1 前缀 */
@@ -288,27 +290,51 @@ static inline float polar_f_minsum(float a, float b) {
     return sa * sb * (aa < ab ? aa : ab);
 }
 
+/* trace: 每层 (长度 n) 的 α / β 缓冲按 "alpha.n" / "beta.n" 登记; 同一长度同时只有一个活动栈帧 */
+static void polar_tw(const char *pfx, int n, const void *p, Em3dTvType ty) {
+#if EM3D_TRACE
+    if (em3d_trace_on && em3d_trace_active()) {
+        char nm[24];
+        snprintf(nm, sizeof nm, "%s.%d", pfx, n);
+        em3d_trace_watch(em3d_trace_active(), nm, p, ty, n);
+    }
+#else
+    (void)pfx; (void)n; (void)p; (void)ty;
+#endif
+}
+
 static void polar_sc_rec(const float *llr, int len, int offset,
                          const uint8_t *frozen, uint8_t *u_hat, uint8_t *beta) {
     if (len <= 1) {
         uint8_t b = frozen[offset] ? 0u : ((llr[0] < 0.0f) ? 1u : 0u);
         u_hat[offset] = b;
         beta[0] = b;
+        EM3D_SCALAR("llr_leaf", llr[0]); EM3D_SCALAR("frozen", frozen[offset]);
+        EM3D_STEP("polar.leaf", 0, offset); /* @step polar.leaf */
         return;
     }
+    int lv = 0; while ((1 << lv) < len) lv++;
     int half = len >> 1;
     float llr_l[256], llr_r[256];
     uint8_t beta_l[256], beta_r[256];
     for (int i = 0; i < half; i++) llr_l[i] = polar_f_minsum(llr[i], llr[i + half]);
+    polar_tw("alpha", half, llr_l, EM3D_TV_F32);
+    EM3D_STEP("polar.f", lv, offset); /* @step polar.f */
     polar_sc_rec(llr_l, half, offset, frozen, u_hat, beta_l);
     for (int i = 0; i < half; i++) {
         llr_r[i] = (beta_l[i] ? -llr[i] : llr[i]) + llr[i + half];
     }
+    polar_tw("alpha", half, llr_r, EM3D_TV_F32);
+    EM3D_STEP("polar.g", lv, offset + half); /* @step polar.g */
     polar_sc_rec(llr_r, half, offset + half, frozen, u_hat, beta_r);
     for (int i = 0; i < half; i++) {
         beta[i] = beta_l[i] ^ beta_r[i];
         beta[i + half] = beta_r[i];
     }
+    polar_tw("alpha", half, NULL, EM3D_TV_F32);
+    polar_tw("beta", len, beta, EM3D_TV_U8);
+    EM3D_STEP("polar.combine", lv, offset); /* @step polar.combine */
+    polar_tw("beta", len, NULL, EM3D_TV_U8);
 }
 
 void pdcch_polar_sc_decode(const float *llr_n, int N, int E, int K, PolarRmMode mode,
@@ -316,7 +342,10 @@ void pdcch_polar_sc_decode(const float *llr_n, int N, int E, int K, PolarRmMode 
     if (N > 512) N = 512;
     uint8_t frozen[512], u_hat[512], beta[512];
     polar_build_frozen_mask(N, E, K, mode, frozen);
+    memset(u_hat, 0, sizeof u_hat);
+    EM3D_WATCH("u_hat", u_hat, EM3D_TV_U8, N);
     polar_sc_rec(llr_n, N, 0, frozen, u_hat, beta);
+    EM3D_WATCH("u_hat", NULL, EM3D_TV_U8, N);
     int pos = 0;
     for (int i = 0; i < N && pos < K; i++) {
         if (!frozen[i]) {

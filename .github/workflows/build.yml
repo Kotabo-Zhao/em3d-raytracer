@@ -181,6 +181,9 @@ jobs:
           python3 tools/gen_course_docs.py build/em3d_cli docs/COURSE.md
           git diff --exit-code docs/COURSE.md
 
+      - name: Algorithm step anchors match docs/algo_map.json
+        run: python3 tools/gen_algo_map.py --check docs/algo_map.json
+
       - name: Build site
         run: |
           python3 -m pip install --quiet mkdocs

@@ -1,4 +1,5 @@
 /* nr_grid.c — NR 资源网格与发端物理层构件, 见 include/em3d/nr_grid.h (条款号写在每个函数前) */
+#include "em3d/trace.h"
 #include "em3d/nr_grid.h"
 #include "em3d/nr_phy.h"
 #include "em3d/rawce.h"
@@ -47,15 +48,21 @@ int nr_slot_samples(const NrNumerology *nm, int n_fft, int slot_in_subframe) {
 /* 迭代 radix-2 DIT, 旋转因子用 cos/sin 现算 (教学规模, 不追求极致性能) */
 int nr_fft_pow2(double *re, double *im, int n, int inverse) {
     if (!is_pow2(n)) return -1;
+    EM3D_WATCH("re", re, EM3D_TV_F64, n);
+    EM3D_WATCH("im", im, EM3D_TV_F64, n);
+    EM3D_STEP("fft.input", 0, 0); /* @step fft.input */
     for (int i = 1, j = 0; i < n; i++) {
         int bit = n >> 1;
         for (; j & bit; bit >>= 1) j ^= bit;
         j ^= bit;
-        if (i < j) { double t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+        if (i < j) { double t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t;
+            EM3D_SCALAR("j", j); EM3D_STEP("fft.bitrev", 0, i); /* @step fft.bitrev */ }
     }
     const double sgn = inverse ? 1.0 : -1.0;
-    for (int len = 2; len <= n; len <<= 1) {
+    int stage = 0;
+    for (int len = 2; len <= n; len <<= 1, stage++) {
         double ang = sgn * 2.0 * 3.14159265358979323846 / (double)len;
+        EM3D_SCALAR("len", len); EM3D_STEP("fft.stage", stage + 1, 0); /* @step fft.stage */
         for (int k = 0; k < len / 2; k++) {
             double wr = cos(ang * k), wi = sin(ang * k);
             for (int i = k; i < n; i += len) {
@@ -63,9 +70,13 @@ int nr_fft_pow2(double *re, double *im, int n, int inverse) {
                 double xr = re[j] * wr - im[j] * wi, xi = re[j] * wi + im[j] * wr;
                 re[j] = re[i] - xr; im[j] = im[i] - xi;
                 re[i] += xr;        im[i] += xi;
+                EM3D_SCALAR("k", k); EM3D_SCALAR("j", j); EM3D_SCALAR("wr", wr); EM3D_SCALAR("wi", wi);
+                EM3D_STEP("fft.butterfly", stage + 1, i); /* @step fft.butterfly */
             }
         }
     }
+    EM3D_WATCH("re", NULL, EM3D_TV_F64, n);
+    EM3D_WATCH("im", NULL, EM3D_TV_F64, n);
     return 0;
 }
 

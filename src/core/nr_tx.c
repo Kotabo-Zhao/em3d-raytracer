@@ -1,4 +1,5 @@
 /* nr_tx.c — 3GPP TS 38.211/38.212 发端编码、CRC、Gray-QAM 调制/解调、速率匹配与 FFT 模块 */
+#include "em3d/trace.h"
 #include "nr_phy_internal.h"
 #include "em3d/platform.h"
 #include <math.h>
@@ -191,11 +192,15 @@ static uint32_t crc_calc(const uint8_t *bits, int n, uint32_t poly, int L) {
     uint32_t reg = 0;
     uint32_t top = 1u << (L - 1);
     uint32_t mask = (L == 32) ? 0xFFFFFFFFu : ((1u << L) - 1u);
+    EM3D_WATCH("reg", &reg, EM3D_TV_U32, 1);
     for (int i = 0; i < n; i++) {
         uint32_t fb = ((reg & top) ? 1u : 0u) ^ (bits[i] & 1u);
         reg = (reg << 1) & mask;
         if (fb) reg ^= poly;
+        EM3D_SCALAR("bit", bits[i] & 1u); EM3D_SCALAR("fb", fb);
+        EM3D_STEP("crc.shift", i, i); /* @step crc.shift */
     }
+    EM3D_WATCH("reg", NULL, EM3D_TV_U32, 1);
     return reg & mask;
 }
 
@@ -243,6 +248,8 @@ void nr_demod_maxlog(const float *rI, const float *rQ, const float *var_axis,
         for (int k = 0; k < nb; k++) btmp[k] = (uint8_t)((idx >> (nb - 1 - k)) & 1);
         lev_table[idx] = (float)pam_3gpp_axis(btmp, 1, nb) * norm;
     }
+    memset(llr_out, 0, sizeof(float) * (size_t)n_sym * (size_t)qm);
+    EM3D_WATCH("llr", llr_out, EM3D_TV_F32, n_sym * qm);
     for (int i = 0; i < n_sym; i++) {
         float v = var_axis[i] > 1e-9f ? var_axis[i] : 1e-9f;
         /* 修复原版漏除因子 2 的 Bug: Max-Log-MAP LLR = (d1_min - d0_min) / (2 * var_axis) */
@@ -262,14 +269,18 @@ void nr_demod_maxlog(const float *rI, const float *rQ, const float *var_axis,
                     if (dq < d0q) d0q = dq;
                 }
             }
+            EM3D_SCALAR("d0i", d0i); EM3D_SCALAR("d1i", d1i); EM3D_SCALAR("d0q", d0q); EM3D_SCALAR("d1q", d1q);
+            EM3D_STEP("llr.dist", i, k); /* @step llr.dist */
             float li = (d1i - d0i) * inv2v;
             float lq = (d1q - d0q) * inv2v;
             if (li > 20.0f) li = 20.0f; else if (li < -20.0f) li = -20.0f;
             if (lq > 20.0f) lq = 20.0f; else if (lq < -20.0f) lq = -20.0f;
             llr_out[i * qm + 2 * k]     = li;
             llr_out[i * qm + 2 * k + 1] = lq;
+            EM3D_STEP("llr.out", i, k); /* @step llr.out */
         }
     }
+    EM3D_WATCH("llr", NULL, EM3D_TV_F32, n_sym * qm);
 }
 
 /* ======================== 3GPP TS 38.212 §5.4.2 速率匹配 (支持 rv 0,1,2,3) ======================== */
@@ -299,20 +310,34 @@ void nr_rate_match_cb(const uint8_t *d, int Ncb, int K, int Kp, int zc,
     uint8_t *e = (uint8_t *)malloc((size_t)E);
     if (!e) return;
     int k = 0, j = 0;
+    memset(e, 0, (size_t)E);
+    memset(f_out, 0, (size_t)E);
+    EM3D_WATCH("e", e, EM3D_TV_U8, E);
+    EM3D_WATCH("f", f_out, EM3D_TV_U8, E);
+    EM3D_SCALAR("k0", k0);
+    EM3D_STEP("rm.k0", 0, 0); /* @step rm.k0 */
     while (k < E) {
         int idx = (k0 + j) % Ncb;
-        if (idx < fill_lo || idx >= fill_hi) e[k++] = d[idx];
+        int take = idx < fill_lo || idx >= fill_hi;
+        if (take) e[k++] = d[idx];
+        EM3D_SCALAR("pos", idx); EM3D_SCALAR("take", take);
+        EM3D_STEP("rm.select", 1, j); /* @step rm.select */
         j++;
     }
     /* 位交织 (§5.4.2.2) */
     if (qm > 1 && (E % qm == 0)) {
         int rows = E / qm;
-        for (int r = 0; r < rows; r++)
+        for (int r = 0; r < rows; r++) {
             for (int c = 0; c < qm; c++)
                 f_out[r * qm + c] = e[c * rows + r];
+            EM3D_STEP("rm.interleave", 2, r); /* @step rm.interleave */
+        }
     } else {
         memcpy(f_out, e, (size_t)E);
+        EM3D_STEP("rm.interleave", 2, 0);
     }
+    EM3D_WATCH("e", NULL, EM3D_TV_U8, E);
+    EM3D_WATCH("f", NULL, EM3D_TV_U8, E);
     free(e);
 }
 

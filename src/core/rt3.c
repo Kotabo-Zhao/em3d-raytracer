@@ -6,6 +6,7 @@
    1) 管半径乘 TUBE_K=sqrt(3), 使线性权重核在球面格点上均值为 1 且无覆盖空洞;
    2) 每个接收点记录自由空间权重和 W0 并归一, 消除 Fibonacci 格点离散涨落。
    两者共同保证自由空间下 PL 与 Friis 公式逐点吻合。 */
+#include "em3d/trace.h"
 #include "em3d/rt3.h"
 #include <stdlib.h>
 #include <string.h>
@@ -1259,10 +1260,15 @@ static void probe_trace(Probe *pb, V3 p, V3 d, double L, C2 amp,
     if (!scene_hit(r->sc, p, d, (float)te, skip, &t, &ti, &n)) {
         double sl = free_len(r, p, d, te);
         if (allow_dep) probe_deposit(pb, p, ad(p, ml(d, (float)sl)), L, amp, 0);
+        EM3D_SCALAR("amp_db", 20.0 * log10(c2abs(amp) + 1e-30)); EM3D_SCALAR("L", L + sl);
+        EM3D_STEP("sbr.escape", depth, -1); /* @step sbr.escape */
         return;
     }
     V3 hit = ad(p, ml(d, t));
     if (allow_dep) probe_deposit(pb, p, hit, L, amp, 0);
+    EM3D_SCALAR("hx", hit.x); EM3D_SCALAR("hy", hit.y); EM3D_SCALAR("hz", hit.z);
+    EM3D_SCALAR("amp_db", 20.0 * log10(c2abs(amp) + 1e-30)); EM3D_SCALAR("L", L + t); EM3D_SCALAR("tri", ti);
+    EM3D_STEP("sbr.hit", depth, ti); /* @step sbr.hit */
 
     if (ti < 0 || ti >= r->sc->ntri) return;
     int mi = r->sc->tri[ti].mat;
@@ -1280,6 +1286,8 @@ static void probe_trace(Probe *pb, V3 p, V3 d, double L, C2 amp,
     int allow_ref = (nref == 0) ? ((pm & RT3_PROP_REFL1) != 0) : ((pm & RT3_PROP_REFL2) != 0);
     if (allow_ref && nref < r->cfg.max_ref) {
         C2 ar = cm(amp, fresnel_gamma(m->ec, cos_i, r->cfg.pol));
+        EM3D_SCALAR("cos_i", cos_i); EM3D_SCALAR("refl_db", 20.0 * log10(c2abs(ar) + 1e-30));
+        EM3D_STEP("sbr.reflect", depth, ti); /* @step sbr.reflect */
         if (c2abs(ar) >= r->thresh) {
             V3 rd = nm(refl(d, n));
             int pushed = 0;
@@ -1297,6 +1305,8 @@ static void probe_trace(Probe *pb, V3 p, V3 d, double L, C2 amp,
                         nref, ntrans, ti, depth + 1);
         } else if ((pm & RT3_PROP_TRANS) && ntrans < r->cfg.max_trans) {
             C2 at = cm(amp, slab_transmit(m->ec, m->thick, cos_i, r->cfg.pol, r->k0));
+            EM3D_SCALAR("cos_i", cos_i); EM3D_SCALAR("trans_db", 20.0 * log10(c2abs(at) + 1e-30));
+            EM3D_STEP("sbr.transmit", depth, ti); /* @step sbr.transmit */
             if (c2abs(at) >= r->thresh) {
                 int pushed = 0;
                 if (pb->cur_npts < EM3D_PATH_MAX_PTS - 1) { pb->cur_pts[pb->cur_npts++] = hit; pushed = 1; }

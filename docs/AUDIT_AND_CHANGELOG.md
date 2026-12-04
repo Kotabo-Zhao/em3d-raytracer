@@ -20,3 +20,14 @@
 | 导出测试写入 `build/tmp_sc_probe.*`，工作目录下没有 `build/` 时失败 | `tests/test_nr_rx_algos.c` | 改写到 `TMPDIR`/`TEMP`/`TMP`（否则当前目录），并校验文件存在后删除 |
 
 新增 `tests/test_thread_safety.c`（平台原语、FFT 并发首次调用、> 4 种 LDPC 图并发与驱逐、并发结果与串行逐位一致），以及 `make tsan` / `make asan` 与 CI 的 `pull_request` 触发和 sanitizer 任务。
+
+## 2026-12 GPU 后端 BVH 上传修复（improve/race-gpu-bench）
+
+| 问题 | 位置 | 修复 |
+|---|---|---|
+| BVH 叶节点 `start/count` 指向 `scene.order[]`，但 GPU 上传的叶索引表是渲染网格 `sc->idx[]`（顶点索引恒等序列 `i*3+j`）。BVH 构建会重排 `order`，shader 因此测试了错误的三角形 | `src/gui_win32/gpu_compute.hpp` | 打包逻辑移到纯 C 的 `src/core/gpu_pack.c`（`em3d_gpu_pack_bvh`），叶索引表 = `order[]`；同时上传真实根节点 `u_bvh_root` |
+| shader 遍历栈 `int stk[32]` 小于 BVH 深度上限 48 所需的 49 个槽位，满栈时 `if (sp < 32)` 静默丢弃节点 | 同上 | 栈深统一为 `EM3D_GPU_BVH_STACK = 64`（`include/em3d/gpu_pack.h`，由 C 侧 `#define` 注入 shader），C 侧 `_Static_assert` 与打包时检查实际深度；万一溢出，shader 标记结果，CPU 侧检测后回退 CPU 追踪 |
+
+新增 `tests/test_gpu_pack.c`：在 CPU 上校验叶索引 = `order[]`、叶节点包含性、深度上限（含重合/几何级数病态场景），并用 shader 遍历的 C 镜像 `em3d_gpu_ref_count_occlusions` 与暴力遍历对拍；同一测试证明旧的恒等索引会产生错误计数。`make glsl-check` 用 glslangValidator 离线编译 shader（CI 中运行）。
+
+未验证：没有在真实 GPU 上运行该 shader；上述测试验证的是上传数据与遍历算法的 C 镜像，以及 shader 能通过 glslang 编译。在本仓库的 15 个生成场景中实测 BVH 深度最大为 19，因此旧的 32 栈在这些场景下并未真正溢出；溢出是深度接近上限时的潜在问题。

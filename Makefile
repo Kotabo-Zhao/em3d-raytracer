@@ -19,7 +19,7 @@ CORE_SRCS := \
     src/core/platform.c src/core/scene.c src/core/curved.c src/core/rt3.c \
     src/core/channel.c src/core/models.c src/core/interf.c src/core/phy_legacy.c \
     src/core/rawce.c src/core/ne_engine.c src/core/mimo_rx.c src/core/pdcch_rx.c \
-    src/core/nrldpc.c src/core/nr_tx.c src/core/nr_ce.c src/core/nr_csi.c src/core/lte_turbo.c src/core/nr_phy.c src/core/nr_ic_audit.c
+    src/core/gpu_pack.c src/core/nrldpc.c src/core/nr_tx.c src/core/nr_ce.c src/core/nr_csi.c src/core/lte_turbo.c src/core/nr_phy.c src/core/nr_ic_audit.c
 
 GL_C_SRCS := src/gui_win32/glcore.c src/gui_win32/gfx.c src/gui_win32/render.c
 IMGUI_SRCS := \
@@ -32,7 +32,7 @@ IMGUI_SRCS := \
 CORE_OBJS := $(patsubst src/core/%.c,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 CORE_LIB  := $(BUILD_DIR)/libem3d_core.a
 CLI_BIN   := $(BUILD_DIR)/em3d_cli
-TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety
+TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety $(BUILD_DIR)/test_gpu_pack
 
 WINCC     ?= x86_64-w64-mingw32-gcc
 WINCXX    ?= x86_64-w64-mingw32-g++
@@ -44,7 +44,7 @@ WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopen
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
 
-.PHONY: all test win64 clean tsan asan
+.PHONY: all test win64 clean tsan asan glsl-check
 
 all: $(CORE_LIB) $(CLI_BIN)
 
@@ -90,6 +90,11 @@ tsan:
 # AddressSanitizer + UndefinedBehaviorSanitizer
 asan:
 	$(MAKE) BUILD_DIR=build/asan EXTRA_CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined" EXTRA_LDFLAGS="-fsanitize=address,undefined" test
+
+# GPU compute shader 离线编译检查 (需要 glslangValidator, Debian/Ubuntu: glslang-tools)
+glsl-check:
+	python3 tools/extract_gpu_shader.py $(BUILD_DIR)/em3d_rt.comp
+	glslangValidator -S comp $(BUILD_DIR)/em3d_rt.comp
 
 clean:
 	rm -rf $(BUILD_DIR)

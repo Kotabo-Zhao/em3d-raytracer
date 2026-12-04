@@ -43,8 +43,12 @@ typedef struct {
 typedef struct {
     float bmin[3], bmax[3];
     int left, right;
-    int start, count;
+    int start, count;   /* 叶节点: 三角形编号为 order[start .. start+count-1] (不是 idx[]) */
 } BVHNode;
+
+/* BVH 最大深度 (根为 0)。遍历栈 (CPU scene_hit / GPU compute shader) 至少需要
+   SCENE_BVH_MAX_DEPTH + 1 个槽位, 见 em3d/gpu_pack.h 的 EM3D_GPU_BVH_STACK。 */
+#define SCENE_BVH_MAX_DEPTH 48
 
 typedef enum { SC_CITY = 0, SC_RANDOM = 1, SC_INDOOR = 2, SC_CAMPUS = 3, SC_CURVED = 4 } SceneMode;
 

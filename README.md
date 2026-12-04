@@ -40,6 +40,7 @@ python3 labs/run_all_labs.py
 | `src/core/` | 14 个核心计算模块：EM 射线追踪（`scene`/`curved`/`rt3`/`channel`/`models`/`interf`）+ 融合基带 基带（`rawce`/`ne_engine`/`mimo_rx`/`pdcch_rx`）+ 3GPP NR PHY（`nrldpc`/`nr_phy`/`phy_legacy`） |
 | `src/cli/` | 跨平台无头实验 CLI（`probe` / `nr-sweep` / `ce-compare` / `ne-color-demo` / `harq-compare` / `ldpc-quant` / `mimo-compare` / `pdcch-demo`） |
 | `src/gui_win32/` | 原生 Windows 桌面工作室（Win32 + OpenGL 3.3 + Dear ImGui/ImPlot）：3D PBR 场景渲染、TX/RX 布点、RF/DFE 前端与 8 级 PHY 图表，构建为 `build/em3d_studio.exe` |
+| `src/core/gpu_pack.c` | GPU（OpenGL 4.3 compute，GUI 中可选）后端的三角形/BVH 打包与 shader 遍历的 CPU 参考实现，由 `tests/test_gpu_pack.c` 在无 GPU 环境下测试；`make glsl-check` 离线编译 shader |
 | `third_party/` | vendored Dear ImGui + ImPlot 源码（MIT），随仓库一起提交，编译期无外部依赖 |
 | `tests/` | 纯 C11 单元测试（`test_rt3_physics` / `test_nr_3gpp` / `test_nr_baseband` / `test_nr_rx_algos` / `test_calibration_gold` / `test_full_pipeline_coverage` / `test_thread_safety`），可在任意工作目录运行（临时文件写入 `TMPDIR`/`TEMP`） |
 | `labs/` | 5 组循序渐进的物理层与数字基带 IC 学习实验指南 + 一键跑数脚本 `run_all_labs.py` |

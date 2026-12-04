@@ -50,7 +50,7 @@ WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopen
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
 
-.PHONY: rtl rtl-rom rtl-sim rtl-synth rtl-anim all test win64 gui gui-smoke package package-win quickstart-test clean tsan asan glsl-check bench bench-quick shared test-py
+.PHONY: anim-gui-check rtl rtl-rom rtl-sim rtl-synth rtl-anim all test win64 gui gui-smoke package package-win quickstart-test clean tsan asan glsl-check bench bench-quick shared test-py
 
 all: $(CORE_LIB) $(CLI_BIN)
 
@@ -159,6 +159,9 @@ gui: $(GUI_BIN)
 # 无显示器环境 (CI) 用 Xvfb 启动 GUI 渲染 30 帧, 检查确实画出了界面
 gui-smoke: $(GUI_BIN)
 	sh tools/gui_smoke.sh $(GUI_BIN)
+# 动画时间轴无头录制: PNG 张数 = 帧数, GUI 与 CLI 校验和一致, 有 ffmpeg 时合成 MP4 (P10)
+anim-gui-check: $(GUI_BIN) $(CLI_BIN)
+	sh tools/anim_gui_check.sh $(GUI_BIN) $(CLI_BIN) a03 $(BUILD_DIR)/anim_rec
 
 # 安装包: Linux tar.gz + .deb / macOS tar.gz (含 GUI 时先 make gui); Windows zip 用 make package-win (先 make win64)
 package: $(CLI_BIN) $(SHARED_LIB)

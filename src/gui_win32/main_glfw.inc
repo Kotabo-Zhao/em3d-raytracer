@@ -2,7 +2,8 @@
  * studio_init_imgui_fonts / studio_init_state / studio_frame_body / studio_shutdown_common / on_app_message。
  * 由 studio_app.cpp 在 !_WIN32 时包含 (需要访问其中的静态状态)。
  *   em3d_studio                  正常启动
- *   em3d_studio --smoke N [--shot out.ppm]   渲染 N 帧后退出 (CI 在 Xvfb 下用它验证 GUI 能启动、能出画面) */
+ *   em3d_studio --smoke N [--shot out.ppm]   渲染 N 帧后退出 (CI 在 Xvfb 下用它验证 GUI 能启动、能出画面)
+ *   em3d_studio --anim ID [--seed N] --record DIR   运行动画 ID, 把时间轴窗口逐帧录成 DIR/frame_*.png 后退出 (P10) */
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <time.h>
@@ -42,9 +43,13 @@ static double write_ppm_shot(const char *path, int w, int h) {
 
 int main(int argc, char **argv) {
     int smoke = 0;
-    const char *shot = nullptr;
+    const char *shot = nullptr, *anim_id = nullptr, *rec_dir = nullptr;
+    unsigned long long anim_seed = 1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--smoke") && i + 1 < argc) smoke = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--anim") && i + 1 < argc) anim_id = argv[++i];
+        else if (!strcmp(argv[i], "--seed") && i + 1 < argc) anim_seed = strtoull(argv[++i], NULL, 0);
+        else if (!strcmp(argv[i], "--record") && i + 1 < argc) rec_dir = argv[++i];
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc) shot = argv[++i];
         else if (!strcmp(argv[i], "--version")) { printf("em3d_studio %s\n", em3d_git_hash()); return 0; }
     }
@@ -75,6 +80,19 @@ int main(int argc, char **argv) {
 #endif
     studio_init_state();
     regen_scene(false);
+    if (anim_id) {   /* 无头录制: 选中动画 → 运行 → 打开时间轴 → 逐帧录制 */
+        const AnimDef *d = anim_find(anim_id);
+        int idx = -1;
+        for (int i = 0; d && i < anim_count(); i++) if (anim_get(i) == d) idx = i;
+        if (idx < 0) { fprintf(stderr, "em3d_studio: unknown animation %s\n", anim_id); return 2; }
+        g_anim.args.seed = anim_seed; g_anim.args_def = -1;
+        if (!anim_gui_run(idx)) { fprintf(stderr, "em3d_studio: %s\n", g_anim.msg); return 1; }
+        if (rec_dir) {
+            snprintf(g_anim.rec_dir, sizeof g_anim.rec_dir, "%s", rec_dir);
+            CreateDirectoryA(g_anim.rec_dir, NULL);
+            g_anim.rec = 1; g_anim.rec_n = 0; g_anim.rec_exit = 1;
+        }
+    }
 
     const double t0 = mono_seconds();
     int frame = 0, rc = 0;
@@ -93,6 +111,13 @@ int main(int argc, char **argv) {
         ImGui_ImplGlfw_NewFrame();
         studio_frame_body();
         frame++;
+        if (g_anim.rec_exit == 2) {
+            printf("[anim] recorded %ld frames of %s to %s (hash %016llx)\n", g_anim.rec_n, anim_get(g_anim.def)->id, g_anim.rec_dir,
+                   (unsigned long long)anim_bus_hash(g_anim.bus));
+            rc = g_anim.rec_n == g_anim.tl.n ? 0 : 4;
+            break;
+        }
+        if (g_anim.rec_exit == 1 && !g_anim.rec) { fprintf(stderr, "em3d_studio: %s\n", g_anim.msg); rc = 4; break; }
         if (smoke && frame >= smoke) {
             double cov = write_ppm_shot(shot, g_w, g_h);
             printf("[smoke] %d frames %dx%d, UI coverage %.1f%%, GL %s\n", frame, g_w, g_h, cov * 100.0, (const char *)glGetString(0x1F02));

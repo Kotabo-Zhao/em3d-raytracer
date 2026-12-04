@@ -97,7 +97,7 @@ jobs:
       - name: Install GLFW, Xvfb, Mesa and CJK fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libglfw3-dev xvfb xauth libgl1-mesa-dri fonts-noto-cjk fonts-dejavu-core python3-numpy
+          sudo apt-get install -y --no-install-recommends libglfw3-dev xvfb xauth libgl1-mesa-dri fonts-noto-cjk fonts-dejavu-core python3-numpy ffmpeg
 
       - name: Build CLI, shared library and native GUI
         run: make -j$(nproc) all shared gui
@@ -106,6 +106,9 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: make gui-smoke
+
+      - name: Animation timeline recording under Xvfb (PNG per frame, GUI hash == CLI hash, MP4)
+        run: make anim-gui-check
 
       - name: Quickstart (commands from docs/QUICKSTART.md, timed)
         run: make quickstart-test
@@ -124,6 +127,8 @@ jobs:
           path: |
             build/packages/*
             ${{ runner.temp }}/em3d_studio_smoke.ppm
+            build/anim_rec/*.mp4
+            build/anim_rec/*.html
           if-no-files-found: error
 
   macos:

@@ -2495,6 +2495,7 @@ static void draw_studio_ui() {
     }
 
     ImGui::End();
+    draw_anim_timeline_window();   /* P10 动画时间轴 (课程模块里运行动画后打开) */
 }
 
 /* ==================== 工作线程完成消息 (Win32 消息循环与 GLFW 主循环共用) ==================== */
@@ -2666,6 +2667,7 @@ static void studio_frame_body() {
     glClearColor(0.039f, 0.051f, 0.082f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    anim_gui_capture(g_w, g_h);    /* P10 录制: 读回动画时间轴窗口写 PNG */
 }
 
 static void studio_shutdown_common(void (*platform_shutdown)()) {

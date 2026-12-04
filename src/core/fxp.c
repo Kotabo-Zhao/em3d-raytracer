@@ -469,7 +469,7 @@ int fxb_export_vectors(const char *name, const char *dir, int n, uint64_t seed) 
         int32_t *c = (int32_t *)malloc(sizeof(int32_t) * 2 * (size_t)n), *s = c + n;
         int64_t *vi = (int64_t *)malloc(sizeof(int64_t) * 3 * (size_t)n), *vo = vi + n;
         if (!c || !vi) { free(c); free(vi); return -1; }
-        const uint32_t p0 = (uint32_t)em3d_rng_u64(&g), inc = 0x0123457u;
+        const uint32_t p0 = (uint32_t)em3d_rng_u64(&g), inc = 0x9E3779B9u;   /* 黄金分割步进: 任意 n 下相位都均匀铺满四个象限 (RTL 覆盖率要求) */
         fxb_cordic_nco(p0, inc, n, 16, 16, c, s);
         for (int i = 0; i < n; i++) { vi[i] = (uint32_t)(p0 + (uint32_t)i * inc); vo[2 * i] = c[i]; vo[2 * i + 1] = s[i]; }
         FxFmt fi = fx_fmt(32, 0, 0, FX_TRUNC, FX_WRAP), fo = fx_fmt(16, 14, 1, FX_TRUNC, FX_SAT);

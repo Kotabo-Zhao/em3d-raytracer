@@ -73,6 +73,17 @@ def _load():
         "nr_lbrm_ncb": (C.c_int, [C.c_int, C.c_int, C.c_int, C.c_int, C.c_int]),
         "nr_lbrm_n_prb": (C.c_int, [C.c_int]),
         "nr_csirs_map": (C.c_int, [C.c_int] * 8 + [C.c_void_p] * 3),
+        # P2 TR 38.901 (include/em3d/chan38901.h)
+        "c38_link_default": (None, [C.c_int, C.c_double, C.c_void_p]),
+        "c38_pathloss_db": (C.c_double, [C.c_int, C.c_void_p, C.c_double, C.c_int]),
+        "c38_los_prob": (C.c_double, [C.c_int, C.c_double, C.c_double]),
+        "c38_o2i_loss_db": (C.c_double, [C.c_int, C.c_double, C.c_double, C.c_void_p]),
+        "c38_tdl_taps": (C.c_int, [C.c_int, C.c_double, C.c_double, C.c_void_p, C.c_void_p, C.c_void_p]),
+        "c38_cdl_sizeof": (C.c_size_t, []),
+        "c38_cdl_init": (C.c_int, [C.c_void_p, C.c_int, C.c_double, C.c_double, C.c_double, C.c_double, C.c_double,
+                                   C.c_void_p, C.c_void_p, C.c_uint64]),
+        "c38_cdl_get_ray": (C.c_int, [C.c_void_p, C.c_int, C.c_void_p]),
+        "c38_cdl_cfr": (None, [C.c_void_p, C.c_double, C.c_int, C.c_double, C.c_void_p]),
     }
     for name, (res, args) in sig.items():
         f = getattr(lib, name)
@@ -274,3 +285,71 @@ def csirs_map(row, density_x2, rb_odd, k0, l0, n_rb, slot, n_id):
     if n < 0:
         raise ValueError("invalid CSI-RS configuration")
     return k[:n], p[:n], v[:n]
+
+
+# ---------------- P2: TR 38.901 信道与传播 ----------------
+C38_SCENARIOS = {"uma": 0, "umi": 1, "rma": 2, "inh_mixed": 3, "inh_open": 4}
+
+
+class C38Link(C.Structure):
+    _fields_ = [("fc_ghz", C.c_double), ("h_bs", C.c_double), ("h_ut", C.c_double), ("h_bld", C.c_double), ("w_street", C.c_double)]
+
+
+class C38Array(C.Structure):
+    _fields_ = [("rows", C.c_int), ("cols", C.c_int), ("n_pol", C.c_int), ("d_v", C.c_double), ("d_h", C.c_double),
+                ("slant_deg", C.c_double), ("pattern", C.c_int), ("bearing_deg", C.c_double)]
+
+
+def c38_link(scenario, fc_ghz, **kw):
+    l = C38Link()
+    _lib.c38_link_default(C38_SCENARIOS[scenario], fc_ghz, C.byref(l))
+    for k, v in kw.items():
+        setattr(l, k, v)
+    return l
+
+
+def pathloss_db(scenario, link, d2d_m, los):
+    return _lib.c38_pathloss_db(C38_SCENARIOS[scenario], C.byref(link), d2d_m, int(los))
+
+
+def los_prob(scenario, d2d_m, h_ut=1.5):
+    return _lib.c38_los_prob(C38_SCENARIOS[scenario], d2d_m, h_ut)
+
+
+def o2i_loss_db(kind, fc_ghz, d2d_in_m=0.0):
+    """kind: 'low' / 'high' / 'car' -> (均值 dB, σ dB)"""
+    s = C.c_double()
+    m = _lib.c38_o2i_loss_db({"low": 0, "high": 1, "car": 2}[kind], fc_ghz, d2d_in_m, C.byref(s))
+    return m, s.value
+
+
+def tdl_taps(model, ds_ns, k_db=float("nan")):
+    """model: 'A'..'E' -> (tau_ns, power_lin, is_los)"""
+    import numpy as np
+    t = np.zeros(24); p = np.zeros(24); l = np.zeros(24, dtype=np.int32)
+    n = _lib.c38_tdl_taps("ABCDE".index(model), ds_ns, k_db, t.ctypes.data, p.ctypes.data, l.ctypes.data)
+    return t[:n], p[:n], l[:n].astype(bool)
+
+
+class Cdl:
+    """CDL 信道实例: Cdl('C', ds_ns=300, fc_ghz=3.5, v_kmh=30, tx=C38Array(...), rx=..., seed=1)"""
+
+    def __init__(self, model, ds_ns, fc_ghz, v_kmh=0.0, v_az_deg=0.0, tx=None, rx=None, k_db=float("nan"), seed=1):
+        self._buf = C.create_string_buffer(_lib.c38_cdl_sizeof())
+        self.tx, self.rx = tx, rx
+        if _lib.c38_cdl_init(self._buf, "ABCDE".index(model), ds_ns, k_db, fc_ghz, v_kmh, v_az_deg,
+                             C.byref(tx) if tx else None, C.byref(rx) if rx else None, seed) != 0:
+            raise ValueError("cdl init failed")
+
+    def rays(self):
+        import numpy as np
+        out, r, row = [], 0, np.zeros(13)
+        while _lib.c38_cdl_get_ray(self._buf, r, row.ctypes.data) == 0:
+            out.append(row.copy()); r += 1
+        return np.array(out)
+
+    def cfr(self, t_s, n_sc, scs_hz, n_rx=1, n_tx=1):
+        import numpy as np
+        h = np.zeros((n_sc, n_rx, n_tx), dtype=np.complex64)
+        _lib.c38_cdl_cfr(self._buf, t_s, n_sc, scs_hz, h.ctypes.data)
+        return h

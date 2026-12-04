@@ -95,6 +95,7 @@ shared: $(SHARED_LIB)
 test-py: $(SHARED_LIB) $(CLI_BIN)
 	python3 tests/test_python_binding.py
 	python3 tests/test_nr_grid_ref.py
+	python3 tests/test_chan38901_ref.py
 
 # 固定种子基准: 输出耗时与结果校验和 (校验和在重复/线程数之间不一致时退出码 2)
 bench: $(BENCH_BIN)

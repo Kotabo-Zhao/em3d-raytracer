@@ -181,13 +181,18 @@ void fxb_cnu_minsum(const int32_t *in, int deg, int offset, int q_bits, int32_t 
 }
 
 /* ---------------- CORDIC NCO ---------------- */
-int fxb_cordic_nco(uint32_t phase0, uint32_t inc, int n, int iters, int out_bits, int32_t *co, int32_t *so) {
+int fxb_cordic_rom(int iters, int out_bits, int64_t *at, int64_t *x0) {
     if (iters < 1 || iters > 30 || out_bits < 4 || out_bits > 30) return -1;
-    int64_t at[30];
     double k = 1.0;
     for (int i = 0; i < iters; i++) { at[i] = round_half_away(atan(ldexp(1.0, -i)) / (2 * FX_PI) * 4294967296.0); k *= sqrt(1.0 + ldexp(1.0, -2 * i)); }
-    const int G = 4;   /* 内部保护位: 抵消 iters 次截断移位的累积误差, 最后一次舍入回输出位宽 */
-    const int64_t x0 = round_half_away(ldexp(1.0, out_bits - 2 + G) / k);
+    *x0 = round_half_away(ldexp(1.0, out_bits - 2 + FXB_CORDIC_GUARD) / k);
+    return 0;
+}
+
+int fxb_cordic_nco(uint32_t phase0, uint32_t inc, int n, int iters, int out_bits, int32_t *co, int32_t *so) {
+    int64_t at[30], x0;
+    if (fxb_cordic_rom(iters, out_bits, at, &x0)) return -1;
+    const int G = FXB_CORDIC_GUARD;   /* 内部保护位: 抵消 iters 次截断移位的累积误差, 最后一次舍入回输出位宽 */
     uint32_t ph = phase0;
     for (int s = 0; s < n; s++, ph += inc) {
         const uint32_t q = (ph + 0x20000000u) >> 30;          /* 最近的 π/2 倍数 */
@@ -434,6 +439,17 @@ int fxb_export_vectors(const char *name, const char *dir, int n, uint64_t seed) 
         for (int i = 0; i < n; i++) { vo[2 * i] = re[i]; vo[2 * i + 1] = im[i]; }
         snprintf(meta, sizeof(meta), "n=%d dw=16 tw=16 inverse=0 scale=1/N", n);
         rc = vec_pair(dir, name, 2, n, vi, &f, 2, n, vo, &f, meta);
+        if (!rc) {   /* 旋转因子 ROM (RTL 用 $readmemh 读同一份, 保证与 bit-true 模型同源) */
+            int32_t *wr = (int32_t *)malloc(sizeof(int32_t) * (size_t)n), *wi = wr ? wr + n / 2 : NULL;
+            int64_t *vw = (int64_t *)malloc(sizeof(int64_t) * (size_t)n);
+            if (wr && vw) {
+                fxb_fft_twiddles(n, 16, wr, wi);
+                for (int k = 0; k < n / 2; k++) { vw[2 * k] = wr[k]; vw[2 * k + 1] = wi[k]; }
+                char p[1024]; snprintf(p, sizeof(p), "%s/fft_tw.vec", dir);
+                rc = fx_vec_write(p, "fft_tw", 2, n / 2, vw, &f, meta);
+            } else rc = -1;
+            free(wr); free(vw);
+        }
         free(re); free(vi);
     } else if (!strcmp(name, "cnu")) {
         const int deg = 8;
@@ -459,6 +475,14 @@ int fxb_export_vectors(const char *name, const char *dir, int n, uint64_t seed) 
         FxFmt fi = fx_fmt(32, 0, 0, FX_TRUNC, FX_WRAP), fo = fx_fmt(16, 14, 1, FX_TRUNC, FX_SAT);
         snprintf(meta, sizeof(meta), "iters=16 out_bits=16 phase0=%u inc=%u", p0, inc);
         rc = vec_pair(dir, name, 1, n, vi, &fi, 2, n, vo, &fo, meta);
+        if (!rc) {   /* atan ROM + x0 (= 2^(out_bits-2+G)/K): RTL 的常数表 */
+            int64_t rom[17], at[16], x0;
+            fxb_cordic_rom(16, 16, at, &x0);
+            rom[0] = x0; for (int i = 0; i < 16; i++) rom[1 + i] = at[i];
+            FxFmt fr = fx_fmt(32, 0, 1, FX_TRUNC, FX_WRAP);
+            char p[1024]; snprintf(p, sizeof(p), "%s/cordic_rom.vec", dir);
+            rc = fx_vec_write(p, "cordic_rom", 1, 17, rom, &fr, "layout=x0,atan[0..15] guard=4 iters=16 out_bits=16");
+        }
         free(c); free(vi);
     } else if (!strcmp(name, "llr")) {
         int32_t *yi = (int32_t *)malloc(sizeof(int32_t) * 6 * (size_t)n), *yq = yi + n, *l = yq + n;

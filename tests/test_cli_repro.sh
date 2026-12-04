@@ -123,8 +123,8 @@ check "fx-table: config reproduces output; 8 modules with formats and positive c
     sh -c "cmp -s fxt1.csv fxt2.csv && test \$(grep -c '^\(fft\|cnu\|cordic\|llr\|mmse2x2\|cic\|crc\|scrambler\),' fxt1.csv) -eq 8"
 "$CLI" fx-vectors --dir vec1 --n 64 --out fv.csv >/dev/null 2>&1
 "$CLI" fx-vectors --dir vec2 --n 64 --out - >/dev/null 2>&1
-check "fx-vectors: 16 .vec files, all ok, deterministic across runs" \
-    sh -c "test \$(ls vec1/*.vec | wc -l) -eq 16 && ! grep -q error fv.csv && diff -r vec1 vec2 >/dev/null && head -1 vec1/fft_in.vec | grep -q '^// em3d-vec v1 module=fft fields=2 rows=64 fmt=s16.15'"
+check "fx-vectors: 18 .vec files (incl. fft_tw / cordic_rom ROMs), all ok, deterministic across runs" \
+    sh -c "test \$(ls vec1/*.vec | wc -l) -eq 18 && ! grep -q error fv.csv && diff -r vec1 vec2 >/dev/null && head -1 vec1/fft_in.vec | grep -q '^// em3d-vec v1 module=fft fields=2 rows=64 fmt=s16.15'"
 "$CLI" fx-vectors --dir vec3 --module bogus --out - >/dev/null 2>&1; rc=$?
 check "fx-vectors: unknown module rejected with exit 2" test $rc -eq 2
 "$CLI" fx-loss --snr 8.5:0.25:10 --ntb 60 --out fl.csv >/dev/null 2>&1

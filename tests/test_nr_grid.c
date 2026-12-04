@@ -4,6 +4,8 @@
 #include "em3d/nr_grid.h"
 #include "em3d/nr_phy.h"
 #include <stdint.h>
+#include <string.h>
+#include <math.h>
 
 static void test_numerology(void) {
     int ok = 1;
@@ -167,6 +169,37 @@ static void test_layers_lbrm(void) {
     CHECK("lbrm: small allocation limits N_cb below N", nr_lbrm_ncb(25344, 3, 32, 1, 6) < 25344);
 }
 
+static void test_slot(void) {
+    NrSlotCfg c; nr_slot_cfg_default(&c);
+    c.n_prb = 4; c.ptrs_en = 1;
+    const int n_sc = 48;
+    uint8_t t[14 * 48]; float g[2 * 14 * 48];
+    CHECK("slot: default config builds", nr_build_pdsch_slot(&c, t, g) == 0);
+    int cnt[5] = { 0 };
+    for (int i = 0; i < 14 * n_sc; i++) cnt[t[i]]++;
+    /* l0 = 2, ld = 14, add_pos 1 -> DM-RS 符号 2, 11; Type 1 每 PRB 6 RE */
+    CHECK("slot: 2 ctrl symbols, DM-RS on symbols 2 and 11 (Type 1, 6 RE/PRB)",
+          cnt[NR_RE_CTRL] == 2 * n_sc && cnt[NR_RE_DMRS] == 2 * 6 * 4 && t[2 * n_sc] == NR_RE_DMRS && t[11 * n_sc] == NR_RE_DMRS);
+    CHECK("slot: cdm groups without data = 2 leaves the other comb empty", cnt[NR_RE_EMPTY] == 2 * 6 * 4);
+    /* PT-RS: L=1 -> 每个非 DM-RS 的 PDSCH 符号 (3..10, 12, 13 共 10 个), K=2 -> 2 个 RB */
+    CHECK("slot: PT-RS on every non-DM-RS PDSCH symbol, every 2nd RB", cnt[NR_RE_PTRS] == 10 * 2);
+    float r0[2 * 24];
+    nr_dmrs_seq(nr_dmrs_cinit(14, 0, 2, c.n_id, 0), 24, r0);
+    int k_pt = -1;
+    for (int k = 0; k < n_sc; k++) if (t[3 * n_sc + k] == NR_RE_PTRS) { k_pt = k; break; }
+    int m = (k_pt / 12) * 6;
+    CHECK("slot: PT-RS value = DM-RS r(2m+k') of first DM-RS symbol (§7.4.1.2.1)",
+          k_pt >= 0 && g[2 * (3 * n_sc + k_pt)] == r0[2 * m] && g[2 * (3 * n_sc + k_pt) + 1] == r0[2 * m + 1]);
+    double p = 0; int nd = 0;
+    for (int i = 0; i < 14 * n_sc; i++) if (t[i] == NR_RE_DATA) { p += g[2 * i] * g[2 * i] + g[2 * i + 1] * g[2 * i + 1]; nd++; }
+    CHECK("slot: data RE are unit-power QPSK", nd > 0 && fabs(p / nd - 1.0) < 1e-5);
+    uint8_t t2[14 * 48]; float g2[2 * 14 * 48];
+    nr_build_pdsch_slot(&c, t2, g2);
+    CHECK("slot: deterministic for the same seed", !memcmp(t, t2, sizeof(t)) && !memcmp(g, g2, sizeof(g)));
+    c.l0 = 4;
+    CHECK("slot: invalid l0 rejected", nr_build_pdsch_slot(&c, t, g) != 0);
+}
+
 int main(void) {
     printf("=== test_nr_grid: numerology / OFDM / DM-RS / PT-RS / SSB / layer map / LBRM ===\n");
     test_numerology();
@@ -175,5 +208,6 @@ int main(void) {
     test_ptrs();
     test_ssb();
     test_layers_lbrm();
+    test_slot();
     TEST_SUMMARY("test_nr_grid");
 }

@@ -1,7 +1,8 @@
 /* nr_grid.c — NR 资源网格与发端物理层构件, 见 include/em3d/nr_grid.h (条款号写在每个函数前) */
 #include "em3d/nr_grid.h"
 #include "em3d/nr_phy.h"
-#include "em3d/rawce.h"   /* gold_generate (TS 38.211 §5.2.1 长度 31 Gold 序列) */
+#include "em3d/rawce.h"
+#include "em3d/math3.h"   /* gold_generate (TS 38.211 §5.2.1 长度 31 Gold 序列) */
 
 #include <math.h>
 #include <stdlib.h>
@@ -314,4 +315,78 @@ int nr_lbrm_ncb(int n, int c, int n_prb_lbrm, int max_layers, int qm_max) {
     int tbs = nr_tbs(n_prb_lbrm, 14, 0, 0, qm_max, 948.0 / 1024.0, max_layers);
     long long n_ref = ((long long)tbs * 3) / (2LL * c);    /* floor(TBS / (C · 2/3)) */
     return (int)(n_ref < n ? n_ref : n);
+}
+
+/* ---------------- 整时隙 PDSCH 网格 ---------------- */
+void nr_slot_cfg_default(NrSlotCfg *c) {
+    memset(c, 0, sizeof(*c));
+    c->mu = 1; c->n_prb = 24; c->l0 = 2; c->ld = 14; c->add_pos = 1;
+    c->dmrs_type = 1; c->cdm_no_data = 2; c->l_ptrs = 1; c->k_ptrs = 2; c->n_rnti = 0x4601;
+    c->n_id = 1; c->seed = 1;
+}
+
+int nr_build_pdsch_slot(const NrSlotCfg *c, uint8_t *type, float *grid) {
+    if (c->mu < 0 || c->mu > 4 || c->n_prb < 1 || c->n_prb > 275 || c->ld < 3 || c->ld > 14 ||
+        (c->l0 != 2 && c->l0 != 3) || c->add_pos < 0 || c->add_pos > 3 ||
+        (c->dmrs_type != 1 && c->dmrs_type != 2) || c->cdm_no_data < 1 || c->cdm_no_data > (c->dmrs_type == 1 ? 2 : 3))
+        return -1;
+    const int n_sc = 12 * c->n_prb, symb = 14;
+    int pos[4];
+    int n_dm = nr_dmrs_symbols_type_a(c->ld, c->l0, c->add_pos, pos);
+    if (n_dm <= 0) return -1;
+    memset(type, NR_RE_EMPTY, (size_t)symb * n_sc);
+    if (grid) memset(grid, 0, sizeof(float) * 2 * symb * n_sc);
+    int is_dm[14] = { 0 };
+    for (int i = 0; i < n_dm; i++) is_dm[pos[i]] = 1;
+    int ptrs_l[14], n_pl = 0, ptrs_rb[275], n_prb_pt = 0;
+    if (c->ptrs_en) {
+        n_pl = nr_ptrs_symbols(c->l0, c->ld - c->l0, c->l_ptrs, pos, n_dm, ptrs_l);
+        n_prb_pt = nr_ptrs_rbs(c->n_prb, c->k_ptrs, c->n_rnti, ptrs_rb);
+        if (n_pl < 0 || n_prb_pt < 0) return -1;
+    }
+    int k_dm[6], n_k = nr_dmrs_re_in_prb(c->dmrs_type, 0, k_dm);   /* 端口 1000 = CDM 组 0 */
+    const int per_prb = n_k;
+    float *r = (float *)malloc(sizeof(float) * 4 * (size_t)per_prb * c->n_prb);
+    if (!r) return -1;
+    float *r0 = r + 2 * per_prb * c->n_prb;   /* §7.4.1.2.1: PT-RS 取首个 DM-RS 符号 l0 的序列 r(2m + k') */
+    nr_dmrs_seq(nr_dmrs_cinit(symb, c->slot, pos[0], c->n_id, c->n_scid), per_prb * c->n_prb, r0);
+    Em3dRng g = { c->seed };
+    const float a = 0.70710678f;
+    for (int l = 0; l < symb; l++) {
+        uint8_t *tl = type + (size_t)l * n_sc;
+        float *gl = grid ? grid + (size_t)2 * l * n_sc : NULL;
+        if (l < c->l0) { memset(tl, NR_RE_CTRL, n_sc); continue; }
+        if (l >= c->ld) continue;
+        if (is_dm[l]) {
+            nr_dmrs_seq(nr_dmrs_cinit(symb, c->slot, l, c->n_id, c->n_scid), per_prb * c->n_prb, r);
+            for (int k = 0; k < n_sc; k++) {
+                int cdm = c->dmrs_type == 1 ? (k % 2) : ((k % 6) / 2);
+                tl[k] = cdm < c->cdm_no_data ? NR_RE_EMPTY : NR_RE_DATA;
+            }
+            for (int p = 0; p < c->n_prb; p++)
+                for (int j = 0; j < n_k; j++) {
+                    int k = 12 * p + k_dm[j], m = p * per_prb + j;
+                    tl[k] = NR_RE_DMRS;
+                    if (gl) { gl[2 * k] = r[2 * m]; gl[2 * k + 1] = r[2 * m + 1]; }
+                }
+        } else {
+            memset(tl, NR_RE_DATA, n_sc);
+        }
+        int has_pt = 0;
+        for (int i = 0; i < n_pl; i++) if (ptrs_l[i] == l) has_pt = 1;
+        if (has_pt && !is_dm[l])
+            for (int i = 0; i < n_prb_pt; i++) {
+                int k = 12 * ptrs_rb[i] + k_dm[0], m = ptrs_rb[i] * per_prb;
+                tl[k] = NR_RE_PTRS;
+                if (gl) { gl[2 * k] = r0[2 * m]; gl[2 * k + 1] = r0[2 * m + 1]; }
+            }
+        if (gl)
+            for (int k = 0; k < n_sc; k++)
+                if (tl[k] == NR_RE_DATA) {
+                    uint64_t b = em3d_rng_u64(&g);
+                    gl[2 * k] = (b & 1) ? -a : a; gl[2 * k + 1] = (b & 2) ? -a : a;
+                }
+    }
+    free(r);
+    return 0;
 }

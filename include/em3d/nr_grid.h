@@ -86,6 +86,24 @@ int      nr_layer_map(int v, const float *d0, int m0, const float *d1, int m1, f
 int      nr_lbrm_n_prb(int max_bwp_prb);
 int      nr_lbrm_ncb(int n, int c, int n_prb_lbrm, int max_layers, int qm_max);
 
+/* ---------- 整时隙 PDSCH 资源网格 (组合以上构件, CLI nr-grid 与 GUI 资源网格视图共用) ---------- */
+enum { NR_RE_EMPTY = 0, NR_RE_DATA = 1, NR_RE_DMRS = 2, NR_RE_PTRS = 3, NR_RE_CTRL = 4 };
+typedef struct {
+    int mu, n_prb, n_fft;      /* n_fft = 0: 取 >= 12 n_prb 的最小 2 的幂 */
+    int slot;                  /* 子帧内时隙号 */
+    int l0;                    /* dmrs-TypeA-Position 2/3; 之前的符号视为控制区 */
+    int ld;                    /* PDSCH 持续符号数 (含控制区), 3..14 */
+    int add_pos;               /* dmrs-AdditionalPosition 0..3 */
+    int dmrs_type;             /* 1 / 2 */
+    int cdm_no_data;           /* 不承载数据的 CDM 组数 1..3 */
+    int ptrs_en, l_ptrs, k_ptrs, n_rnti;
+    int n_id, n_scid;
+    uint64_t seed;             /* 数据 QPSK 符号的随机种子 */
+} NrSlotCfg;
+void nr_slot_cfg_default(NrSlotCfg *c);
+/* type[14 * n_sc] 写 NR_RE_*, grid[14 * n_sc] 交错复数 (可为 NULL); 返回 0 或 -1 (配置非法) */
+int  nr_build_pdsch_slot(const NrSlotCfg *c, uint8_t *type, float *grid);
+
 #ifdef __cplusplus
 }
 #endif

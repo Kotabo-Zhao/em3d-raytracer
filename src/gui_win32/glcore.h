@@ -91,10 +91,12 @@ typedef unsigned int   GLbitfield;
 #define GL_POLYGON_OFFSET_FILL 0x8037
 #define GL_SCISSOR_TEST 0x0C11
 #define GL_UNPACK_ALIGNMENT 0x0CF5
+#define GL_PACK_ALIGNMENT 0x0D05
 
 /* ---- 函数指针 ---- */
 #define GLFN(ret, name, args) extern ret (WINAPI *name) args
 GLFN(const unsigned char*, glGetString, (GLenum));
+GLFN(void, glReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*));
 GLFN(void, glGetIntegerv, (GLenum, GLint*));
 GLFN(GLenum, glGetError, (void));
 GLFN(void, glEnable, (GLenum));

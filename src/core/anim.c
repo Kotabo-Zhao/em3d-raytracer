@@ -640,3 +640,62 @@ int anim_export_html(const AnimBus *b, const char *path, const char *title, cons
     if (fclose(f)) rc = -1;
     return rc;
 }
+
+/* ---- PNG ---- */
+static uint32_t crc_tab[256];
+static void crc_init(void) {
+    for (uint32_t n = 0; n < 256; n++) {
+        uint32_t c = n;
+        for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+        crc_tab[n] = c;
+    }
+}
+static uint32_t crc_upd(uint32_t c, const unsigned char *p, size_t n) {
+    for (size_t i = 0; i < n; i++) c = crc_tab[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+    return c;
+}
+static void be32(unsigned char *p, uint32_t v) { p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; }
+static int png_chunk(FILE *f, const char *type, const unsigned char *data, size_t n) {
+    unsigned char hd[8]; be32(hd, (uint32_t)n); memcpy(hd + 4, type, 4);
+    uint32_t c = crc_upd(0xFFFFFFFFu, hd + 4, 4);
+    if (n) c = crc_upd(c, data, n);
+    unsigned char tl[4]; be32(tl, c ^ 0xFFFFFFFFu);
+    return fwrite(hd, 1, 8, f) != 8 || (n && fwrite(data, 1, n, f) != n) || fwrite(tl, 1, 4, f) != 4;
+}
+int anim_write_png(const char *path, int w, int h, const unsigned char *rgba, int flip_y) {
+    if (!path || !rgba || w <= 0 || h <= 0 || w > 16384 || h > 16384) return -1;
+    static int inited = 0;
+    if (!inited) { crc_init(); inited = 1; }
+    size_t row = (size_t)w * 3 + 1, raw_n = row * (size_t)h;
+    size_t nblk = (raw_n + 65534) / 65535, z_n = 2 + raw_n + 5 * nblk + 4;
+    unsigned char *raw = (unsigned char *)malloc(raw_n), *z = (unsigned char *)malloc(z_n);
+    if (!raw || !z) { free(raw); free(z); return -1; }
+    for (int y = 0; y < h; y++) {
+        const unsigned char *src = rgba + (size_t)(flip_y ? h - 1 - y : y) * (size_t)w * 4;
+        unsigned char *dst = raw + (size_t)y * row;
+        dst[0] = 0;   /* 滤波类型 None */
+        for (int x = 0; x < w; x++) { dst[1 + 3 * x] = src[4 * x]; dst[2 + 3 * x] = src[4 * x + 1]; dst[3 + 3 * x] = src[4 * x + 2]; }
+    }
+    size_t o = 0; z[o++] = 0x78; z[o++] = 0x01;   /* zlib 头: deflate, 32K 窗口, 无预设字典 */
+    uint32_t a1 = 1, a2 = 0;
+    for (size_t i = 0; i < raw_n; i++) { a1 = (a1 + raw[i]) % 65521u; a2 = (a2 + a1) % 65521u; }
+    for (size_t p = 0; p < raw_n; p += 65535) {
+        size_t L = raw_n - p < 65535 ? raw_n - p : 65535;
+        z[o++] = (unsigned char)(p + L >= raw_n);   /* BFINAL, BTYPE = 00 (存储) */
+        z[o++] = (unsigned char)L; z[o++] = (unsigned char)(L >> 8);
+        z[o++] = (unsigned char)~L; z[o++] = (unsigned char)(~L >> 8);
+        memcpy(z + o, raw + p, L); o += L;
+    }
+    be32(z + o, (a2 << 16) | a1); o += 4;
+    unsigned char ihdr[13]; be32(ihdr, (uint32_t)w); be32(ihdr + 4, (uint32_t)h);
+    ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;   /* 8 位 RGB */
+    FILE *f = fopen(path, "wb");
+    int rc = -1;
+    if (f) {
+        static const unsigned char sig[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
+        rc = (fwrite(sig, 1, 8, f) != 8 || png_chunk(f, "IHDR", ihdr, 13) || png_chunk(f, "IDAT", z, o) || png_chunk(f, "IEND", NULL, 0)) ? -1 : 0;
+        if (fclose(f)) rc = -1;
+    }
+    free(raw); free(z);
+    return rc;
+}

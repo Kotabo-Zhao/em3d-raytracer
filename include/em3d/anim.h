@@ -90,6 +90,10 @@ long        anim_vcd_load(AnimBus *b, const char *path, const char *clk, const c
 /* ---- Web 导出: 单文件 HTML (内嵌 JSON + Canvas 2D 播放器: 播放/暂停/单步/回退/拖动/倍速/断点) ---- */
 int         anim_export_html(const AnimBus *b, const char *path, const char *title, const char *header_json);
 
+/* ---- 录屏: 帧缓冲 → PNG (无压缩 deflate 块, 零依赖); PNG 序列再由 ffmpeg 合成 MP4/GIF (tools/anim_record.sh) ----
+ * rgba: w*h*4 字节; flip_y = 1 表示输入是 OpenGL 自下而上的行序。0 = 成功 */
+int         anim_write_png(const char *path, int w, int h, const unsigned char *rgba, int flip_y);
+
 /* ---- 时间轴 ---- */
 #define ANIM_TL_MAX_BP 16
 typedef struct {

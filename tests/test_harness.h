@@ -19,7 +19,11 @@ static inline const char *test_tmp_path(char *buf, size_t cap, const char *name)
     const char *d = getenv("TMPDIR");
     if (!d || !*d) d = getenv("TEMP");
     if (!d || !*d) d = getenv("TMP");
+#ifdef _WIN32
     if (!d || !*d) d = ".";
+#else
+    if (!d || !*d) d = "/tmp";
+#endif
     size_t n = strlen(d);
     const char *sep = (n > 0 && (d[n - 1] == '/' || d[n - 1] == '\\')) ? "" : "/";
     snprintf(buf, cap, "%s%s%s", d, sep, name);

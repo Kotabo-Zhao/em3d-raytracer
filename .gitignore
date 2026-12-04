@@ -25,3 +25,6 @@ desktop.ini
 *.log
 *.png
 !docs/*.png
+
+# 测试生成的 bit-true 向量 (应写到 $TMPDIR 或 build/)
+/*.vec

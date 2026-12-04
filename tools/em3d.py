@@ -111,6 +111,18 @@ def _load():
         "nr_tx_filter": (C.c_int, [C.c_void_p, C.c_int, C.c_double, C.c_int]),
         "nr_rf_chain_default": (None, [C.c_void_p]),
         "nr_rf_chain_run": (C.c_int, [C.c_void_p, C.c_void_p, C.c_void_p, C.c_int]),
+        # P5 定点与实现 (include/em3d/fxp.h)
+        "fx_shift": (C.c_int64, [C.c_int64, C.c_int, C.c_int]),
+        "fx_parse": (C.c_int, [C.c_char_p, C.c_void_p]),
+        "fx_from_double": (C.c_int64, [C.c_double, C.c_void_p, C.c_void_p]),
+        "fxb_fft": (C.c_int, [C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_int]),
+        "fxb_cnu_minsum": (None, [C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_void_p]),
+        "fxb_cordic_nco": (C.c_int, [C.c_uint32, C.c_uint32, C.c_int, C.c_int, C.c_int, C.c_void_p, C.c_void_p]),
+        "fxb_llr_demod": (None, [C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_int32, C.c_int32, C.c_int, C.c_int, C.c_void_p]),
+        "fxb_mmse2x2": (C.c_int, [C.c_void_p, C.c_void_p, C.c_int32, C.c_void_p]),
+        "fxb_cic_decim": (C.c_int, [C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_int, C.c_void_p]),
+        "fxb_budget": (C.c_int, [C.c_int, C.c_int, C.c_int, C.c_int, C.c_double, C.c_void_p, C.c_int]),
+        "fxb_export_vectors": (C.c_int, [C.c_char_p, C.c_char_p, C.c_int, C.c_uint64]),
     }
     for name, (res, args) in sig.items():
         f = getattr(lib, name)
@@ -615,3 +627,114 @@ def rf_chain(psd_nfft=0, iq=None, **kw):
     if _lib.nr_rf_chain_run(C.byref(c), C.byref(r), psd.ctypes.data if psd is not None else None, psd_nfft) != 0:
         raise ValueError("rf chain: invalid configuration")
     return (r, psd) if psd is not None else r
+
+
+# ---------------- P5: 定点与实现 ----------------
+class FxFmt(C.Structure):
+    _fields_ = [("w", C.c_int), ("f", C.c_int), ("sgn", C.c_int), ("rnd", C.c_int), ("ovf", C.c_int)]
+
+
+class FxbBudget(C.Structure):
+    _fields_ = [("name", C.c_char_p), ("calls", C.c_double), ("mults", C.c_double), ("adds", C.c_double),
+                ("mem_bits", C.c_double), ("latency_cycles", C.c_double), ("cycles", C.c_double), ("util", C.c_double)]
+
+
+FX_RND = {"trunc": 0, "round": 1, "conv": 2}
+
+
+def fx_shift(x, s, rnd="round"):
+    return _lib.fx_shift(int(x), s, FX_RND[rnd])
+
+
+def fx_fmt(spec):
+    t = FxFmt()
+    if _lib.fx_parse(spec.encode(), C.byref(t)) != 0:
+        raise ValueError(spec)
+    return t
+
+
+def fx_quant(v, spec):
+    t = fx_fmt(spec)
+    return _lib.fx_from_double(float(v), C.byref(t), None)
+
+
+def fxb_fft(re, im, dw=16, tw=16, inverse=False):
+    import numpy as np
+    r = np.ascontiguousarray(re, dtype=np.int32).copy(); i = np.ascontiguousarray(im, dtype=np.int32).copy()
+    n_sat = _lib.fxb_fft(r.ctypes.data, i.ctypes.data, len(r), dw, tw, int(inverse))
+    if n_sat < 0:
+        raise ValueError("bad FFT size / widths")
+    return r, i, n_sat
+
+
+def fxb_cnu(llr, offset=1, q_bits=6):
+    import numpy as np
+    a = np.ascontiguousarray(llr, dtype=np.int32)
+    o = np.zeros_like(a)
+    _lib.fxb_cnu_minsum(a.ctypes.data, len(a), offset, q_bits, o.ctypes.data)
+    return o
+
+
+def fxb_cordic(phase0, inc, n, iters=16, out_bits=16):
+    import numpy as np
+    c = np.zeros(n, np.int32); s = np.zeros(n, np.int32)
+    _lib.fxb_cordic_nco(phase0 & 0xFFFFFFFF, inc & 0xFFFFFFFF, n, iters, out_bits, c.ctypes.data, s.ctypes.data)
+    return c, s
+
+
+def fxb_llr(yi, yq, qm, a_raw, gain, shift, llr_bits=8):
+    import numpy as np
+    a = np.ascontiguousarray(yi, dtype=np.int32); b = np.ascontiguousarray(yq, dtype=np.int32)
+    o = np.zeros(len(a) * qm, np.int32)
+    _lib.fxb_llr_demod(a.ctypes.data, b.ctypes.data, len(a), qm, a_raw, gain, shift, llr_bits, o.ctypes.data)
+    return o
+
+
+def fxb_mmse2x2(h, y, sigma2):
+    import numpy as np
+    hh = np.ascontiguousarray(h, dtype=np.int32); yy = np.ascontiguousarray(y, dtype=np.int32)
+    x = np.zeros(4, np.int32)
+    if _lib.fxb_mmse2x2(hh.ctypes.data, yy.ctypes.data, int(sigma2), x.ctypes.data) != 0:
+        raise ValueError("singular")
+    return x
+
+
+def fxb_cic(x, n_stages, r, in_bits=16):
+    import numpy as np
+    a = np.ascontiguousarray(x, dtype=np.int32)
+    o = np.zeros(len(a), np.int64)
+    m = _lib.fxb_cic_decim(a.ctypes.data, len(a), n_stages, r, in_bits, o.ctypes.data)
+    return o[:m]
+
+
+def fxb_budget(n_prb=273, scs_khz=30, n_layers=2, ldpc_iter=8, clk_mhz=500.0):
+    b = (FxbBudget * 16)()
+    n = _lib.fxb_budget(n_prb, scs_khz, n_layers, ldpc_iter, clk_mhz, b, 16)
+    if n < 0:
+        raise ValueError("bad budget arguments")
+    return [{k: (getattr(b[i], k).decode() if k == "name" else getattr(b[i], k)) for k, _ in FxbBudget._fields_} for i in range(n)]
+
+
+def fx_export_vectors(module, directory, n=256, seed=20261201):
+    if _lib.fxb_export_vectors(module.encode(), str(directory).encode(), n, seed) != 0:
+        raise ValueError(module)
+
+
+def read_vec(path):
+    """读 .vec (等价于 $readmemh + 头部): 返回 (header dict, int64 数组 [rows, fields])"""
+    import numpy as np
+    hdr, words = {}, []
+    for line in open(path):
+        line = line.strip()
+        if line.startswith("//"):
+            if "em3d-vec v1" in line:
+                for tok in line.split()[3:]:
+                    if "=" in tok:
+                        k, v = tok.split("=", 1)
+                        hdr[k] = v
+            continue
+        words += [int(w, 16) for w in line.split()]
+    fmt = hdr["fmt"].split(":")[0]
+    w = int(fmt[1:].split(".")[0])
+    vals = [(v - (1 << w)) if fmt[0] == "s" and v >> (w - 1) & 1 else v for v in words]
+    return hdr, np.array(vals, dtype=np.int64).reshape(int(hdr["rows"]), int(hdr["fields"]))

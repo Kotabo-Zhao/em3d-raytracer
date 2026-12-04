@@ -33,6 +33,8 @@ extern "C" {
 #include "em3d/phy_legacy.h"
 #include "em3d/nr_phy.h"
 #include "em3d/nr_rf.h"
+#include "em3d/fxp.h"
+#include "em3d/math3.h"
 #include "em3d/nr_ic_audit.h"
 #include "em3d/pdcch_rx.h"
 }

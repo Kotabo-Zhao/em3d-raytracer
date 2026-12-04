@@ -43,8 +43,8 @@
 | 目标 | 内容 |
 |---|---|
 | `make all` | `build/libem3d_core.a` + `build/em3d_cli` |
-| `make test` | 12 个测试程序（`tests/test_*.c`，共 243 个用例）+ `tests/test_cli_repro.sh`（25 项 CLI 可复现性），任一失败即非零退出 |
-| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置）+ `test_chan38901_ref.py`（TR 38.901），需 numpy |
+| `make test` | 13 个测试程序（`tests/test_*.c`，共 261 个用例）+ `tests/test_cli_repro.sh`（30 项 CLI 可复现性），任一失败即非零退出 |
+| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置）+ `test_chan38901_ref.py`（TR 38.901）+ `test_nr_rx_ref.py`（接收机），需 numpy |
 | `make tsan` / `make asan` | 同一套测试在 ThreadSanitizer / ASan+UBSan 下运行（独立构建目录） |
 | `make bench` / `make bench-quick` | `bench/em3d_bench.c` 固定种子基准；校验和不一致时退出码 2 |
 | `make glsl-check` | `tools/extract_gpu_shader.py` 抽取 compute shader，`glslangValidator` 离线编译 |
@@ -74,6 +74,14 @@
 - 衔接既有平台：`c38_make_pathlist("tdl-a".."cdl-e")` 生成 `PathList` 快照，CLI `--chan tdl-x/cdl-x`（`probe` / `nr-sweep`）、GUI “信道源”下拉框直接复用现有 `chan_cfr` 与整条接收链；GUI 路损对照图叠加 38.901 LOS/NLOS/期望曲线；CLI `chan-model` / `pathloss`。
 - 验证：`test_chan38901.c`（条款不变量、J0、断点连续性、K 因子、多普勒）+ `test_chan38901_ref.py`（独立实现：路损 360 点、LOS 概率、O2I、TDL 表、CDL 2×8 交叉极化 UPA 含多普勒的 CFR）。
 - 未做：空间一致性 / LSP 互相关 / 阴影空间相关、角度缩放 (§7.7.5.1)、链路内逐符号时变（链路仍为每 TB 一次快照）；方案中“对 Sionna / 实测标定”在本环境不可做，以独立实现替代。
+
+## 接收机全链路构件 (`nr_rx.h`)
+
+- 冷启动小区搜索：4 符号 SSB 时域波形（PSS/SSS/PBCH，240 子载波居中）→ 随机起点 + TDL 快照 + CFO + AWGN → PSS 分两段相关（N_ID2、定时、分数 CFO）→ CFO 校正后 FFT，PSS 信道估计 + SSS 336 假设相干检测（N_ID1）→ PSS/SSS 相位差细 CFO。`nr_capture_rate` 统计捕获率（Wilson 区间）、定时 / CFO 残差；CLI `sync-sweep`、GUI 同步页“冷启动小区搜索”。TDL-C 300 ns：10 dB 捕获 100%，CFO 残差约 50 Hz（SCS 的 0.3%）。
+- AGC：dBFS 域一阶环路 + 截断量化 ADC（`nr_agc_block`）。
+- CE 统计：`nr_ce_stats` 逐 TB 跑 `nr_run`，给出 NMSE 均值/标准差/分位数；CLI `ce-stats`。
+- OLLA：ACK −Δ·T/(1−T)、NACK +Δ；`nr_olla_run_abstract`（抽象 BLER 曲线，60k TB 收敛到目标 ±1%）与 `nr_olla_run_link`（逐 TB 真实链路）；CLI `olla`、GUI 高阶工程图谱页“OLLA 轨迹”。
+- LLR/CSI 归一化：`nr_llr_normalize`（mean|LLR| 定标）。接入定点 LDPC 前的实验显示，对现有定点 OMS 译码器，改变 LLR 标度会改变 offset 的相对大小，结果有好有坏（q4.2 变好、q5.1 变差），因此链路默认不启用，只作为工具函数保留。
 
 ## 线程与 GPU 约定
 

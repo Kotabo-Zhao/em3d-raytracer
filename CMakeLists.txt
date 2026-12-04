@@ -13,6 +13,10 @@ endif()
 add_executable(em3d_cli src/cli/main.c)
 target_link_libraries(em3d_cli PRIVATE em3d_core)
 
+# 固定种子基准 (见 bench/em3d_bench.c)
+add_executable(em3d_bench bench/em3d_bench.c)
+target_link_libraries(em3d_bench PRIVATE em3d_core)
+
 # 单元测试 (ctest)。与 Makefile 的 `make test` 使用同一组 tests/test_*.c。
 enable_testing()
 file(GLOB EM3D_TEST_SRCS "tests/test_*.c")

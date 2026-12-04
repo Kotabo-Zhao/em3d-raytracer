@@ -32,7 +32,8 @@ IMGUI_SRCS := \
 CORE_OBJS := $(patsubst src/core/%.c,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 CORE_LIB  := $(BUILD_DIR)/libem3d_core.a
 CLI_BIN   := $(BUILD_DIR)/em3d_cli
-TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety $(BUILD_DIR)/test_gpu_pack
+BENCH_BIN := $(BUILD_DIR)/em3d_bench
+TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety $(BUILD_DIR)/test_gpu_pack $(BUILD_DIR)/test_bvh_brute
 
 WINCC     ?= x86_64-w64-mingw32-gcc
 WINCXX    ?= x86_64-w64-mingw32-g++
@@ -44,7 +45,7 @@ WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopen
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
 
-.PHONY: all test win64 clean tsan asan glsl-check
+.PHONY: all test win64 clean tsan asan glsl-check bench bench-quick
 
 all: $(CORE_LIB) $(CLI_BIN)
 
@@ -62,6 +63,15 @@ $(CLI_BIN): src/cli/main.c $(CORE_LIB)
 
 $(BUILD_DIR)/test_%: tests/test_%.c $(CORE_LIB)
 	$(CC) $(CFLAGS) $< $(CORE_LIB) -o $@ $(LDFLAGS)
+
+$(BENCH_BIN): bench/em3d_bench.c $(CORE_LIB)
+	$(CC) $(CFLAGS) bench/em3d_bench.c $(CORE_LIB) -o $@ $(LDFLAGS)
+
+# 固定种子基准: 输出耗时与结果校验和 (校验和在重复/线程数之间不一致时退出码 2)
+bench: $(BENCH_BIN)
+	./$(BENCH_BIN) --csv $(BUILD_DIR)/bench.csv
+bench-quick: $(BENCH_BIN)
+	./$(BENCH_BIN) --quick --csv $(BUILD_DIR)/bench_quick.csv
 
 test: $(TEST_BINS)
 	@set -e; \

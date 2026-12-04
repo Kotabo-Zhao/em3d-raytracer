@@ -31,3 +31,8 @@
 新增 `tests/test_gpu_pack.c`：在 CPU 上校验叶索引 = `order[]`、叶节点包含性、深度上限（含重合/几何级数病态场景），并用 shader 遍历的 C 镜像 `em3d_gpu_ref_count_occlusions` 与暴力遍历对拍；同一测试证明旧的恒等索引会产生错误计数。`make glsl-check` 用 glslangValidator 离线编译 shader（CI 中运行）。
 
 未验证：没有在真实 GPU 上运行该 shader；上述测试验证的是上传数据与遍历算法的 C 镜像，以及 shader 能通过 glslang 编译。在本仓库的 15 个生成场景中实测 BVH 深度最大为 19，因此旧的 32 栈在这些场景下并未真正溢出；溢出是深度接近上限时的潜在问题。
+
+## 2026-12 基准与 BVH 对拍（improve/race-gpu-bench）
+
+- 新增 `bench/em3d_bench.c`（`make bench` / `make bench-quick`，CMake 目标 `em3d_bench`）：固定种子，覆盖场景生成 + SAH-BVH 构建、`scene_hit`、`scene_occluded`、`rt3_run`（按线程数列表）、`nr_run_avg`。每项输出多次重复的最小/中位耗时与结果校验和；同一基准的重复之间、或 `rt3_run` 不同线程数之间校验和不一致时退出码为 2。耗时仅作趋势参考，CI 只做冒烟运行、不按耗时判定。本次不做 BVH 布局优化。
+- 新增 `tests/test_bvh_brute.c`：30 个生成场景（5 种模式 × 3 个种子 × 2 种密度）加程序化几何体、50 个重合盒子、仅地面场景，约 2.4 万条射线覆盖随机方向、坐标轴方向、水平掠射屋顶与地面、瞄准共享边/顶点、场景外射入/射出、`tmax` 截断、`skip`、两点线段；`scene_hit`（BVH）与库内暴力路径要求命中、三角形编号完全一致，另与独立 Möller–Trumbore 实现及 `scene_occluded` 对拍。

@@ -134,6 +134,64 @@ static const Em3dNpyArray *pb_get(int i, Em3dNpyType t) {
 }
 
 
+/* P5 定点与实现: 位宽表 + 时隙复杂度/时延预算 (fxb_budget, 同 em3d_cli fx-table) + bit-true FFT 字长-SQNR 曲线 */
+static void draw_fx_budget_section(void) {
+    if (!ImGui::CollapsingHeader("bit-true 模块位宽表 / 复杂度与时延预算 / FFT 字长-SQNR (P9 RTL 黄金模型)")) return;
+    static int s_prb = 273, s_lay = 2, s_iter = 8; static float s_clk = 500.0f;
+    ImGui::SetNextItemWidth(S(110.0f)); ImGui::SliderInt("PRB##fxb", &s_prb, 6, 273); ImGui::SameLine();
+    ImGui::SetNextItemWidth(S(80.0f)); ImGui::SliderInt("层数##fxb", &s_lay, 1, 4); ImGui::SameLine();
+    ImGui::SetNextItemWidth(S(80.0f)); ImGui::SliderInt("LDPC 迭代##fxb", &s_iter, 1, 25); ImGui::SameLine();
+    ImGui::SetNextItemWidth(S(110.0f)); ImGui::SliderFloat("时钟##fxb", &s_clk, 100.0f, 1500.0f, "%.0f MHz");
+    FxbBudget b[16];
+    const int n = fxb_budget(s_prb, (int)(g_nrcfg.scs_khz + 0.5), s_lay, s_iter, s_clk, b, 16);
+    if (n > 0 && ImGui::BeginTable("##FxbTbl", 8, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("模块"); ImGui::TableSetupColumn("输入"); ImGui::TableSetupColumn("内部"); ImGui::TableSetupColumn("输出");
+        ImGui::TableSetupColumn("次/时隙"); ImGui::TableSetupColumn("乘法/时隙"); ImGui::TableSetupColumn("时延 (周期)"); ImGui::TableSetupColumn("时钟占用");
+        ImGui::TableHeadersRow();
+        for (int i = 0; i < n; i++) {
+            const FxbModuleInfo *m = fxb_module_info(i);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(m->name);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s", m->rationale, m->latency_note);
+            ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(m->fmt_in);
+            ImGui::TableSetColumnIndex(2); ImGui::TextWrapped("%s", m->fmt_internal);
+            ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted(m->fmt_out);
+            ImGui::TableSetColumnIndex(4); ImGui::Text("%.0f", b[i].calls);
+            ImGui::TableSetColumnIndex(5); ImGui::Text("%.3g", b[i].mults);
+            ImGui::TableSetColumnIndex(6); ImGui::Text("%.0f", b[i].latency_cycles);
+            ImGui::TableSetColumnIndex(7);
+            if (b[i].util > 1.0) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), "%.2f (需 %d 路并行)", b[i].util, (int)ceil(b[i].util));
+            else ImGui::Text("%.2f", b[i].util);
+        }
+        ImGui::EndTable();
+    }
+    help_tip("一个时隙内各模块的调用次数、运算量与单路实现的时钟占用 (> 1 表示需要并行); 悬停模块名看位宽理由与时延结构假设。同 em3d_cli fx-table; 向量用 em3d_cli fx-vectors 导出");
+    static std::vector<float> s_w, s_sq;
+    if (s_w.empty()) {
+        for (int w = 8; w <= 20; w++) {
+            const int N = 256;
+            int32_t re[N], im[N]; double fr[N], fi[N], a[2 * N], q[2 * N];
+            Em3dRng g = { 1234 };
+            FxFmt f = fx_fmt(w, w - 1, 1, FX_CONV, FX_SAT);
+            for (int i = 0; i < N; i++) {
+                double u, v; em3d_rng_gauss2(&g, &u, &v);
+                re[i] = (int32_t)fx_from_double(0.25 * u, &f, NULL); im[i] = (int32_t)fx_from_double(0.25 * v, &f, NULL);
+                fr[i] = fx_to_double(re[i], &f); fi[i] = fx_to_double(im[i], &f);
+            }
+            fxb_fft(re, im, N, w, 16, 0);
+            nr_fft_pow2(fr, fi, N, 0);
+            for (int i = 0; i < N; i++) { a[2 * i] = fr[i] / N; a[2 * i + 1] = fi[i] / N; q[2 * i] = fx_to_double(re[i], &f); q[2 * i + 1] = fx_to_double(im[i], &f); }
+            s_w.push_back((float)w); s_sq.push_back((float)fx_sqnr_db(a, q, 2 * N));
+        }
+    }
+    if (ImPlot::BeginPlot("bit-true 256 点 FFT: SQNR vs 数据字长 (旋转因子 16 位)", ImVec2(-1, S(170.0f)))) {
+        ImPlot::SetupAxes("数据位宽 (bit)", "SQNR (dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+        ImPlot::PlotLine("SQNR", s_w.data(), s_sq.data(), (int)s_w.size());
+        ImPlot::EndPlot();
+    }
+    ImGui::TextDisabled("约 6 dB/bit; 每级 1/2 缩放使总增益 1/N, 随机输入 rms 0.25 时 16 位约 60 dB。全链路定点档的 BLER 损耗用 em3d_cli fx-loss。");
+}
+
 /* 发射机数字前端 (nr_rf): 记忆多项式 PA + ILA DPD / 相噪模板 / 频率相关 IQ / DC / SFO; 嵌在左栏 "4. 射频损伤" 面板里, 同 em3d_cli rf-chain */
 static void draw_rf_frontend_lab(void) {
     static NrRfChainCfg s_c = [] { NrRfChainCfg c; nr_rf_chain_default(&c); c.dpd_iter = 2; return c; }();
@@ -698,6 +756,7 @@ static void draw_teaching_lab_workspace() {
                 ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.35f, 1.0f),
                                    "#16 硬件帕累托估算: 算力 ≈ %d MAC/RE (CE:%d + EQ:%d) | HARQ SRAM ≈ %d KB | 实测吞吐 = %.2f Mbps (BLER=%.2f)",
                                    mac_ce + mac_eq, mac_ce, mac_eq, sram_kb, g_nr.throughput_mbps, g_nr.bler);
+                draw_fx_budget_section();
                 ImGui::EndTabItem();
             }
 

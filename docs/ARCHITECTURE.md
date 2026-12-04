@@ -43,13 +43,14 @@
 | 目标 | 内容 |
 |---|---|
 | `make all` | `build/libem3d_core.a` + `build/em3d_cli` |
-| `make test` | 16 个测试程序（`tests/test_*.c`，共 386 个用例）+ `tests/test_cli_repro.sh`（45 项 CLI 可复现性），任一失败即非零退出 |
+| `make test` | 18 个测试程序（`tests/test_*.c`，共 459 个用例）+ `tests/test_cli_repro.sh`（57 项 CLI 可复现性），任一失败即非零退出 |
 | `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置）+ `test_chan38901_ref.py`（TR 38.901）+ `test_nr_rx_ref.py`（接收机）+ `test_nr_rf_ref.py`（射频前端）+ `test_fxp_ref.py`（bit-true 模块）+ `test_nr_sls_ref.py`（系统级），需 numpy |
 | `make tsan` / `make asan` | 同一套测试在 ThreadSanitizer / ASan+UBSan 下运行（独立构建目录） |
 | `make bench` / `make bench-quick` | `bench/em3d_bench.c` 固定种子基准；校验和不一致时退出码 2 |
 | `make glsl-check` | `tools/extract_gpu_shader.py` 抽取 compute shader，`glslangValidator` 离线编译 |
 | `make win64` | MinGW-w64 交叉编译 `build/em3d_studio.exe` |
-| `make rtl` (`rtl-rom` / `rtl-sim` / `rtl-synth`) | ASIC 参考 RTL：从 bit-true 模型导出的 ROM 重新生成 `hw/rtl/*.svh`、Icarus + cocotb 用 `fx-vectors` 向量逐比特对拍并出功能覆盖率报告、Yosys 综合 + OpenSTA 目标频率时序；需 iverilog / yosys / opensta / cocotb |
+| `make rtl` (`rtl-rom` / `rtl-sim` / `rtl-synth`) | ASIC 参考 RTL：从 bit-true 模型导出的 ROM 重新生成 `hw/rtl/*.svh`、Icarus + cocotb 用 `fx-vectors` 向量逐比特对拍并出功能覆盖率报告、Yosys 综合 + OpenSTA 目标频率时序、`rtl-anim` 把 FFT 的 VCD 波形导入动画引擎并核对输出；需 iverilog / yosys / opensta / cocotb |
+| `make anim-gui-check` | GUI 动画时间轴无头录制（Xvfb）：PNG 张数 = 帧数、GUI 与 CLI 同 seed 校验和一致，有 ffmpeg 时合成 MP4 |
 | CMake | `em3d_core` / `em3d_cli` / 测试 / `em3d_bench`，`ctest` 运行全部测试 |
 
 ## 配置、元数据与探针
@@ -122,6 +123,38 @@
 | fft_r2sdf | 125 MHz (8.00 ns) | 23380 | 656 | 28366.0 | 4.124 | 3.846 | 无违例 |
 
 - 偏差与边界：单元库是教学用简化库，数字只用于比较结构（如流水级数、乘法器位宽对面积/频率的影响），不是签核；FFT 综合用 N=16（4 级，每级结构相同，N=64 的 ABC 映射超过 5 分钟），仿真仍是 N=64；CORDIC 在 500 MHz 时输出级（象限取反 + 舍入加法）违例约 0.06 ns，目标定为 400 MHz；方案里的 2×2 MMSE RTL 还没做（bit-true 模型与向量已有）；CRC 只对 1 个 1024 比特块对拍。
+
+## 动画引擎 (`anim.h`)
+
+原则：动画只由仿真引擎实时数据或 RTL 波形驱动，不做预制帧；参数一改，画面就是引擎重新算出的结果。GUI、CLI、测试读同一条探针总线。
+
+- 探针总线：命名轨道（实数/复数，每帧定长数组，double 存储）+ 帧（时间、解说）；某帧未写的轨道采样保持；环形缓冲超容量丢最旧帧且不破坏采样保持。`anim_bus_nr_sink` 把 `nr_run_probe` 的探针（`eq.s_hat`、`ce.h_est`、`llr.descr` …）直接接成轨道。`anim_bus_hash`（FNV-1a）是回放一致性与回归测试共用的校验和。
+- 时间基：样点/比特、OFDM 符号、slot/TB、算法迭代、时钟周期（RTL）、参数扫描。
+- 时间轴 `AnimTimeline`：单步、回退、拖动、播放、倍速 0.25–16×、循环、最多 16 个帧断点（播放经过时停下）。
+- 转储与离线回放：JSON（`em3d-anim-1`：header + 轨道表 + 只写变化轨道的帧，数值最短往返），`anim_bus_load_json` 回放后校验和与原运行相同。
+- VCD 导入：`anim_vcd_load` 在时钟上升沿采样沿前稳定值（无时钟时每个时间戳末尾采样），有符号信号按补码解释，x/z 记 NaN，跳过参数与仿真器内部块。`make rtl-anim`：`hw/tb/tb_fft_wave.sv` 用 em3d 导出的激励跑 R2SDF FFT 出 VCD → 导入 → 核对 64 个输出与 em3d 逐比特一致。
+- Web 播放器：`anim_export_html` 写单文件 HTML（内嵌 JSON + Canvas 2D；播放/暂停/单步/回退/拖动/倍速/断点、键盘 ←/→/空格），按轨道画法出折线、星座、比特格、柱状、热图、标量曲线。
+- 录屏：GUI 时间轴窗口“录制 PNG 序列”每个动画帧读回一张（`anim_write_png`，零依赖），`tools/anim_record.sh` 用 ffmpeg 合成 MP4/GIF（ffmpeg 可选）；无头：`em3d_studio --anim ID --record DIR`。
+- 入口：CLI `em3d_cli anim list|run|replay|vcd`；GUI 左栏“5. 课程模块”里每个模块的“动画”区（选动画、调参数、运行）+ “动画时间轴”窗口。
+
+首批 11 个动画覆盖 L1–L2 全部课程模块：
+
+| id | 模块 | 内容 | 驱动 |
+|---|---|---|---|
+| a01.constellation | M01 | 星座与 LLR 随 SNR | `nr_run_probe` |
+| a02.crc_gold | M02 | CRC24A 寄存器与 Gold 加扰逐比特 | `nr_crc24a`、`gold_generate` |
+| a03.ldpc_iter | M03 | LDPC 分层 min-sum 逐轮错误比特与伴随式 | `nrldpc_decode_ex` |
+| a04.harq_ir | M04 | 环形缓冲速率匹配，IR 每次重传读到哪里（位平面法从 `nr_rate_match_cb` 输出复原位置） | `nr_rate_match_cb`、`nr_rm_k0` |
+| a05.grid | M05 | PDSCH 资源网格逐符号填充 | `nr_build_pdsch_slot` |
+| a06.pathloss | M06 | 38.901 路损、LOS 概率、断点 | `c38_pathloss_db` 等 |
+| a07.cell_search | M07 | 冷启动小区搜索 CFO 扫描 | `nr_cell_search` |
+| a08.ce | M08 | 真实/估计信道随 SNR | `nr_run_probe` |
+| a09.mimo | M09 | 2×2 检测输出星座 | `nr_run_probe` |
+| a10.olla | M10 | OLLA offset 与 MCS 轨迹 | `nr_olla_run_link` |
+| a14.bler_ci | M14 | BLER 与 Wilson 区间随 TB 数收敛 | `nr_run`、`nr_wilson_ci` |
+
+- 测试：`test_anim`（38 项：总线/环形缓冲/时间轴/全部动画同 seed 一致、换 seed 改变、JSON 回放一致、登记探针齐全、与 `nr_rm_k0`/`c38_pathloss_db`/`nr_wilson_ci`/`nr_crc24a` 同源、VCD、HTML 转义）、`test_cli_repro.sh` 5 项、`make anim-gui-check`、`make rtl-anim`。
+- 偏差与未做：Manim 精修视频未做（JSON 格式已能直接喂给它）；方案里的现象/硬件类动画（射线弹跳、BVH、AXI 握手、ping-pong 等）只做了首批 11 个 + FFT 波形，其余随后续阶段补；GUI 时间轴里热图/星座由 ImPlot 绘制，不含 3D 视图联动。
 
 ## 系统级 (`nr_sls.h`)
 

@@ -1301,6 +1301,9 @@ static void edu_print_module(FILE *o, const EduModule *m, int full) {
     fprintf(o, "%-6s [%s] %s\n", m->id, m->level, m->title);
     if (!full) return;
     fprintf(o, "  原理: %s\n  公式: %s\n  代码: %s\n  可视化: %s\n  实验: %s\n  预期: %s\n", m->principle, m->formula, m->code, m->visual, m->lab_cmd, m->lab_expect);
+    for (int a = 0; a < anim_count(); a++)   /* 动画登记表按模块自动进课件 (P10) */
+        if (!strcmp(anim_get(a)->module, m->id))
+            fprintf(o, "  动画: %s %s (em3d_cli anim run %s --html %s.html; GUI 课程模块 → 动画)\n", anim_get(a)->id, anim_get(a)->title, anim_get(a)->id, anim_get(a)->id);
     for (int q = 0; q < m->n_quiz; q++)
         fprintf(o, "  自测 %s: %s%s%s\n", m->quiz[q].id, m->quiz[q].question, m->quiz[q].options ? "  " : "", m->quiz[q].options ? m->quiz[q].options : "");
 }

@@ -43,8 +43,12 @@ typedef struct {
 typedef struct {
     float bmin[3], bmax[3];
     int left, right;
-    int start, count;
+    int start, count;   /* 叶节点: 三角形编号为 order[start .. start+count-1] (不是 idx[]) */
 } BVHNode;
+
+/* BVH 最大深度 (根为 0)。遍历栈 (CPU scene_hit / GPU compute shader) 至少需要
+   SCENE_BVH_MAX_DEPTH + 1 个槽位, 见 em3d/gpu_pack.h 的 EM3D_GPU_BVH_STACK。 */
+#define SCENE_BVH_MAX_DEPTH 48
 
 typedef enum { SC_CITY = 0, SC_RANDOM = 1, SC_INDOOR = 2, SC_CAMPUS = 3, SC_CURVED = 4 } SceneMode;
 
@@ -73,7 +77,6 @@ void scene_generate(Scene *s, SceneMode mode, unsigned seed, float density);
 int  scene_hit(const Scene *s, V3 o, V3 d, float tmax, int skip,
                float *t_out, int *tri_out, V3 *n_out);
 int  scene_occluded(const Scene *s, V3 o, V3 d, float tmax, int skip);
-int  scene_inside(const Scene *s, V3 p);
 
 /* 任意三维几何体与通用网格导入 (自动重建 BVH 加速结构) */
 void scene_rebuild_bvh(Scene *s);

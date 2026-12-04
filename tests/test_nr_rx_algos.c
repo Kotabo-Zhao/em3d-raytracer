@@ -116,9 +116,17 @@ int main(void) {
               r.singular_s1 >= r.singular_s2 && r.singular_s1 > 0.0f &&
               (r.ctp_rb_shift_r[0] & 1) == 0 && info_cnt > 20 && r.harq_tx_llr_abs[0] > 0.0f);
 
-        int ex_ok = nr_export_sc_probe_md(&r, "build/tmp_sc_probe.md", "build/tmp_sc_probe.csv");
+        char md_path[1024], csv_path[1024];
+        test_tmp_path(md_path, sizeof(md_path), "em3d_tmp_sc_probe.md");
+        test_tmp_path(csv_path, sizeof(csv_path), "em3d_tmp_sc_probe.csv");
+        int ex_ok = nr_export_sc_probe_md(&r, md_path, csv_path);
+        FILE *fmd = fopen(md_path, "r"), *fcsv = fopen(csv_path, "r");
+        int files_ok = (fmd != NULL) && (fcsv != NULL);
+        if (fmd) fclose(fmd);
+        if (fcsv) fclose(fcsv);
+        remove(md_path); remove(csv_path);
         CHECK("Teaching export: nr_export_sc_probe_md writes MD & CSV calculation sheet cleanly",
-              ex_ok == 0);
+              ex_ok == 0 && files_ok);
 
         NrSweepResult sw;
         int sw_ok = nr_sweep_snr(&c, NULL, &sw);

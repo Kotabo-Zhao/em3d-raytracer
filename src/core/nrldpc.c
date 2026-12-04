@@ -304,11 +304,6 @@ void nrldpc_syndrome(NrLdpc *g, const unsigned char *x, unsigned char *synd) {
 
 /* ---------------- 分层 offset min-sum 译码 ---------------- */
 
-int nrldpc_decode(NrLdpc *g, const float *llr, int max_iter, float offset,
-                  unsigned char *out) {
-    return nrldpc_decode_ex(g, llr, max_iter, offset, out, NULL, NULL, 0);
-}
-
 int nrldpc_decode_ex(NrLdpc *g, const float *llr, int max_iter, float offset,
                      unsigned char *out, int *iters_out,
                      int *synd_hist, int synd_cap) {
@@ -399,11 +394,6 @@ int nrldpc_decode_ex(NrLdpc *g, const float *llr, int max_iter, float offset,
     free(hard);
     free(synd);
     return ok;
-}
-
-int nrldpc_tx_index(const NrLdpc *g, int j) {
-    if (!g || j < 0) return -1;
-    return 2 * g->zc + j;
 }
 
 

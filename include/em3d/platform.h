@@ -39,6 +39,29 @@ typedef void (*em3d_thread_fn)(void *arg);
 Em3dThread *em3d_thread_create(em3d_thread_fn fn, void *arg);
 void        em3d_thread_join(Em3dThread *t);
 
+/* 一次性初始化 (call_once 语义) 与互斥锁。
+   两者都支持静态初始化 (EM3D_ONCE_INIT / EM3D_MUTEX_INIT), 无需显式创建/销毁,
+   适合保护库内部的懒初始化表与全局缓存。
+   Win32: INIT_ONCE / SRWLOCK (均为单指针尺寸, 零初始化即合法初值, 头文件不引入 <windows.h>);
+   POSIX: pthread_once / pthread_mutex。 */
+#if defined(_WIN32)
+typedef struct { void *opaque_; } em3d_once_t;
+typedef struct { void *opaque_; } em3d_mutex_t;
+#define EM3D_ONCE_INIT  { 0 }
+#define EM3D_MUTEX_INIT { 0 }
+#else
+#include <pthread.h>
+typedef pthread_once_t  em3d_once_t;
+typedef pthread_mutex_t em3d_mutex_t;
+#define EM3D_ONCE_INIT  PTHREAD_ONCE_INIT
+#define EM3D_MUTEX_INIT PTHREAD_MUTEX_INITIALIZER
+#endif
+
+typedef void (*em3d_once_fn)(void);
+void em3d_once(em3d_once_t *once, em3d_once_fn fn);
+void em3d_mutex_lock(em3d_mutex_t *m);
+void em3d_mutex_unlock(em3d_mutex_t *m);
+
 /* 跨平台尾零计数 (兼容 GCC/Clang/MSVC) */
 static inline int em3d_ctz64(uint64_t v) {
 #if defined(__GNUC__) || defined(__clang__)

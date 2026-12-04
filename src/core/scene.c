@@ -704,7 +704,9 @@ static void build_mesh(Scene *s) {
 /* ---------- BVH (binned SAH, 叶节点存 order[] 区间) ---------- */
 #define BVH_LEAF 4
 #define BVH_BINS 12
-#define BVH_DEPTH 48
+#define BVH_DEPTH SCENE_BVH_MAX_DEPTH
+#define BVH_STACK 64   /* 遍历栈: 每层最多留 1 个兄弟节点, 需要 >= 深度上限 + 1 */
+_Static_assert(BVH_STACK >= SCENE_BVH_MAX_DEPTH + 1, "BVH traversal stack must cover max BVH depth");
 
 typedef struct { float bmin[3], bmax[3]; } Bounds;
 
@@ -913,8 +915,8 @@ int scene_hit(const Scene *s, V3 o, V3 d, float tmax, int skip,
     float te = 0.0f;
     if (!slab_hit(&s->bvh[s->bvh_root], o, invd, tmax, &te)) return 0;
 
-    int stack[64];
-    float stack_t[64];
+    int stack[BVH_STACK];
+    float stack_t[BVH_STACK];
     int sp = 0;
     stack[sp] = s->bvh_root; stack_t[sp] = te; sp++;
     while (sp > 0) {
@@ -977,7 +979,7 @@ int scene_occluded(const Scene *s, V3 o, V3 d, float tmax, int skip) {
                  fabsf(d.z) > 1e-20f ? 1.0f / d.z : 1e20f);
     float te = 0.0f;
     if (!slab_hit(&s->bvh[s->bvh_root], o, invd, tmax, &te)) return 0;
-    int stack[64], sp = 0;
+    int stack[BVH_STACK], sp = 0;
     stack[sp++] = s->bvh_root;
     while (sp > 0) {
         const BVHNode *n = &s->bvh[stack[--sp]];
@@ -998,16 +1000,6 @@ int scene_occluded(const Scene *s, V3 o, V3 d, float tmax, int skip) {
             } else if (hl) stack[sp++] = n->left;
             else if (hr)   stack[sp++] = n->right;
         }
-    }
-    return 0;
-}
-
-int scene_inside(const Scene *s, V3 p) {
-    if (!s) return 0;
-    for (int i = 0; i < s->nbld; i++) {
-        const Bld3 *b = &s->bld[i];
-        if (p.x >= b->x0 && p.x <= b->x1 && p.y >= b->y0 && p.y <= b->y1 &&
-            p.z >= 0.0f && p.z < b->h) return 1;
     }
     return 0;
 }

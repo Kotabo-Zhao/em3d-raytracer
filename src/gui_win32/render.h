@@ -34,7 +34,6 @@ void render_upload(const Scene *sc);
    数值越大越好 (如 SINR dB), 映射到冷色。调用方负责 vals 生命周期;
    每次调用都会强制重传纹理。 */
 void render_heat_src(const float *vals, int res, float lo, float hi, int invert);
-int  render_heat_active(void);
 
 /* 主绘制: 天空 / 地面 / 建筑 / 阴影 / 射线 / 热图 / 标记。
    rxmode: 0=路径 1=网格。viz/rx 可为 NULL。txs 为全部发射机 (ntx 个)。t 为秒(动画用)。 */
@@ -42,10 +41,6 @@ void render_frame_rect(int vx, int vy, int vw, int vh, const Camera *cam, const 
                        const Viz3 *viz, const Rx3 *rx, int rxmode,
                        const ViewOpts *opt, const V3 *txs, int ntx,
                        V3 ra, V3 rb, float t);
-void render_frame(int w, int h, const Camera *cam, const Scene *sc,
-                  const Viz3 *viz, const Rx3 *rx, int rxmode,
-                  const ViewOpts *opt, const V3 *txs, int ntx,
-                  V3 ra, V3 rb, float t);
 
 M4   render_viewproj(int w, int h, const Camera *cam);
 V3   render_campos(const Camera *cam);

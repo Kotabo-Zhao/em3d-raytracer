@@ -6,23 +6,15 @@
 #include "em3d/rt3.h"
 #include "em3d/scene.h"
 #include "em3d/platform.h"
+#include "em3d/gpu_pack.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <vector>
 
-struct GpuTri430 {
-    float ax, ay, az, mat;
-    float bx, by, bz, pad1;
-    float cx, cy, cz, pad2;
-};
-
-struct GpuBvhNode430 {
-    float bmin_x, bmin_y, bmin_z; int left;
-    float bmax_x, bmax_y, bmax_z; int right;
-    int   start, count, pad0, pad1;
-};
+/* 三角形与 BVH 节点的 std430 布局定义在 em3d/gpu_pack.h (Em3dGpuTri / Em3dGpuBvhNode),
+   打包逻辑在 src/core/gpu_pack.c, 由 tests/test_gpu_pack.c 在 CPU 上测试。 */
 
 struct GpuRxIn {
     float x, y, z, pad;
@@ -49,8 +41,14 @@ struct GpuComputeState {
 
 static GpuComputeState g_gpu;
 
+#define EM3D_STR2_(x) #x
+#define EM3D_STR_(x) EM3D_STR2_(x)
+/* 版本行与栈深由 C 侧注入, 保证 shader 与 EM3D_GPU_BVH_STACK / CPU 参考实现一致 */
+static const char *GPU_RT_COMPUTE_HDR =
+    "#version 430 core\n"
+    "#define EM3D_GPU_BVH_STACK " EM3D_STR_(EM3D_GPU_BVH_STACK) "\n";
+
 static const char *GPU_RT_COMPUTE_SRC = R"GLSL(
-#version 430 core
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 struct Tri {
@@ -78,6 +76,7 @@ layout(std430, binding = 4) readonly buffer BidxBuf { int bidx[]; };
 
 uniform int   u_ntri;
 uniform int   u_nbvh;
+uniform int   u_bvh_root;
 uniform int   u_nrx;
 uniform vec3  u_tx;
 uniform float u_freq_ghz;
@@ -115,7 +114,10 @@ bool aabb_hit(vec3 o, vec3 invd, float tmax, vec3 bmin, vec3 bmax) {
     return tf >= tn;
 }
 
-/* IEEE Access 2025 (WiPy-RT) 空间划分加速: GPU 扁平化 SAH-BVH O(log N) 遍历 */
+/* GPU 扁平化 SAH-BVH 遍历。CPU 侧逐行镜像: em3d_gpu_ref_count_occlusions (src/core/gpu_pack.c)。
+   叶节点三角形编号来自 bidx[] = scene.order[]; 栈深 EM3D_GPU_BVH_STACK >= BVH 深度上限 + 1,
+   万一溢出则置 g_overflow, 由 CPU 侧检测后回退到 CPU 追踪 (不再静默丢节点)。 */
+bool g_overflow = false;
 int count_occlusions(vec3 a, vec3 b) {
     vec3 dv = b - a;
     float len = length(dv);
@@ -136,9 +138,9 @@ int count_occlusions(vec3 a, vec3 b) {
         abs(dir.y) > 1e-8 ? 1.0 / dir.y : 1e8,
         abs(dir.z) > 1e-8 ? 1.0 / dir.z : 1e8
     );
-    int stk[32];
+    int stk[EM3D_GPU_BVH_STACK];
     int sp = 0;
-    stk[sp++] = 0;
+    stk[sp++] = u_bvh_root;
     while (sp > 0 && cnt < 4) {
         int ni = stk[--sp];
         BvhNode nd = bvh[ni];
@@ -152,8 +154,9 @@ int count_occlusions(vec3 a, vec3 b) {
                 }
             }
         } else {
-            if (nd.right >= 0 && sp < 32) stk[sp++] = nd.right;
-            if (nd.left  >= 0 && sp < 32) stk[sp++] = nd.left;
+            if (sp + 2 > EM3D_GPU_BVH_STACK) { g_overflow = true; break; }
+            if (nd.right >= 0) stk[sp++] = nd.right;
+            if (nd.left  >= 0) stk[sp++] = nd.left;
         }
     }
     return cnt;
@@ -204,7 +207,8 @@ void main() {
     rx_out[idx].pl   = pl_eff;
     rx_out[idx].prx  = prx;
     rx_out[idx].dist = d;
-    rx_out[idx].nray = float((occ == 0 ? 1 : 0) + (occ_g == 0 ? 1 : 0) + (occ > 0 ? 1 : 0));
+    rx_out[idx].nray = g_overflow ? -1.0
+                     : float((occ == 0 ? 1 : 0) + (occ_g == 0 ? 1 : 0) + (occ > 0 ? 1 : 0));
 }
 )GLSL";
 
@@ -222,7 +226,8 @@ static void gpu_compute_init() {
     }
 
     GLuint cs = glCreateShader(GL_COMPUTE_SHADER);
-    glShaderSource(cs, 1, &GPU_RT_COMPUTE_SRC, nullptr);
+    const char *srcs[2] = { GPU_RT_COMPUTE_HDR, GPU_RT_COMPUTE_SRC };
+    glShaderSource(cs, 2, srcs, nullptr);
     glCompileShader(cs);
     GLint ok = 0;
     glGetShaderiv(cs, GL_COMPILE_STATUS, &ok);
@@ -255,12 +260,8 @@ static bool gpu_run_rt3(const Scene *sc, const Rt3Cfg *cfg, Rx3 *rx) {
     double t0 = em3d_time_ms();
 
     int ntri = sc->ntri;
-    std::vector<GpuTri430> tris((size_t)(ntri > 0 ? ntri : 1));
-    for (int i = 0; i < ntri; i++) {
-        tris[i].ax = sc->tri[i].p[0]; tris[i].ay = sc->tri[i].p[1]; tris[i].az = sc->tri[i].p[2]; tris[i].mat = (float)sc->tri[i].mat;
-        tris[i].bx = sc->tri[i].p[3]; tris[i].by = sc->tri[i].p[4]; tris[i].bz = sc->tri[i].p[5]; tris[i].pad1 = 0.0f;
-        tris[i].cx = sc->tri[i].p[6]; tris[i].cy = sc->tri[i].p[7]; tris[i].cz = sc->tri[i].p[8]; tris[i].pad2 = 0.0f;
-    }
+    std::vector<Em3dGpuTri> tris((size_t)(ntri > 0 ? ntri : 1));
+    if (ntri > 0 && em3d_gpu_pack_tris(sc, tris.data(), ntri) != ntri) return false;
     std::vector<GpuRxIn> rxin((size_t)rx->n);
     for (int i = 0; i < rx->n; i++) {
         rxin[i].x = rx->pt[i].x; rxin[i].y = rx->pt[i].y; rxin[i].z = rx->pt[i].z; rxin[i].pad = 0.0f;
@@ -268,7 +269,7 @@ static bool gpu_run_rt3(const Scene *sc, const Rt3Cfg *cfg, Rx3 *rx) {
     std::vector<GpuRxOut> rxout((size_t)rx->n);
 
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, g_gpu.ssbo_tri);
-    glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)(tris.size() * sizeof(GpuTri430)), tris.data(), GL_DYNAMIC_DRAW);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)(tris.size() * sizeof(Em3dGpuTri)), tris.data(), GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, g_gpu.ssbo_tri);
 
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, g_gpu.ssbo_rx_in);
@@ -279,28 +280,26 @@ static bool gpu_run_rt3(const Scene *sc, const Rt3Cfg *cfg, Rx3 *rx) {
     glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)(rxout.size() * sizeof(GpuRxOut)), nullptr, GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, g_gpu.ssbo_rx_out);
 
-    int nbvh = (sc->bvh && sc->idx && sc->nbvh > 0) ? sc->nbvh : 0;
-    std::vector<GpuBvhNode430> bnodes((size_t)(nbvh > 0 ? nbvh : 1));
-    for (int i = 0; i < nbvh; i++) {
-        bnodes[i].bmin_x = sc->bvh[i].bmin[0]; bnodes[i].bmin_y = sc->bvh[i].bmin[1]; bnodes[i].bmin_z = sc->bvh[i].bmin[2];
-        bnodes[i].left   = sc->bvh[i].left;
-        bnodes[i].bmax_x = sc->bvh[i].bmax[0]; bnodes[i].bmax_y = sc->bvh[i].bmax[1]; bnodes[i].bmax_z = sc->bvh[i].bmax[2];
-        bnodes[i].right  = sc->bvh[i].right;
-        bnodes[i].start  = sc->bvh[i].start;   bnodes[i].count = sc->bvh[i].count;
-        bnodes[i].pad0   = 0;                  bnodes[i].pad1  = 0;
-    }
+    /* 叶节点索引必须是 sc->order[] (BVH 叶节点 start/count 指向它)。
+       旧实现上传的是渲染网格 sc->idx[] (恒等顶点索引), BVH 重排后 shader 会测错三角形。 */
+    int nbvh_cap = sc->nbvh > 0 ? sc->nbvh : 1;
+    std::vector<Em3dGpuBvhNode> bnodes((size_t)nbvh_cap);
+    std::vector<int> bidx((size_t)(ntri > 0 ? ntri : 1), 0);
+    int bvh_root = 0;
+    int nbvh = em3d_gpu_pack_bvh(sc, bnodes.data(), nbvh_cap, bidx.data(), (int)bidx.size(), &bvh_root);
+    if (nbvh < 0) return false;   /* 深度超出 GPU 栈或数据异常: 回退 CPU 追踪 */
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, g_gpu.ssbo_bvh);
-    glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)(bnodes.size() * sizeof(GpuBvhNode430)), bnodes.data(), GL_DYNAMIC_DRAW);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)(bnodes.size() * sizeof(Em3dGpuBvhNode)), bnodes.data(), GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, g_gpu.ssbo_bvh);
 
-    unsigned int dummy_idx = 0;
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, g_gpu.ssbo_bidx);
-    glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)((nbvh > 0 ? ntri : 1) * sizeof(int)), (nbvh > 0 ? sc->idx : &dummy_idx), GL_DYNAMIC_DRAW);
+    glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)(bidx.size() * sizeof(int)), bidx.data(), GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, g_gpu.ssbo_bidx);
 
     glUseProgram(g_gpu.prog_rt);
     glUniform1i(glGetUniformLocation(g_gpu.prog_rt, "u_ntri"), ntri);
     glUniform1i(glGetUniformLocation(g_gpu.prog_rt, "u_nbvh"), nbvh);
+    glUniform1i(glGetUniformLocation(g_gpu.prog_rt, "u_bvh_root"), bvh_root);
     glUniform1i(glGetUniformLocation(g_gpu.prog_rt, "u_nrx"), rx->n);
     glUniform3f(glGetUniformLocation(g_gpu.prog_rt, "u_tx"), cfg->tx.x, cfg->tx.y, cfg->tx.z);
     glUniform1f(glGetUniformLocation(g_gpu.prog_rt, "u_freq_ghz"), cfg->freq_ghz);
@@ -318,6 +317,9 @@ static bool gpu_run_rt3(const Scene *sc, const Rt3Cfg *cfg, Rx3 *rx) {
     glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, (GLsizeiptr)(rxout.size() * sizeof(GpuRxOut)), rxout.data());
     glUseProgram(0);
 
+    /* shader 遍历栈溢出 (理论上不会发生) 时整体回退 CPU, 不使用不完整结果 */
+    for (int i = 0; i < rx->n; i++)
+        if (rxout[i].nray < 0.0f) return false;
     for (int i = 0; i < rx->n; i++) {
         rx->pl[i]   = rxout[i].pl;
         rx->prx[i]  = rxout[i].prx;

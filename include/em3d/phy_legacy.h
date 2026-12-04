@@ -1,4 +1,4 @@
-/* phy_legacy.h — 未编码 BER 理论/蒙特卡洛与多径 OFDM 教学基线 (修复天线增益与子载波功率分摊) */
+/* phy_legacy.h — 未编码 AWGN BER 理论与多径 OFDM 教学基线 (修复天线增益与子载波功率分摊) */
 #ifndef EM3D_PHY_LEGACY_H
 #define EM3D_PHY_LEGACY_H
 
@@ -17,21 +17,7 @@ typedef enum {
     MOD_COUNT
 } Modulation;
 
-float       phy_bits_per_sym(int mod);
-int         phy_mod_order(int mod);
-const char *phy_mod_name(int mod);
-float       phy_qfunc(float x);
 float       phy_ber_awgn(int mod, float ebn0_db);
-float       phy_ber_rayleigh(int mod, float ebn0_db);
-
-typedef struct {
-    int      mod;
-    int      nbits;
-    unsigned seed;
-    int      fading; /* 0 = AWGN, 1 = Rayleigh */
-} PhyMcCfg;
-
-float phy_ber_mc(const PhyMcCfg *cfg, float ebn0_db);
 
 typedef struct {
     int   nsc;

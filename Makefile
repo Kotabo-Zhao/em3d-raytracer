@@ -1,6 +1,11 @@
 CC      ?= gcc
 CFLAGS  := -O3 -funroll-loops -fno-math-errno -fno-trapping-math -std=c11 -Wall -Wextra -Wno-unused-parameter -Iinclude -Isrc/core
 LDFLAGS := -lm
+# 供 sanitizer 等变体构建追加编译/链接选项 (见 tsan / asan 目标)
+EXTRA_CFLAGS  ?=
+EXTRA_LDFLAGS ?=
+CFLAGS  += $(EXTRA_CFLAGS)
+LDFLAGS += $(EXTRA_LDFLAGS)
 
 UNAME_S := $(shell uname -s 2>/dev/null || echo Windows)
 ifneq ($(UNAME_S),Windows)
@@ -14,7 +19,7 @@ CORE_SRCS := \
     src/core/platform.c src/core/scene.c src/core/curved.c src/core/rt3.c \
     src/core/channel.c src/core/models.c src/core/interf.c src/core/phy_legacy.c \
     src/core/rawce.c src/core/ne_engine.c src/core/mimo_rx.c src/core/pdcch_rx.c \
-    src/core/nrldpc.c src/core/nr_tx.c src/core/nr_ce.c src/core/nr_csi.c src/core/lte_turbo.c src/core/nr_phy.c src/core/nr_ic_audit.c
+    src/core/gpu_pack.c src/core/nrldpc.c src/core/nr_tx.c src/core/nr_ce.c src/core/nr_csi.c src/core/lte_turbo.c src/core/nr_phy.c src/core/nr_ic_audit.c
 
 GL_C_SRCS := src/gui_win32/glcore.c src/gui_win32/gfx.c src/gui_win32/render.c
 IMGUI_SRCS := \
@@ -27,7 +32,8 @@ IMGUI_SRCS := \
 CORE_OBJS := $(patsubst src/core/%.c,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 CORE_LIB  := $(BUILD_DIR)/libem3d_core.a
 CLI_BIN   := $(BUILD_DIR)/em3d_cli
-TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage
+BENCH_BIN := $(BUILD_DIR)/em3d_bench
+TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety $(BUILD_DIR)/test_gpu_pack $(BUILD_DIR)/test_bvh_brute
 
 WINCC     ?= x86_64-w64-mingw32-gcc
 WINCXX    ?= x86_64-w64-mingw32-g++
@@ -39,7 +45,7 @@ WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopen
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
 
-.PHONY: all test win64 clean
+.PHONY: all test win64 clean tsan asan glsl-check bench bench-quick
 
 all: $(CORE_LIB) $(CLI_BIN)
 
@@ -57,6 +63,15 @@ $(CLI_BIN): src/cli/main.c $(CORE_LIB)
 
 $(BUILD_DIR)/test_%: tests/test_%.c $(CORE_LIB)
 	$(CC) $(CFLAGS) $< $(CORE_LIB) -o $@ $(LDFLAGS)
+
+$(BENCH_BIN): bench/em3d_bench.c $(CORE_LIB)
+	$(CC) $(CFLAGS) bench/em3d_bench.c $(CORE_LIB) -o $@ $(LDFLAGS)
+
+# 固定种子基准: 输出耗时与结果校验和 (校验和在重复/线程数之间不一致时退出码 2)
+bench: $(BENCH_BIN)
+	./$(BENCH_BIN) --csv $(BUILD_DIR)/bench.csv
+bench-quick: $(BENCH_BIN)
+	./$(BENCH_BIN) --quick --csv $(BUILD_DIR)/bench_quick.csv
 
 test: $(TEST_BINS)
 	@set -e; \
@@ -77,6 +92,19 @@ $(BUILD_DIR)/winobj/%.o: %.cpp $(HDRS) $(GUI_HDRS)
 win64: $(WIN_C_OBJS) $(WIN_CXX_OBJS)
 	$(WINCXX) -O3 $(WIN_C_OBJS) $(WIN_CXX_OBJS) -o $(BUILD_DIR)/em3d_studio.exe $(WIN_LIBS)
 	@echo "[OK] Built $(BUILD_DIR)/em3d_studio.exe"
+
+# ---- Sanitizer 变体 (Linux / macOS, GCC 或 Clang) ----
+# ThreadSanitizer: 发现数据竞争时测试进程以退出码 66 结束, make test 随之失败
+tsan:
+	$(MAKE) BUILD_DIR=build/tsan EXTRA_CFLAGS="-O1 -g -fsanitize=thread" EXTRA_LDFLAGS="-fsanitize=thread" test
+# AddressSanitizer + UndefinedBehaviorSanitizer
+asan:
+	$(MAKE) BUILD_DIR=build/asan EXTRA_CFLAGS="-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined" EXTRA_LDFLAGS="-fsanitize=address,undefined" test
+
+# GPU compute shader 离线编译检查 (需要 glslangValidator, Debian/Ubuntu: glslang-tools)
+glsl-check:
+	python3 tools/extract_gpu_shader.py $(BUILD_DIR)/em3d_rt.comp
+	glslangValidator -S comp $(BUILD_DIR)/em3d_rt.comp
 
 clean:
 	rm -rf $(BUILD_DIR)

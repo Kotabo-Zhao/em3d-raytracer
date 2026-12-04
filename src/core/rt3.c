@@ -1,8 +1,8 @@
 /* 3D 电磁波射线追踪引擎。世界坐标 Z 轴向上, 地面 z=0。
-   物理模型与已验证的 2D 引擎 (src/engine.c) 一致: Fresnel 反射、Fabry-Perot
-   介质板透射、线性权重射线管接收、1/L^2 球面扩展。
+   物理模型: Fresnel 反射、Fabry-Perot 介质板透射、线性权重射线管接收、
+   1/L^2 球面扩展。
 
-   3D 特有的两处处理 (2D 中均退化为恒等):
+   3D 特有的两处处理 (在 2D 情形下均退化为恒等):
    1) 管半径乘 TUBE_K=sqrt(3), 使线性权重核在球面格点上均值为 1 且无覆盖空洞;
    2) 每个接收点记录自由空间权重和 W0 并归一, 消除 Fibonacci 格点离散涨落。
    两者共同保证自由空间下 PL 与 Friis 公式逐点吻合。 */
@@ -116,9 +116,6 @@ static int pick_threads(void) {
     if (n > RT3_TMAX) n = RT3_TMAX;
     return n;
 }
-
-/* 实际生效线程数, 供测试查询 (不在 rt3.h 中导出) */
-int rt3_get_threads(void) { return pick_threads(); }
 
 /* chunk 划分只依赖输入规模, 与线程数无关。每 chunk 内部按 k 递增顺序累加,
    chunk 之间按索引递增左折叠 => 任意线程数下浮点加法顺序完全一致。 */

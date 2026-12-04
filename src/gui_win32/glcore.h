@@ -86,21 +86,6 @@ typedef unsigned int   GLbitfield;
 #define GL_SCISSOR_TEST 0x0C11
 #define GL_UNPACK_ALIGNMENT 0x0CF5
 
-#define WGL_DRAW_TO_WINDOW_ARB   0x2001
-#define WGL_SUPPORT_OPENGL_ARB   0x2010
-#define WGL_DOUBLE_BUFFER_ARB    0x2011
-#define WGL_PIXEL_TYPE_ARB       0x2013
-#define WGL_TYPE_RGBA_ARB        0x202B
-#define WGL_COLOR_BITS_ARB       0x2014
-#define WGL_DEPTH_BITS_ARB       0x2022
-#define WGL_STENCIL_BITS_ARB     0x2023
-#define WGL_SAMPLE_BUFFERS_ARB   0x2041
-#define WGL_SAMPLES_ARB          0x2042
-#define WGL_CONTEXT_MAJOR_VERSION_ARB 0x2091
-#define WGL_CONTEXT_MINOR_VERSION_ARB 0x2092
-#define WGL_CONTEXT_PROFILE_MASK_ARB  0x9126
-#define WGL_CONTEXT_CORE_PROFILE_BIT_ARB 0x00000001
-
 /* ---- 函数指针 ---- */
 #define GLFN(ret, name, args) extern ret (WINAPI *name) args
 GLFN(const unsigned char*, glGetString, (GLenum));
@@ -172,15 +157,7 @@ GLFN(void, glBindBufferBase, (GLenum, GLuint, GLuint));
 GLFN(void, glGetBufferSubData, (GLenum, GLintptr, GLsizeiptr, void*));
 #undef GLFN
 
-typedef HGLRC (WINAPI *PF_wglCreateContextAttribsARB)(HDC, HGLRC, const int*);
-typedef BOOL  (WINAPI *PF_wglSwapIntervalEXT)(int);
-typedef BOOL  (WINAPI *PF_wglChoosePixelFormatARB)(HDC, const int*, const float*, UINT, int*, UINT*);
-extern PF_wglCreateContextAttribsARB p_wglCreateContextAttribsARB;
-extern PF_wglSwapIntervalEXT       p_wglSwapIntervalEXT;
-extern PF_wglChoosePixelFormatARB  p_wglChoosePixelFormatARB;
-
 int  gl_load(void);          /* 返回 0 成功 */
 int  gl_has_compute(void);   /* 返回 1 表示支持 OpenGL 4.3 Compute Shader */
-void gl_load_wgl(HDC dc);
 
 #endif

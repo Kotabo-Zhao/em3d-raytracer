@@ -1,5 +1,6 @@
 /* nr_tx.c — 3GPP TS 38.211/38.212 发端编码、CRC、Gray-QAM 调制/解调、速率匹配与 FFT 模块 */
 #include "nr_phy_internal.h"
+#include "em3d/platform.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,17 +41,21 @@ static const int TBS_TABLE[93] = {
 
 
 /* ==================== 高速 Radix-2 Cooley-Tukey FFT 与 LDPC 图缓存 ==================== */
-void nr_fft128_radix2(double *re, double *im, int inverse) {
-    static int tw_init = 0;
-    static double tw_c[64], tw_s[64];
-    if (!tw_init) {
-        for (int k = 0; k < 64; k++) {
-            double ang = -2.0 * 3.141592653589793 * (double)k / 128.0;
-            tw_c[k] = cos(ang);
-            tw_s[k] = sin(ang);
-        }
-        tw_init = 1;
+/* 旋转因子表: 由 em3d_once 保证只初始化一次且对所有线程可见
+   (旧实现为函数内 static + 普通 int 标志, 多线程首次调用时存在数据竞争, TSan 可复现)。 */
+static double g_fft128_tw_c[64], g_fft128_tw_s[64];
+static em3d_once_t g_fft128_tw_once = EM3D_ONCE_INIT;
+static void fft128_tw_init(void) {
+    for (int k = 0; k < 64; k++) {
+        double ang = -2.0 * 3.141592653589793 * (double)k / 128.0;
+        g_fft128_tw_c[k] = cos(ang);
+        g_fft128_tw_s[k] = sin(ang);
     }
+}
+
+void nr_fft128_radix2(double *re, double *im, int inverse) {
+    em3d_once(&g_fft128_tw_once, fft128_tw_init);
+    const double *tw_c = g_fft128_tw_c, *tw_s = g_fft128_tw_s;
     /* 位反转重排 */
     for (int i = 1, j = 0; i < 128; i++) {
         int bit = 64;

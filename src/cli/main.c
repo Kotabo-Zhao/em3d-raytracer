@@ -14,10 +14,21 @@
 #include "em3d/mimo_rx.h"
 #include "em3d/pdcch_rx.h"
 #include "em3d/nr_phy.h"
+#include "em3d/json.h"
+#include "em3d/platform.h"
+#include <stdint.h>
+#include <errno.h>
+#if defined(_WIN32)
+#include <direct.h>
+#define em3d_mkdir(p) _mkdir(p)
+#else
+#include <sys/stat.h>
+#define em3d_mkdir(p) mkdir((p), 0755)
+#endif
 
 static void usage(void) {
     printf(
-        "em3d_cli — 3D 电磁射线追踪 + 融合基带 5G NR 物理层算法实验平台\n"
+        "em3d_cli — 3D 电磁射线追踪 + 融合基带 5G NR 物理层算法实验平台 (git %s)\n"
         "用法:\n"
         "  em3d_cli probe [--scene city|indoor|curved|tdl_a|tdl_c] [--freq 3.5] [--rx x,y,z] [--out file.csv]\n"
         "  em3d_cli nr-sweep [--chan awgn|two_ray|tdl_a|tdl_c|city] [--mcs 14] [--prb 12]\n"
@@ -25,48 +36,257 @@ static void usage(void) {
         "                    [--eq zf|mmse|rml] [--nrx 1|2] [--nlay 1|2] [--mrc 0|1]\n"
         "                    [--harq none|cc|ir] [--retx 1..4] [--qbits 0|4|6|8]\n"
         "                    [--inr -100|10] [--snr start:step:end] [--ntb 40] [--out file.csv]\n"
+        "                    [--min-err N --max-tb M]   停止规则: 每点至少 ntb 个 TB, 之后错误数 >= N 或 TB 数 >= M 即停\n"
+        "                    [--dump DIR]               每个 SNR 点把第 0 个 TB 的 CE/均衡/LLR 探针写成 DIR/snr_<x>/*.npy\n"
         "  em3d_cli ce-compare [--ntb 30] [--out file.csv]\n"
         "  em3d_cli ne-color-demo [--ntb 30] [--out file.csv]\n"
         "  em3d_cli harq-compare [--ntb 40] [--out file.csv]\n"
         "  em3d_cli ldpc-quant [--ntb 40] [--out file.csv]\n"
         "  em3d_cli mimo-compare [--ntb 30] [--out file.csv]\n"
         "  em3d_cli pdcch-demo\n"
-    );
+        "  em3d_cli config-schema                       列出 NrCfg 全部字段与默认值 (JSON)\n"
+        "通用选项 (所有命令):\n"
+        "  --config run.json      从配置文件读取命令参数 (\"run\") 与 NrCfg 字段 (\"nr\"); 之后的命令行选项覆盖文件\n"
+        "  --set key=value        覆盖任意 NrCfg 字段, 如 --set ldpc_max_iter=8 --set ce_mode=dft\n"
+        "  --seed N               随机种子 (同 --set seed=N)\n"
+        "  --out -                输出到 stdout (覆盖配置文件里的 out)\n"
+        "  --save-config out.json 写出最终生效的完整配置; 之后 em3d_cli --config out.json 可逐字节复现本次输出\n"
+        "每份 CSV 第一行是 '# em3d git=... command=... cfg_hash=... seed=... config={...}' 元数据。\n",
+        em3d_git_hash());
 }
 
-static int parse_ce(const char *s) {
-    if (!strcmp(s, "ideal")) return NR_CE_IDEAL;
-    if (!strcmp(s, "ls"))    return NR_CE_LS_LINEAR;
-    if (!strcmp(s, "dft"))   return NR_CE_DFT;
-    return NR_CE_LMMSE;
+/* ---------------- 运行配置: 命令参数 (run) + NrCfg (nr) ----------------
+ * 一个配置文件 = {"em3d_config": 1, "command": "...", "run": {...}, "nr": {...}}
+ * "run" 的字段由下表描述; "nr" 的字段由 nr_cfg.c 的字段表描述。
+ * 结果只取决于 command + run(除 out/dump) + nr, cfg_hash 就是对这三者规范化文本的 FNV-1a 64。 */
+typedef struct {
+    char     command[32];
+    char     chan[32];        /* probe: 场景名; 其他命令: 信道名 */
+    double   freq_ghz;
+    double   rx[3];
+    int      chan_seed;       /* TDL 预设信道的随机种子 */
+    int      scene_seed;      /* 射线追踪场景生成种子 */
+    double   snr[3];          /* start, step, end */
+    int      ntb;
+    int      min_err;         /* 0 = 关闭停止规则 */
+    int      max_tb;
+    char     out[512];
+    char     dump[512];
+} RunCfg;
+
+typedef struct { const char *name; char kind; size_t off; size_t cap; int hashed; } RunField; /* kind: s/d/i/3(double[3]) */
+#define RS(n, h) { #n, 's', offsetof(RunCfg, n), sizeof(((RunCfg *)0)->n), h }
+#define RD_(n)   { #n, 'd', offsetof(RunCfg, n), 0, 1 }
+#define RI_(n)   { #n, 'i', offsetof(RunCfg, n), 0, 1 }
+#define R3(n)    { #n, '3', offsetof(RunCfg, n), 0, 1 }
+static const RunField k_run_fields[] = {
+    RS(chan, 1), RD_(freq_ghz), R3(rx), RI_(chan_seed), RI_(scene_seed),
+    R3(snr), RI_(ntb), RI_(min_err), RI_(max_tb), RS(out, 0), RS(dump, 0),
+};
+#define N_RUN_FIELDS ((int)(sizeof(k_run_fields) / sizeof(k_run_fields[0])))
+
+static RunCfg g_run;
+static NrCfg  g_nr;
+
+static void run_defaults(const char *cmd) {
+    memset(&g_run, 0, sizeof(g_run));
+    snprintf(g_run.command, sizeof(g_run.command), "%s", cmd);
+    snprintf(g_run.chan, sizeof(g_run.chan), "%s", !strcmp(cmd, "probe") ? "city" : "tdl_c");
+    g_run.freq_ghz = 3.5;
+    g_run.rx[0] = 115.0; g_run.rx[1] = 95.0; g_run.rx[2] = 1.5;
+    g_run.chan_seed = 42;
+    g_run.scene_seed = 1001;
+    g_run.snr[0] = 0.0; g_run.snr[1] = 2.0; g_run.snr[2] = 14.0;
+    g_run.ntb = !strcmp(cmd, "harq-compare") || !strcmp(cmd, "ldpc-quant") ? 40 : 30;
+    nr_default_cfg(&g_nr);
 }
-static int parse_ne(const char *s) {
-    if (!strcmp(s, "ideal")) return NR_NE_IDEAL;
-    if (!strcmp(s, "diff"))  return NR_NE_DMRS_DIFF;
-    return NR_NE_NR_BB;
+
+static int run_from_json(const Em3dJsonNode *obj, char *err, size_t cap) {
+    if (obj->type != EM3D_JSON_OBJECT) { snprintf(err, cap, "\"run\" must be an object"); return -1; }
+    for (const Em3dJsonNode *c = obj->child; c; c = c->next) {
+        const RunField *f = NULL;
+        for (int i = 0; i < N_RUN_FIELDS; i++) if (!strcmp(k_run_fields[i].name, c->key)) f = &k_run_fields[i];
+        if (!f) { snprintf(err, cap, "%d:%d: unknown run field \"%s\"", c->line, c->col, c->key); return -1; }
+        char *base = (char *)&g_run + f->off;
+        if (f->kind == 's') {
+            if (c->type == EM3D_JSON_NULL) { base[0] = 0; continue; }
+            if (c->type != EM3D_JSON_STRING || strlen(c->str) >= f->cap) { snprintf(err, cap, "%d:%d: run.%s: expected a string", c->line, c->col, f->name); return -1; }
+            memcpy(base, c->str, strlen(c->str) + 1);
+        } else if (f->kind == 'd') {
+            if (c->type != EM3D_JSON_NUMBER) { snprintf(err, cap, "%d:%d: run.%s: expected a number", c->line, c->col, f->name); return -1; }
+            memcpy(base, &c->num, sizeof(double));
+        } else if (f->kind == 'i') {
+            if (c->type != EM3D_JSON_NUMBER || !c->is_int || c->ival < -2147483647LL || c->ival > 2147483647LL) { snprintf(err, cap, "%d:%d: run.%s: expected an integer", c->line, c->col, f->name); return -1; }
+            int v = (int)c->ival; memcpy(base, &v, sizeof(int));
+        } else {
+            if (c->type != EM3D_JSON_ARRAY || c->n_child != 3) { snprintf(err, cap, "%d:%d: run.%s: expected an array of 3 numbers", c->line, c->col, f->name); return -1; }
+            double v[3]; int k = 0;
+            for (const Em3dJsonNode *e = c->child; e; e = e->next) {
+                if (e->type != EM3D_JSON_NUMBER) { snprintf(err, cap, "%d:%d: run.%s: expected numbers", e->line, e->col, f->name); return -1; }
+                v[k++] = e->num;
+            }
+            memcpy(base, v, sizeof(v));
+        }
+    }
+    return 0;
 }
-static int parse_eq(const char *s) {
-    if (!strcmp(s, "zf"))  return MIMO_ALG_ZF;
-    if (!strcmp(s, "rml")) return MIMO_ALG_RML;
-    return MIMO_ALG_MMSE;
+
+static int load_config(const char *path, const char *cmd) {
+    char err[256];
+    Em3dJson *doc = em3d_json_parse_file(path, err, sizeof(err));
+    if (!doc) { fprintf(stderr, "em3d_cli: %s: %s\n", path, err); return -1; }
+    const Em3dJsonNode *root = em3d_json_root(doc);
+    int rc = 0;
+    if (root->type != EM3D_JSON_OBJECT) { snprintf(err, sizeof(err), "top level must be an object"); rc = -1; }
+    for (const Em3dJsonNode *c = rc ? NULL : root->child; c && !rc; c = c->next) {
+        if (!strcmp(c->key, "em3d_config")) {
+            if (c->type != EM3D_JSON_NUMBER || c->num != 1.0) { snprintf(err, sizeof(err), "unsupported em3d_config version (expected 1)"); rc = -1; }
+        } else if (!strcmp(c->key, "command")) {
+            if (c->type != EM3D_JSON_STRING || strcmp(c->str, cmd)) {
+                snprintf(err, sizeof(err), "config is for command \"%s\", not \"%s\"", c->type == EM3D_JSON_STRING ? c->str : "?", cmd); rc = -1;
+            }
+        } else if (!strcmp(c->key, "run")) {
+            rc = run_from_json(c, err, sizeof(err));
+        } else if (!strcmp(c->key, "nr")) {
+            rc = nr_cfg_from_json(&g_nr, c, err, sizeof(err));
+        } else if (!strcmp(c->key, "meta")) {
+            /* 输出时写入的信息字段 (git 等), 读入时忽略 */
+        } else {
+            snprintf(err, sizeof(err), "%d:%d: unknown top-level key \"%s\"", c->line, c->col, c->key); rc = -1;
+        }
+    }
+    if (rc) fprintf(stderr, "em3d_cli: %s: %s\n", path, err);
+    em3d_json_free(doc);
+    return rc;
 }
-static int parse_harq(const char *s) {
-    if (!strcmp(s, "cc")) return NR_HARQ_CC;
-    if (!strcmp(s, "ir")) return NR_HARQ_IR;
-    return NR_HARQ_NONE;
+
+/* 规范化输出完整配置。include_paths=0 时省略 out/dump (用于哈希) */
+static size_t config_to_json(char *buf, size_t cap, int include_paths, int pretty) {
+    size_t n = 0;
+#define AP(...) do { int k_ = snprintf(buf + (n < cap ? n : cap), n < cap ? cap - n : 0, __VA_ARGS__); if (k_ > 0) n += (size_t)k_; } while (0)
+    const char *nl = pretty ? "\n" : "", *i1 = pretty ? "  " : "", *i2 = pretty ? "    " : "", *sp = pretty ? " " : "";
+    AP("{%s%s\"em3d_config\":%s1,%s%s\"command\":%s\"%s\",%s%s\"run\":%s{%s", nl, i1, sp, nl, i1, sp, g_run.command, nl, i1, sp, nl);
+    int first = 1;
+    for (int i = 0; i < N_RUN_FIELDS; i++) {
+        const RunField *f = &k_run_fields[i];
+        if (!f->hashed && !include_paths) continue;
+        const char *base = (const char *)&g_run + f->off;
+        AP("%s%s%s\"%s\":%s", first ? "" : ",", first ? "" : nl, i2, f->name, sp);
+        first = 0;
+        char t[3][64];
+        if (f->kind == 's') {
+            AP("\"");
+            for (const char *q = base; *q; q++) {
+                if (*q == '"' || *q == '\\') AP("\\%c", *q);
+                else if ((unsigned char)*q < 0x20) AP("\\u%04x", (unsigned)(unsigned char)*q);
+                else AP("%c", *q);
+            }
+            AP("\"");
+        } else if (f->kind == 'd') { double v; memcpy(&v, base, sizeof(v)); em3d_fmt_double(t[0], sizeof(t[0]), v); AP("%s", t[0]); }
+        else if (f->kind == 'i') { int v; memcpy(&v, base, sizeof(v)); AP("%d", v); }
+        else {
+            double v[3]; memcpy(v, base, sizeof(v));
+            for (int k = 0; k < 3; k++) em3d_fmt_double(t[k], sizeof(t[k]), v[k]);
+            AP("[%s,%s%s,%s%s]", t[0], sp, t[1], sp, t[2]);
+        }
+    }
+    AP("%s%s},%s%s\"nr\":%s", nl, i1, nl, i1, sp);
+    size_t m = nr_cfg_to_json(&g_nr, buf + (n < cap ? n : cap), n < cap ? cap - n : 0, pretty ? "    " : NULL);
+    n += m;
+    if (pretty && n < cap) {
+        /* nr 对象的右括号缩进到二级 */
+        if (n >= 1 && buf[n - 1] == '}') { buf[n - 1] = 0; n--; AP("  }"); }
+    }
+    AP("%s}%s", nl, pretty ? "\n" : "");
+#undef AP
+    return n;
+}
+
+static char g_cfg_compact[16384];
+static uint64_t g_cfg_hash;
+
+/* 解析通用选项 (--config 必须先于其他选项生效, 所以单独扫描一遍) */
+static int common_pre(int argc, char **argv, const char *cmd) {
+    run_defaults(cmd);
+    for (int i = 2; i < argc; i++)
+        if (!strcmp(argv[i], "--config") && i + 1 < argc)
+            if (load_config(argv[++i], cmd)) return -1;
+    return 0;
+}
+
+/* 每个命令都识别的选项; 已消费返回 1, 错误返回 -1 */
+static int common_opt(int argc, char **argv, int *i) {
+    const char *a = argv[*i];
+    if (!strcmp(a, "--config") && *i + 1 < argc) { (*i)++; return 1; }
+    if (!strcmp(a, "--save-config") && *i + 1 < argc) { (*i)++; return 1; }
+    if (!strcmp(a, "--seed") && *i + 1 < argc) {
+        if (nr_cfg_set_str(&g_nr, "seed", argv[++(*i)])) { fprintf(stderr, "em3d_cli: bad --seed\n"); return -1; }
+        return 1;
+    }
+    if (!strcmp(a, "--set") && *i + 1 < argc) {
+        char kv[256]; snprintf(kv, sizeof(kv), "%s", argv[++(*i)]);
+        char *eq = strchr(kv, '=');
+        if (!eq) { fprintf(stderr, "em3d_cli: --set expects key=value\n"); return -1; }
+        *eq = 0;
+        if (nr_cfg_set_str(&g_nr, kv, eq + 1)) { fprintf(stderr, "em3d_cli: --set %s=%s: unknown field or bad value\n", kv, eq + 1); return -1; }
+        return 1;
+    }
+    if (!strcmp(a, "--out") && *i + 1 < argc) { snprintf(g_run.out, sizeof(g_run.out), "%s", argv[++(*i)]); return 1; }
+    if (!strcmp(a, "--ntb") && *i + 1 < argc) { g_run.ntb = atoi(argv[++(*i)]); return 1; }
+    return 0;
+}
+
+/* 选项解析完毕后: 写 --save-config, 计算配置哈希 */
+static int common_post(int argc, char **argv) {
+    char *tmp = (char *)malloc(32768);
+    if (!tmp) return -1;
+    size_t n = config_to_json(tmp, 32768, 0, 0);
+    g_cfg_hash = em3d_hash64(tmp, n < 32768 ? n : 32767);
+    config_to_json(g_cfg_compact, sizeof(g_cfg_compact), 0, 0);   /* 元数据里不写 out/dump 路径 */
+    for (int i = 2; i < argc; i++) {
+        if (!strcmp(argv[i], "--save-config") && i + 1 < argc) {
+            FILE *f = fopen(argv[i + 1], "w");
+            if (!f) { fprintf(stderr, "em3d_cli: cannot write %s\n", argv[i + 1]); free(tmp); return -1; }
+            config_to_json(tmp, 32768, 1, 1);
+            fputs(tmp, f);
+            fclose(f);
+        }
+    }
+    free(tmp);
+    return 0;
+}
+
+static void write_meta(FILE *fp) {
+    fprintf(fp, "# em3d git=%s command=%s cfg_hash=%016llx seed=%llu config=%s\n",
+            em3d_git_hash(), g_run.command, (unsigned long long)g_cfg_hash,
+            (unsigned long long)g_nr.seed, g_cfg_compact);
+}
+
+static FILE *open_out(void) {
+    FILE *fp = (g_run.out[0] && strcmp(g_run.out, "-")) ? fopen(g_run.out, "w") : stdout;
+    if (!fp) fprintf(stderr, "em3d_cli: cannot write %s\n", g_run.out);
+    else write_meta(fp);
+    return fp;
+}
+static void close_out(FILE *fp) { if (fp && fp != stdout) fclose(fp); }
+
+static int bad_option(const char *a) {
+    fprintf(stderr, "em3d_cli: unknown or incomplete option '%s' (run em3d_cli without arguments for help)\n", a);
+    return 2;
 }
 
 static void build_channel(const char *chan_name, double freq_ghz, V3 rx_pos, PathList *pl) {
+    int cs = g_run.chan_seed;
     if (!strcmp(chan_name, "awgn")) { chan_make_preset(CHAN_PRESET_AWGN, freq_ghz, 1, pl); return; }
     if (!strcmp(chan_name, "two_ray")) { chan_make_preset(CHAN_PRESET_TWO_RAY, freq_ghz, 1, pl); return; }
-    if (!strcmp(chan_name, "tdl_a")) { chan_make_preset(CHAN_PRESET_TDL_A_100NS, freq_ghz, 42, pl); return; }
-    if (!strcmp(chan_name, "tdl_c")) { chan_make_preset(CHAN_PRESET_TDL_C_300NS, freq_ghz, 42, pl); return; }
+    if (!strcmp(chan_name, "tdl_a")) { chan_make_preset(CHAN_PRESET_TDL_A_100NS, freq_ghz, cs, pl); return; }
+    if (!strcmp(chan_name, "tdl_c")) { chan_make_preset(CHAN_PRESET_TDL_C_300NS, freq_ghz, cs, pl); return; }
     Scene sc;
     scene_init(&sc, 200.0f);
     SceneMode mode = SC_CITY;
     if (!strcmp(chan_name, "indoor")) mode = SC_INDOOR;
     else if (!strcmp(chan_name, "curved")) mode = SC_CURVED;
-    scene_generate(&sc, mode, 1001, 0.45f);
+    scene_generate(&sc, mode, (uint32_t)g_run.scene_seed, 0.45f);
     Rt3Cfg rcfg;
     memset(&rcfg, 0, sizeof(rcfg));
     rcfg.tx = v3(40.0f, 40.0f, 22.0f);
@@ -79,24 +299,37 @@ static void build_channel(const char *chan_name, double freq_ghz, V3 rx_pos, Pat
     scene_free(&sc);
 }
 
+static int known_chan(const char *c) {
+    static const char *const k[] = { "awgn", "two_ray", "tdl_a", "tdl_c", "city", "indoor", "curved" };
+    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) if (!strcmp(c, k[i])) return 1;
+    return 0;
+}
+
+static V3 run_rx(void) { return v3((float)g_run.rx[0], (float)g_run.rx[1], (float)g_run.rx[2]); }
+
 static int cmd_probe(int argc, char **argv) {
-    const char *scene_name = "city", *out_path = NULL;
-    double freq = 3.5;
-    V3 rx = v3(115.0f, 95.0f, 1.5f);
+    if (common_pre(argc, argv, "probe")) return 2;
     for (int i = 2; i < argc; i++) {
-        if (!strcmp(argv[i], "--scene") && i + 1 < argc) scene_name = argv[++i];
-        else if (!strcmp(argv[i], "--freq") && i + 1 < argc) freq = atof(argv[++i]);
-        else if (!strcmp(argv[i], "--out") && i + 1 < argc) out_path = argv[++i];
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (c) continue;
+        if (!strcmp(argv[i], "--scene") && i + 1 < argc) snprintf(g_run.chan, sizeof(g_run.chan), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--freq") && i + 1 < argc) g_run.freq_ghz = atof(argv[++i]);
         else if (!strcmp(argv[i], "--rx") && i + 1 < argc) {
-            float x, y, z;
-            if (sscanf(argv[++i], "%f,%f,%f", &x, &y, &z) == 3) rx = v3(x, y, z);
+            double x, y, z;
+            if (sscanf(argv[++i], "%lf,%lf,%lf", &x, &y, &z) == 3) { g_run.rx[0] = x; g_run.rx[1] = y; g_run.rx[2] = z; }
         }
+        else return bad_option(argv[i]);
     }
+    if (!known_chan(g_run.chan)) { fprintf(stderr, "em3d_cli: unknown scene '%s'\n", g_run.chan); return 2; }
+    if (common_post(argc, argv)) return 2;
+    const char *scene_name = g_run.chan;
+    double freq = g_run.freq_ghz;
     PathList pl;
-    build_channel(scene_name, freq, rx, &pl);
+    build_channel(scene_name, freq, run_rx(), &pl);
     ChanStats st;
     chan_stats(&pl, &st);
-    FILE *fp = out_path ? fopen(out_path, "w") : stdout;
+    FILE *fp = open_out();
     if (!fp) return 1;
     fprintf(fp, "# scene=%s freq_ghz=%.2f npath=%d has_los=%d total_dbm=%.2f rms_delay_ns=%.2f coh_bw_mhz=%.3f k_factor_db=%.2f tau0_ns=%.2f\n",
             scene_name, freq, st.npath, st.has_los, st.total_dbm, st.rms_delay_ns,
@@ -109,63 +342,107 @@ static int cmd_probe(int argc, char **argv) {
                 pl.p[i].aoa_az * 180.0 / PI3, pl.p[i].aod_az * 180.0 / PI3,
                 pl.p[i].nref, pl.p[i].ntrans, pl.p[i].ndiff);
     }
-    if (out_path) fclose(fp);
+    close_out(fp);
+    return 0;
+}
+
+static int set_enum(const char *key, const char *v) {
+    if (nr_cfg_set_str(&g_nr, key, v)) { fprintf(stderr, "em3d_cli: bad value '%s' for %s\n", v, key); return -1; }
     return 0;
 }
 
 static int cmd_nr_sweep(int argc, char **argv) {
-    NrCfg cfg; nr_default_cfg(&cfg);
-    const char *chan_name = "tdl_c", *out_path = NULL;
-    double snr_start = 0.0, snr_step = 2.0, snr_end = 14.0;
-    int n_tb = 30;
+    if (common_pre(argc, argv, "nr-sweep")) return 2;
     for (int i = 2; i < argc; i++) {
-        if (!strcmp(argv[i], "--chan") && i + 1 < argc) chan_name = argv[++i];
-        else if (!strcmp(argv[i], "--mcs") && i + 1 < argc) cfg.mcs = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--prb") && i + 1 < argc) cfg.n_prb = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--ce") && i + 1 < argc) cfg.ce_mode = parse_ce(argv[++i]);
-        else if (!strcmp(argv[i], "--ne") && i + 1 < argc) cfg.ne_mode = parse_ne(argv[++i]);
-        else if (!strcmp(argv[i], "--eq") && i + 1 < argc) cfg.eq_mode = parse_eq(argv[++i]);
-        else if (!strcmp(argv[i], "--nrx") && i + 1 < argc) cfg.n_rx = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--nlay") && i + 1 < argc) cfg.n_layers = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--mrc") && i + 1 < argc) cfg.mrc_en = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--harq") && i + 1 < argc) cfg.harq_mode = parse_harq(argv[++i]);
-        else if (!strcmp(argv[i], "--retx") && i + 1 < argc) cfg.max_retx = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--qbits") && i + 1 < argc) cfg.ldpc_q_bits = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--inr") && i + 1 < argc) cfg.interf_inr_db = atof(argv[++i]);
-        else if (!strcmp(argv[i], "--ntb") && i + 1 < argc) n_tb = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--out") && i + 1 < argc) out_path = argv[++i];
-        else if (!strcmp(argv[i], "--snr") && i + 1 < argc) sscanf(argv[++i], "%lf:%lf:%lf", &snr_start, &snr_step, &snr_end);
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (c) continue;
+        int bad = 0;
+        if (!strcmp(argv[i], "--chan") && i + 1 < argc) snprintf(g_run.chan, sizeof(g_run.chan), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--mcs") && i + 1 < argc) g_nr.mcs = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--prb") && i + 1 < argc) g_nr.n_prb = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--ce") && i + 1 < argc) bad = set_enum("ce_mode", argv[++i]);
+        else if (!strcmp(argv[i], "--ne") && i + 1 < argc) bad = set_enum("ne_mode", argv[++i]);
+        else if (!strcmp(argv[i], "--eq") && i + 1 < argc) bad = set_enum("eq_mode", argv[++i]);
+        else if (!strcmp(argv[i], "--nrx") && i + 1 < argc) g_nr.n_rx = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--nlay") && i + 1 < argc) g_nr.n_layers = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--mrc") && i + 1 < argc) g_nr.mrc_en = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--harq") && i + 1 < argc) bad = set_enum("harq_mode", argv[++i]);
+        else if (!strcmp(argv[i], "--retx") && i + 1 < argc) g_nr.max_retx = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--qbits") && i + 1 < argc) g_nr.ldpc_q_bits = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--inr") && i + 1 < argc) g_nr.interf_inr_db = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--min-err") && i + 1 < argc) g_run.min_err = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--max-tb") && i + 1 < argc) g_run.max_tb = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--dump") && i + 1 < argc) snprintf(g_run.dump, sizeof(g_run.dump), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--snr") && i + 1 < argc) {
+            if (sscanf(argv[++i], "%lf:%lf:%lf", &g_run.snr[0], &g_run.snr[1], &g_run.snr[2]) != 3) bad = 1;
+        }
+        else return bad_option(argv[i]);
+        if (bad) return 2;
     }
+    if (!known_chan(g_run.chan)) { fprintf(stderr, "em3d_cli: unknown channel '%s'\n", g_run.chan); return 2; }
+    if (g_run.snr[1] <= 0.0 || g_run.ntb <= 0) { fprintf(stderr, "em3d_cli: need snr step > 0 and ntb > 0\n"); return 2; }
+    if (g_run.min_err > 0 && g_run.max_tb < g_run.ntb) { fprintf(stderr, "em3d_cli: --min-err needs --max-tb >= --ntb\n"); return 2; }
+    if (common_post(argc, argv)) return 2;
+    NrCfg cfg = g_nr;
     PathList pl;
-    build_channel(chan_name, 3.5, v3(115.0f, 95.0f, 1.5f), &pl);
-    FILE *fp = out_path ? fopen(out_path, "w") : stdout;
+    build_channel(g_run.chan, g_run.freq_ghz, run_rx(), &pl);
+    if (g_run.dump[0] && em3d_mkdir(g_run.dump) != 0 && errno != EEXIST) {
+        fprintf(stderr, "em3d_cli: cannot create %s\n", g_run.dump); return 1;
+    }
+    FILE *fp = open_out();
     if (!fp) return 1;
-    fprintf(fp, "snr_db,bler,ber,throughput_mbps,ce_mse_db,ne_est_var,avg_iters,tbs\n");
-    for (double s = snr_start; s <= snr_end + 1e-9; s += snr_step) {
+    fprintf(fp, "snr_db,bler,ber,throughput_mbps,ce_mse_db,ne_est_var,avg_iters,tbs,n_tb,n_err,bler_lo95,bler_hi95\n");
+    int rc = 0;
+    for (int k = 0;; k++) {
+        double s = g_run.snr[0] + (double)k * g_run.snr[1];   /* 按点号计算, 避免累加误差 */
+        if (s > g_run.snr[2] + 1e-9) break;
         cfg.snr_db = s;
         NrResult res;
-        if (nr_run_avg(&cfg, &pl, n_tb, &res) == 0) {
-            fprintf(fp, "%.2f,%.5f,%.6f,%.3f,%.2f,%.6f,%.2f,%d\n",
+        int ok = (g_run.min_err > 0)
+            ? nr_run_until(&cfg, &pl, g_run.min_err, g_run.ntb, g_run.max_tb, &res)
+            : nr_run_avg(&cfg, &pl, g_run.ntb, &res);
+        if (ok == 0) {
+            fprintf(fp, "%.2f,%.5f,%.6f,%.3f,%.2f,%.6f,%.2f,%d,%d,%d,%.5f,%.5f\n",
                     s, res.bler, res.ber, res.throughput_mbps,
-                    res.ce_mse_db, res.ne_est_var, res.avg_iters, res.tbs);
+                    res.ce_mse_db, res.ne_est_var, res.avg_iters, res.tbs,
+                    res.n_tb_run, res.n_tb_err, res.bler_ci_lo, res.bler_ci_hi);
+        }
+        if (g_run.dump[0]) {
+            char dir[700];
+            snprintf(dir, sizeof(dir), "%s/snr_%+06.2f", g_run.dump, s);
+            NrResult pr;
+            if ((em3d_mkdir(dir) != 0 && errno != EEXIST) || nr_run_dump_npy(&cfg, &pl, dir, &pr) != 0) {
+                fprintf(stderr, "em3d_cli: probe dump to %s failed\n", dir); rc = 1;
+            }
         }
     }
-    if (out_path) fclose(fp);
-    return 0;
+    close_out(fp);
+    return rc;
 }
 
-static int cmd_ce_compare(int argc, char **argv) {
-    int n_tb = 30; const char *out_path = NULL;
+/* 固定实验 (Lab 2..5): 只接受通用选项; 随机种子取自 --seed / 配置文件的 nr.seed */
+static int demo_pre(int argc, char **argv, const char *cmd) {
+    if (common_pre(argc, argv, cmd)) return 2;
     for (int i = 2; i < argc; i++) {
-        if (!strcmp(argv[i], "--ntb") && i + 1 < argc) n_tb = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--out") && i + 1 < argc) out_path = argv[++i];
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (!c) return bad_option(argv[i]);
     }
+    if (g_run.ntb <= 0) { fprintf(stderr, "em3d_cli: ntb must be > 0\n"); return 2; }
+    return common_post(argc, argv) ? 2 : 0;
+}
+static void demo_cfg(NrCfg *c) { nr_default_cfg(c); c->seed = g_nr.seed; }
+
+static int cmd_ce_compare(int argc, char **argv) {
+    int e = demo_pre(argc, argv, "ce-compare"); if (e) return e;
+    int n_tb = g_run.ntb;
     PathList pl; chan_make_preset(CHAN_PRESET_TDL_C_300NS, 3.5, 42, &pl);
-    FILE *fp = out_path ? fopen(out_path, "w") : stdout;
+    FILE *fp = open_out();
     if (!fp) return 1;
     fprintf(fp, "snr_db,ideal_bler,lmmse_bler,dft_bler,ls_bler,lmmse_mse_db,dft_mse_db,ls_mse_db\n");
     for (double s = 2.0; s <= 16.01; s += 2.0) {
-        NrCfg c; nr_default_cfg(&c);
+        NrCfg c; demo_cfg(&c);
         c.mcs = 12; c.n_prb = 12; c.snr_db = s; c.ne_mode = NR_NE_NR_BB;
         NrResult r_id, r_lm, r_df, r_ls;
         c.ce_mode = NR_CE_IDEAL;     nr_run_avg(&c, &pl, n_tb, &r_id);
@@ -176,22 +453,19 @@ static int cmd_ce_compare(int argc, char **argv) {
                 s, r_id.bler, r_lm.bler, r_df.bler, r_ls.bler,
                 r_lm.ce_mse_db, r_df.ce_mse_db, r_ls.ce_mse_db);
     }
-    if (out_path) fclose(fp);
+    close_out(fp);
     return 0;
 }
 
 static int cmd_ne_color_demo(int argc, char **argv) {
-    int n_tb = 30; const char *out_path = NULL;
-    for (int i = 2; i < argc; i++) {
-        if (!strcmp(argv[i], "--ntb") && i + 1 < argc) n_tb = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--out") && i + 1 < argc) out_path = argv[++i];
-    }
+    int e = demo_pre(argc, argv, "ne-color-demo"); if (e) return e;
+    int n_tb = g_run.ntb;
     PathList pl; chan_make_preset(CHAN_PRESET_TDL_A_100NS, 3.5, 99, &pl);
-    FILE *fp = out_path ? fopen(out_path, "w") : stdout;
+    FILE *fp = open_out();
     if (!fp) return 1;
     fprintf(fp, "snr_db,mrc_bler,fused_irc_bler,ideal_irc_bler,mrc_tput,fused_irc_tput\n");
     for (double s = -2.0; s <= 12.01; s += 2.0) {
-        NrCfg c; nr_default_cfg(&c);
+        NrCfg c; demo_cfg(&c);
         c.mcs = 10; c.n_prb = 12; c.n_rx = 2; c.n_layers = 1;
         c.snr_db = s; c.interf_inr_db = 10.0; c.interf_aoa_rad = 0.85;
         c.ce_mode = NR_CE_LMMSE;
@@ -202,22 +476,19 @@ static int cmd_ne_color_demo(int argc, char **argv) {
         fprintf(fp, "%.1f,%.4f,%.4f,%.4f,%.3f,%.3f\n",
                 s, r_mrc.bler, r_irc.bler, r_id.bler, r_mrc.throughput_mbps, r_irc.throughput_mbps);
     }
-    if (out_path) fclose(fp);
+    close_out(fp);
     return 0;
 }
 
 static int cmd_harq_compare(int argc, char **argv) {
-    int n_tb = 40; const char *out_path = NULL;
-    for (int i = 2; i < argc; i++) {
-        if (!strcmp(argv[i], "--ntb") && i + 1 < argc) n_tb = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--out") && i + 1 < argc) out_path = argv[++i];
-    }
+    int e = demo_pre(argc, argv, "harq-compare"); if (e) return e;
+    int n_tb = g_run.ntb;
     PathList pl; chan_make_preset(CHAN_PRESET_AWGN, 3.5, 7, &pl);
-    FILE *fp = out_path ? fopen(out_path, "w") : stdout;
+    FILE *fp = open_out();
     if (!fp) return 1;
     fprintf(fp, "snr_db,no_harq_bler,cc_bler,ir_bler,no_harq_tput,cc_tput,ir_tput\n");
     for (double s = -2.0; s <= 10.01; s += 1.5) {
-        NrCfg c; nr_default_cfg(&c);
+        NrCfg c; demo_cfg(&c);
         c.mcs = 15; c.n_prb = 8; c.snr_db = s; c.ce_mode = NR_CE_IDEAL; c.ne_mode = NR_NE_IDEAL;
         NrResult r1, rcc, rir;
         c.harq_mode = NR_HARQ_NONE; c.max_retx = 1; nr_run_avg(&c, &pl, n_tb, &r1);
@@ -227,22 +498,19 @@ static int cmd_harq_compare(int argc, char **argv) {
                 s, r1.bler, rcc.bler, rir.bler,
                 r1.throughput_mbps, rcc.throughput_mbps, rir.throughput_mbps);
     }
-    if (out_path) fclose(fp);
+    close_out(fp);
     return 0;
 }
 
 static int cmd_ldpc_quant(int argc, char **argv) {
-    int n_tb = 40; const char *out_path = NULL;
-    for (int i = 2; i < argc; i++) {
-        if (!strcmp(argv[i], "--ntb") && i + 1 < argc) n_tb = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--out") && i + 1 < argc) out_path = argv[++i];
-    }
+    int e = demo_pre(argc, argv, "ldpc-quant"); if (e) return e;
+    int n_tb = g_run.ntb;
     PathList pl; chan_make_preset(CHAN_PRESET_AWGN, 3.5, 11, &pl);
-    FILE *fp = out_path ? fopen(out_path, "w") : stdout;
+    FILE *fp = open_out();
     if (!fp) return 1;
     fprintf(fp, "snr_db,float_bler,q8_bler,q6_bler,q4_bler\n");
     for (double s = 1.0; s <= 8.01; s += 1.0) {
-        NrCfg c; nr_default_cfg(&c);
+        NrCfg c; demo_cfg(&c);
         c.mcs = 12; c.n_prb = 8; c.snr_db = s; c.ce_mode = NR_CE_IDEAL; c.ne_mode = NR_NE_IDEAL;
         NrResult rf, r8, r6, r4;
         c.ldpc_q_bits = 0;                 nr_run_avg(&c, &pl, n_tb, &rf);
@@ -251,22 +519,19 @@ static int cmd_ldpc_quant(int argc, char **argv) {
         c.ldpc_q_bits = 4; c.ldpc_q_frac=1; nr_run_avg(&c, &pl, n_tb, &r4);
         fprintf(fp, "%.1f,%.4f,%.4f,%.4f,%.4f\n", s, rf.bler, r8.bler, r6.bler, r4.bler);
     }
-    if (out_path) fclose(fp);
+    close_out(fp);
     return 0;
 }
 
 static int cmd_mimo_compare(int argc, char **argv) {
-    int n_tb = 30; const char *out_path = NULL;
-    for (int i = 2; i < argc; i++) {
-        if (!strcmp(argv[i], "--ntb") && i + 1 < argc) n_tb = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--out") && i + 1 < argc) out_path = argv[++i];
-    }
+    int e = demo_pre(argc, argv, "mimo-compare"); if (e) return e;
+    int n_tb = g_run.ntb;
     PathList pl; chan_make_preset(CHAN_PRESET_TDL_A_100NS, 3.5, 77, &pl);
-    FILE *fp = out_path ? fopen(out_path, "w") : stdout;
+    FILE *fp = open_out();
     if (!fp) return 1;
     fprintf(fp, "snr_db,zf_bler,mmse_bler,rml_bler,zf_tput,mmse_tput,rml_tput\n");
     for (double s = 4.0; s <= 18.01; s += 2.0) {
-        NrCfg c; nr_default_cfg(&c);
+        NrCfg c; demo_cfg(&c);
         c.mcs = 12; c.n_prb = 8; c.n_rx = 2; c.n_layers = 2;
         c.snr_db = s; c.ce_mode = NR_CE_IDEAL; c.ne_mode = NR_NE_IDEAL;
         NrResult rzf, rmm, rrml;
@@ -277,11 +542,12 @@ static int cmd_mimo_compare(int argc, char **argv) {
                 s, rzf.bler, rmm.bler, rrml.bler,
                 rzf.throughput_mbps, rmm.throughput_mbps, rrml.throughput_mbps);
     }
-    if (out_path) fclose(fp);
+    close_out(fp);
     return 0;
 }
 
-static int cmd_pdcch_demo(void) {
+static int cmd_pdcch_demo(int argc, char **argv) {
+    int e = demo_pre(argc, argv, "pdcch-demo"); if (e) return e;
     PdcchCoreset cst = { 0, 32, 1, 6, 1, 2, 0 };
     int yp = pdcch_hash_y(0, 1, 0);
     PdcchCandi cands[5];
@@ -294,9 +560,22 @@ static int cmd_pdcch_demo(void) {
     PdcchCceEntry tbl[PDCCH_MAX_CCE];
     int saved = 0;
     int n_uniq = pdcch_build_non_ovlp_cce(&cst, cands, 5, tbl, &saved);
-    printf("{\"Yp\":%d,\"unique_cce\":%d,\"saved_cce_ops\":%d,\"cce_list\":[", yp, n_uniq, saved);
-    for (int i = 0; i < n_uniq; i++) printf("%s%d", i ? "," : "", tbl[i].cce_idx);
-    printf("]}\n");
+    FILE *fp = (g_run.out[0] && strcmp(g_run.out, "-")) ? fopen(g_run.out, "w") : stdout;
+    if (!fp) return 1;
+    fprintf(fp, "{\"meta\":{\"git\":\"%s\",\"command\":\"pdcch-demo\",\"cfg_hash\":\"%016llx\"},",
+            em3d_git_hash(), (unsigned long long)g_cfg_hash);
+    fprintf(fp, "\"Yp\":%d,\"unique_cce\":%d,\"saved_cce_ops\":%d,\"cce_list\":[", yp, n_uniq, saved);
+    for (int i = 0; i < n_uniq; i++) fprintf(fp, "%s%d", i ? "," : "", tbl[i].cce_idx);
+    fprintf(fp, "]}\n");
+    close_out(fp);
+    return 0;
+}
+
+static int cmd_config_schema(void) {
+    NrCfg d; nr_default_cfg(&d);
+    char buf[8192];
+    nr_cfg_to_json(&d, buf, sizeof(buf), "  ");
+    printf("%s\n", buf);
     return 0;
 }
 
@@ -309,7 +588,9 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "harq-compare"))  return cmd_harq_compare(argc, argv);
     if (!strcmp(argv[1], "ldpc-quant"))    return cmd_ldpc_quant(argc, argv);
     if (!strcmp(argv[1], "mimo-compare"))  return cmd_mimo_compare(argc, argv);
-    if (!strcmp(argv[1], "pdcch-demo"))    return cmd_pdcch_demo();
+    if (!strcmp(argv[1], "pdcch-demo"))    return cmd_pdcch_demo(argc, argv);
+    if (!strcmp(argv[1], "config-schema")) return cmd_config_schema();
+    if (!strcmp(argv[1], "--version") || !strcmp(argv[1], "version")) { printf("em3d %s\n", em3d_git_hash()); return 0; }
     usage();
     return 1;
 }

@@ -1,0 +1,63 @@
+#!/bin/sh
+# test_cli_repro.sh — em3d_cli 配置文件 / 元数据 / 可复现性的端到端测试
+# 用法: sh tests/test_cli_repro.sh build/em3d_cli     (make test 会自动调用)
+# 验收口径: 同一配置文件可逐字节复现 CLI 输出; 每份输出带 git 哈希与配置哈希; BLER 点带置信区间。
+CLI=${1:-build/em3d_cli}
+case "$CLI" in /*) ;; *) CLI="$(pwd)/$CLI" ;; esac
+T=$(mktemp -d "${TMPDIR:-/tmp}/em3d_cli_test.XXXXXX") || exit 1
+trap 'rm -rf "$T"' EXIT
+cd "$T" || exit 1
+pass=0; fail=0
+check() { # check "name" cmd...
+    name=$1; shift
+    if "$@" >/dev/null 2>&1; then pass=$((pass + 1)); echo "  [PASS] $name"
+    else fail=$((fail + 1)); echo "  [FAIL] $name"; fi
+}
+echo "=== test_cli_repro: $CLI ==="
+
+"$CLI" nr-sweep --chan tdl_c --snr 6:3:12 --ntb 6 --mcs 9 --prb 6 --set ldpc_max_iter=10 \
+       --save-config run.json --out a.csv >/dev/null 2>&1
+"$CLI" nr-sweep --config run.json --out b.csv >/dev/null 2>&1
+check "nr-sweep: --config of saved config reproduces output byte-for-byte" cmp a.csv b.csv
+"$CLI" nr-sweep --config run.json --out - > c.csv 2>/dev/null
+check "nr-sweep: output to stdout identical to --out file" cmp a.csv c.csv
+check "meta: first line carries git, command, cfg_hash, seed and full config" \
+    sh -c "head -1 a.csv | grep -Eq '^# em3d git=[^ ]+ command=nr-sweep cfg_hash=[0-9a-f]{16} seed=[0-9]+ config=\{.*\"ldpc_max_iter\":10'"
+check "meta: saved config is the same config embedded in the output" \
+    sh -c "head -1 a.csv | grep -q '\"snr\":\[6,3,12\]'"
+check "nr-sweep: CI columns present, lo <= bler <= hi on every row" \
+    sh -c "awk -F, 'NR==2{ok=(\$10==\"n_err\" && \$11==\"bler_lo95\")} NR>2{n++; if(!(\$11<=\$2 && \$2<=\$12)) ok=0} END{exit !(ok && n==3)}' a.csv"
+"$CLI" nr-sweep --config run.json --seed 7 --out d.csv >/dev/null 2>&1
+check "seed: --seed overrides the config and changes cfg_hash" \
+    sh -c "test \"\$(head -1 a.csv | cut -d' ' -f5)\" != \"\$(head -1 d.csv | cut -d' ' -f5)\" && head -1 d.csv | grep -q ' seed=7 '"
+"$CLI" nr-sweep --config run.json --out e.csv --save-config run2.json >/dev/null 2>&1
+check "save-config: re-saving a loaded config is a fixed point" sh -c "sed 's/e.csv/a.csv/' run2.json | cmp - run.json"
+
+"$CLI" nr-sweep --chan tdl_c --snr -4:4:0 --mcs 9 --prb 6 --ntb 4 --min-err 5 --max-tb 64 --out s.csv >/dev/null 2>&1
+check "stop rule: every point runs >= ntb and <= max_tb TBs, stops after >= min_err errors" \
+    sh -c "awk -F, 'NR>2{n++; if(\$9<4 || \$9>64 || (\$9<64 && \$10<5)) bad=1} END{exit !(n==2 && !bad)}' s.csv"
+
+"$CLI" nr-sweep --chan awgn --snr 10:1:10 --ntb 4 --mcs 5 --prb 4 --dump dmp >/dev/null 2>&1
+check "dump: CE / EQ / LLR probes written as .npy with meta.json" \
+    sh -c "ls dmp/snr_+10.00/ce.h_est.npy dmp/snr_+10.00/eq.s_hat.npy dmp/snr_+10.00/llr.descr.npy dmp/snr_+10.00/meta.json && head -c 6 dmp/snr_+10.00/llr.raw.npy | grep -q NUMPY"
+
+"$CLI" probe --scene tdl_a --freq 3.5 --save-config p.json --out p1.csv >/dev/null 2>&1
+"$CLI" probe --config p.json --out p2.csv >/dev/null 2>&1
+check "probe: config reproduces output byte-for-byte" cmp p1.csv p2.csv
+"$CLI" ldpc-quant --ntb 2 --seed 11 --out q1.csv >/dev/null 2>&1
+"$CLI" ldpc-quant --ntb 2 --seed 11 --out q2.csv >/dev/null 2>&1
+check "demo commands: --seed accepted, deterministic, meta line present" \
+    sh -c "cmp q1.csv q2.csv && head -1 q1.csv | grep -q '^# em3d git=.* command=ldpc-quant .* seed=11 '"
+
+printf '{\n  "em3d_config": 1,\n  "command": "nr-sweep",\n  "nr": {"mcs": 14, "ce_mod": "ls"}\n}\n' > bad.json
+"$CLI" nr-sweep --config bad.json > /dev/null 2> err.txt; rc=$?
+check "errors: unknown field rejected with exit 2 and line:col" sh -c "test $rc -eq 2 && grep -q '4:21: unknown NrCfg field \"ce_mod\"' err.txt"
+"$CLI" probe --config run.json > /dev/null 2> err.txt; rc=$?
+check "errors: config for another command rejected" sh -c "test $rc -eq 2 && grep -q 'not \"probe\"' err.txt"
+"$CLI" nr-sweep --mcs 9 --nosuch 1 > /dev/null 2>&1; rc=$?
+check "errors: unknown option rejected (no silent typos)" test $rc -eq 2
+"$CLI" config-schema > schema.json 2>/dev/null
+check "config-schema: prints all NrCfg fields with defaults" sh -c "grep -q '\"seed\": 20261201' schema.json && grep -q '\"ce_mode\": \"lmmse\"' schema.json"
+
+echo "[test_cli_repro] $pass passed, $fail failed"
+test "$fail" -eq 0

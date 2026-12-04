@@ -30,7 +30,7 @@ struct Em3dJsonNode {
     const char   *str;      /* STRING (UTF-8, NUL 结尾) */
     int           is_int;   /* NUMBER 文本不含小数点/指数 */
     long long     ival;     /* is_int 时的精确整数值 (可表示 64 位种子) */
-    int           line, col;/* 节点在源文本中的位置, 用于报错 */
+    int           line, col;/* 节点在源文本中的位置 (object 成员为键名位置), 用于报错 */
     Em3dJsonNode *child;    /* ARRAY / OBJECT 的第一个子节点 */
     Em3dJsonNode *next;     /* 兄弟节点 */
     int           n_child;

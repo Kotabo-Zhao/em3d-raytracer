@@ -201,6 +201,7 @@ static Em3dJsonNode *parse_container(Parser *ps, int depth, int is_obj) {
     while (1) {
         skip_ws(ps);
         const char *key = NULL;
+        int key_line = ps->line, key_col = (int)(ps->p - ps->line_start) + 1;
         if (is_obj) {
             if (ps->p >= ps->end || *ps->p != '"') { perr(ps, "expected string key"); return NULL; }
             key = parse_string_raw(ps);
@@ -214,6 +215,7 @@ static Em3dJsonNode *parse_container(Parser *ps, int depth, int is_obj) {
         Em3dJsonNode *v = parse_value(ps, depth + 1);
         if (!v) return NULL;
         v->key = key;
+        if (is_obj) { v->line = key_line; v->col = key_col; }   /* 成员报错指向键名 */
         if (tail) tail->next = v; else n->child = v;
         tail = v;
         n->n_child++;

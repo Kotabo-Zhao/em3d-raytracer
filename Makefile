@@ -87,12 +87,14 @@ bench: $(BENCH_BIN)
 bench-quick: $(BENCH_BIN)
 	./$(BENCH_BIN) --quick --csv $(BUILD_DIR)/bench_quick.csv
 
-test: $(TEST_BINS)
+test: $(TEST_BINS) $(CLI_BIN)
 	@set -e; \
 	for t in $(TEST_BINS); do \
 		echo "=== Running $$t ==="; \
 		./$$t; \
 	done; \
+	echo "=== Running tests/test_cli_repro.sh ==="; \
+	sh tests/test_cli_repro.sh $(CLI_BIN); \
 	echo "ALL UNIT TESTS PASSED!"
 
 $(BUILD_DIR)/winobj/%.o: %.c $(HDRS)

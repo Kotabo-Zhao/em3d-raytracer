@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <algorithm>
+#include <vector>
+#include "em3d/npy.h"
 
 /* 教学全局状态 */
 static int           g_sel_path_idx    = -1;     /* #1: 3D射线 <-> CIR抽头双向高亮 */
@@ -68,6 +70,138 @@ static void start_sweep_async() {
     if (g_sweep_th) { CloseHandle(g_sweep_th); g_sweep_th = nullptr; }
     g_sweep_th = CreateThread(nullptr, 0, sweep_worker, j, 0, nullptr);
     if (!g_sweep_th) { g_sweep_busy = 0; free(j); }
+}
+
+static void help_tip(const char *desc);
+
+/* 探针导出与回放 (CE / 均衡 / LLR 的 .npy 转储, 与 em3d_cli nr-sweep --dump 同格式) */
+static const char *const k_pb_names[7] = { "ce.h_true", "ce.h_est", "eq.x_tx", "eq.s_hat", "llr.raw", "llr.descr", "llr.tx_bits" };
+static Em3dNpyArray  g_pb[7]           = {};
+static bool          g_pb_loaded       = false;
+static char          g_pb_dir[MAX_PATH]= "";
+static char          g_pb_msg[300]     = "";
+
+static void probe_replay_free() {
+    for (int i = 0; i < 7; i++) em3d_npy_free(&g_pb[i]);
+    g_pb_loaded = false;
+}
+
+static void probe_replay_load_dir(const char *dir) {
+    probe_replay_free();
+    int n_ok = 0;
+    char path[MAX_PATH + 32], err[128];
+    for (int i = 0; i < 7; i++) {
+        snprintf(path, sizeof(path), "%s\\%s.npy", dir, k_pb_names[i]);
+        if (em3d_npy_read(path, &g_pb[i], err, sizeof(err)) == 0) n_ok++;
+    }
+    snprintf(g_pb_dir, sizeof(g_pb_dir), "%s", dir);
+    g_pb_loaded = n_ok > 0;
+    snprintf(g_pb_msg, sizeof(g_pb_msg), n_ok ? "已加载 %d/7 个探针: %s" : "目录中没有探针 .npy: %s", n_ok, dir);
+}
+
+/* 用当前参数重跑一个 TB 并导出全部探针, 然后直接载入回放 */
+static void probe_export_current() {
+    char dir[MAX_PATH];
+    snprintf(dir, sizeof(dir), "em3d_probe_%016llx", (unsigned long long)nr_cfg_hash(&g_nrcfg));
+    CreateDirectoryA(dir, nullptr);
+    NrResult *r = (NrResult *)calloc(1, sizeof(NrResult));
+    if (!r) return;
+    int rc = nr_run_dump_npy(&g_nrcfg, (g_has_probe && g_probe.n > 0) ? &g_probe : nullptr, dir, r);
+    free(r);
+    if (rc != 0) { snprintf(g_pb_msg, sizeof(g_pb_msg), "探针导出失败: %s", dir); return; }
+    probe_replay_load_dir(dir);
+    snprintf(g_pb_msg, sizeof(g_pb_msg), "已导出并载入: %s\\*.npy + meta.json (git %s)", dir, em3d_git_hash());
+}
+
+static void probe_replay_pick() {
+    char fn[MAX_PATH] = {0};
+    OPENFILENAMEA ofn = {};
+    ofn.lStructSize = sizeof(ofn); ofn.hwndOwner = g_hw;
+    ofn.lpstrFilter = "EM3D 探针 (*.npy)\0*.npy\0All (*.*)\0*.*\0";
+    ofn.lpstrFile = fn; ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameA(&ofn)) return;
+    char *slash = strrchr(fn, '\\');
+    if (!slash) slash = strrchr(fn, '/');
+    if (slash) *slash = 0; else snprintf(fn, sizeof(fn), ".");
+    probe_replay_load_dir(fn);
+}
+
+static const Em3dNpyArray *pb_get(int i, Em3dNpyType t) {
+    return (g_pb[i].data && g_pb[i].dtype == t) ? &g_pb[i] : nullptr;
+}
+
+static void draw_probe_replay() {
+    if (!ImGui::CollapsingHeader("探针导出与回放 (CE / 均衡 / LLR, .npy)")) return;
+    if (ImGui::Button("导出当前链路探针并回放")) probe_export_current();
+    help_tip("用当前全部参数 (含随机种子) 重跑 1 个 TB, 把信道估计、均衡输出、LLR 写成 .npy + meta.json; "
+             "Python 用 numpy.load 读取, 与 em3d_cli nr-sweep --dump 的目录格式相同");
+    ImGui::SameLine();
+    if (ImGui::Button("加载探针目录回放...")) probe_replay_pick();
+    help_tip("选择探针目录中任意一个 .npy 文件, 载入同目录下的全部探针");
+    if (g_pb_msg[0]) ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.55f, 1.0f), "%s", g_pb_msg);
+    if (!g_pb_loaded) return;
+
+    const Em3dNpyArray *ht = pb_get(0, EM3D_NPY_C64), *he = pb_get(1, EM3D_NPY_C64);
+    const Em3dNpyArray *xt = pb_get(2, EM3D_NPY_C64), *sh = pb_get(3, EM3D_NPY_C64);
+    const Em3dNpyArray *ld = pb_get(5, EM3D_NPY_F32);
+    const Em3dNpyArray *tb = pb_get(6, EM3D_NPY_U8);
+    /* 由探针重算的指标, 与 meta.json / 主仿真里的统计口径一致 */
+    if (ht && he && ht->count == he->count) {
+        const float *a = (const float *)ht->data, *b = (const float *)he->data;
+        double e = 0, t = 0;
+        for (size_t i = 0; i < he->count; i++) {
+            double dr = b[2 * i] - a[2 * i], di = b[2 * i + 1] - a[2 * i + 1];
+            e += dr * dr + di * di; t += (double)a[2 * i] * a[2 * i] + (double)a[2 * i + 1] * a[2 * i + 1];
+        }
+        ImGui::Text("CE NMSE (由 ce.h_est / ce.h_true 重算) = %.2f dB", t > 0 ? 10.0 * log10(std::max(e / t, 1e-12)) : 0.0);
+    }
+    if (ld && tb && ld->count == tb->count) {
+        const float *l = (const float *)ld->data; const uint8_t *bt = (const uint8_t *)tb->data;
+        size_t ne = 0;
+        for (size_t i = 0; i < ld->count; i++) ne += ((l[i] < 0.0f) != (bt[i] == 1));
+        ImGui::SameLine();
+        ImGui::Text("| 译码前硬判决误比特率 = %.4f (%zu / %zu)", (double)ne / (double)std::max<size_t>(1, ld->count), ne, ld->count);
+    }
+    float h = S(200.0f);
+    if (ImGui::BeginTable("##pb_tbl", 3, ImGuiTableFlags_SizingStretchSame)) {
+        ImGui::TableNextColumn();
+        if (ht && he && ht->ndim == 3 && ImPlot::BeginPlot("|H(k)| 估计 vs 真值 (Rx0, 层0)", ImVec2(-1, h))) {
+            ImPlot::SetupAxes("子载波 k", "|H|");
+            int n_sc = he->shape[0], stride = he->shape[1] * he->shape[2];
+            std::vector<float> xs(n_sc), mt(n_sc), me(n_sc);
+            const float *a = (const float *)ht->data, *b = (const float *)he->data;
+            for (int k = 0; k < n_sc; k++) {
+                xs[k] = (float)k;
+                mt[k] = hypotf(a[2 * k * stride], a[2 * k * stride + 1]);
+                me[k] = hypotf(b[2 * k * stride], b[2 * k * stride + 1]);
+            }
+            ImPlot::PlotLine("真值", xs.data(), mt.data(), n_sc);
+            ImPlot::PlotLine("估计", xs.data(), me.data(), n_sc);
+            ImPlot::EndPlot();
+        }
+        ImGui::TableNextColumn();
+        if (sh && sh->ndim == 2 && ImPlot::BeginPlot("均衡输出星座 (层0)", ImVec2(-1, h), ImPlotFlags_Equal)) {
+            ImPlot::SetupAxes("I", "Q");
+            int n = std::min(sh->shape[0], 4096), nl = sh->shape[1];
+            std::vector<float> si(n), sq(n), ti(n), tq(n);
+            const float *a = (const float *)sh->data, *b = xt ? (const float *)xt->data : nullptr;
+            for (int i = 0; i < n; i++) {
+                si[i] = a[2 * i * nl]; sq[i] = a[2 * i * nl + 1];
+                if (b) { ti[i] = b[2 * i * nl]; tq[i] = b[2 * i * nl + 1]; }
+            }
+            ImPlot::PlotScatter("s_hat", si.data(), sq.data(), n);
+            if (b) ImPlot::PlotScatter("发端星座点", ti.data(), tq.data(), n);
+            ImPlot::EndPlot();
+        }
+        ImGui::TableNextColumn();
+        if (ld && ImPlot::BeginPlot("解扰后 LLR 分布", ImVec2(-1, h))) {
+            ImPlot::SetupAxes("LLR", "计数", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+            ImPlot::PlotHistogram("llr.descr", (const float *)ld->data, (int)ld->count, 60);
+            ImPlot::EndPlot();
+        }
+        ImGui::EndTable();
+    }
 }
 
 /* #22: 3GPP 术语/条款悬停提示 */
@@ -558,10 +692,19 @@ static void draw_teaching_lab_workspace() {
                         ImPlot::SetupAxes("SNR (dB)", "BLER");
                         ImPlot::SetupAxisLimits(ImAxis_Y1, -0.05, 1.05);
                         ImPlot::PlotLine("Fused NE + IRC (Float)", g_sweep.snr_db, g_sweep.bler_irc, NR_SWEEP_PTS);
+                        {   /* 95% Wilson 置信区间误差棒: 样本量小时区间很宽, 提醒不要过度解读单点 */
+                            float neg[NR_SWEEP_PTS], pos[NR_SWEEP_PTS];
+                            for (int i = 0; i < NR_SWEEP_PTS; i++) {
+                                neg[i] = std::max(0.0f, g_sweep.bler_irc[i] - g_sweep.bler_irc_lo[i]);
+                                pos[i] = std::max(0.0f, g_sweep.bler_irc_hi[i] - g_sweep.bler_irc[i]);
+                            }
+                            ImPlot::PlotErrorBars("Fused NE + IRC (Float)", g_sweep.snr_db, g_sweep.bler_irc, neg, pos, NR_SWEEP_PTS);
+                        }
                         ImPlot::PlotLine("MRC (无白化)", g_sweep.snr_db, g_sweep.bler_mrc, NR_SWEEP_PTS);
                         ImPlot::PlotLine("IRC + 6-bit 定点 LDPC", g_sweep.snr_db, g_sweep.bler_q6, NR_SWEEP_PTS);
                         ImPlot::EndPlot();
                     }
+                    ImGui::TextDisabled("误差棒: IRC 曲线每点 %d 个 TB 的 95%% Wilson 置信区间", g_sweep.n_tb_irc[0]);
                     if (ImPlot::BeginPlot("##SweepNMSE", ImVec2(-1, std::max(S(160.0f), ImGui::GetContentRegionAvail().y * 0.44f)))) {
                         ImPlot::SetupAxes("SNR (dB)", "CE NMSE (dB)");
                         ImPlot::PlotLine("LMMSE CE", g_sweep.snr_db, g_sweep.nmse_lmmse, NR_SWEEP_PTS);

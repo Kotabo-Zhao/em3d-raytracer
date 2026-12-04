@@ -899,6 +899,7 @@ static void draw_sc_probe_workspace() {
         help_tip("#23 教学微挑战模式: 遮盖 Cholesky L 与均衡 LLR 结果，手算后再点击揭晓核对");
         if (g_export_msg[0]) ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.55f, 1.0f), "%s", g_export_msg);
         if (changed) { g_quiz_reveal_l = false; g_quiz_reveal_s = false; start_nr(); }
+        draw_probe_replay();
 
         const NrScProbe &sp = g_nr.sc_probe;
         if (!sp.valid) {
@@ -1101,8 +1102,18 @@ static void save_config_json() {
             g_nrcfg.harq_mode, g_nrcfg.max_retx, g_nrcfg.ldpc_q_bits, g_nrcfg.ldpc_q_frac);
     fprintf(fp, "  \"ue_speed_kmh\": %.3f,\n  \"cfo_hz\": %.3f,\n  \"cfo_comp_en\": %d,\n",
             g_nrcfg.ue_speed_kmh, g_nrcfg.cfo_hz, g_nrcfg.cfo_comp_en);
-    fprintf(fp, "  \"sto_samples\": %.4f,\n  \"sto_comp_en\": %d,\n  \"adc_bits\": %d,\n  \"probe_sc\": %d\n",
+    fprintf(fp, "  \"sto_samples\": %.4f,\n  \"sto_comp_en\": %d,\n  \"adc_bits\": %d,\n  \"probe_sc\": %d,\n",
             g_nrcfg.sto_samples, g_nrcfg.sto_comp_en, g_nrcfg.adc_bits, g_nrcfg.probe_sc);
+    /* 完整 NrCfg (核心字段表, 与 em3d_cli --config 的 "nr" 对象同格式, 含随机种子): 加载时优先使用 */
+    char *nrj = (char *)malloc(8192);
+    if (nrj) {
+        nr_cfg_to_json(&g_nrcfg, nrj, 8192, "    ");
+        size_t L = strlen(nrj);
+        if (L && nrj[L - 1] == '}') nrj[L - 1] = 0;
+        fprintf(fp, "  \"em3d_git\": \"%s\",\n  \"nr_cfg_hash\": \"%016llx\",\n  \"nr\": %s  }\n",
+                em3d_git_hash(), (unsigned long long)nr_cfg_hash(&g_nrcfg), nrj);
+        free(nrj);
+    }
     fprintf(fp, "}\n");
     fclose(fp);
     snprintf(g_status, sizeof(g_status), "已保存实验配置 JSON");
@@ -1179,6 +1190,18 @@ static void load_config_json() {
     if (json_get_double(buf, "sto_comp_en", &v)) g_nrcfg.sto_comp_en = (int)v;
     if (json_get_double(buf, "adc_bits", &v)) g_nrcfg.adc_bits = (int)v;
     if (json_get_double(buf, "probe_sc", &v)) g_nrcfg.probe_sc = (int)v;
+    /* 新格式: "nr" 对象按核心字段表完整加载 (覆盖上面的旧扁平键), 有错误时给出 行:列 */
+    {
+        char jerr[200];
+        Em3dJson *doc = em3d_json_parse(buf, (size_t)sz, jerr, sizeof(jerr));
+        const Em3dJsonNode *nro = doc ? em3d_json_get(em3d_json_root(doc), "nr") : nullptr;
+        if (nro) {
+            NrCfg tmp = g_nrcfg;
+            if (nr_cfg_from_json(&tmp, nro, jerr, sizeof(jerr)) == 0) g_nrcfg = tmp;
+            else snprintf(g_status, sizeof(g_status), "JSON \"nr\" 字段错误: %s", jerr);
+        }
+        em3d_json_free(doc);
+    }
     free(buf);
 
     regen_scene(false);

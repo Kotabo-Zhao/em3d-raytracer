@@ -209,7 +209,7 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           make rtl-rom
-          git diff --exit-code hw/rtl/
+          git diff --exit-code hw/rtl/ hw/lib/
 
       - name: cocotb bit-exact simulation + functional coverage
         run: make rtl-sim

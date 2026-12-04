@@ -175,6 +175,7 @@ rtl-rom: $(CLI_BIN)
 	mkdir -p $(BUILD_DIR)/rtl/rom
 	$(CLI_BIN) fx-vectors --dir $(BUILD_DIR)/rtl/rom --n 64 --out - > /dev/null
 	python3 hw/gen_rom.py $(BUILD_DIR)/rtl/rom
+	python3 hw/lib/gen_lib.py
 rtl-sim: $(CLI_BIN)
 	python3 hw/run_rtl.py --cli $(CLI_BIN) --out $(BUILD_DIR)/rtl
 rtl-synth:

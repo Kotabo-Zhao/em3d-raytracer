@@ -32,3 +32,4 @@ qs/
 hw/tb/results.xml
 hw/tb/__pycache__/
 hw/tb/sim_build/
+!hw/lib/em3d_edu45.lib

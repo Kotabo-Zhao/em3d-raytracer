@@ -4,6 +4,7 @@
  * (nr_cfg_set/nr_cfg_get) 和配置哈希都从这张表派生。给 NrCfg 加字段时请同步加一行,
  * tests/test_run_meta.c 会检查表覆盖了结构体的全部字节。
  */
+#include "em3d/nr_sls.h"
 #include "em3d/nr_phy.h"
 #include "em3d/json.h"
 #include "em3d/channel.h"
@@ -309,6 +310,8 @@ size_t em3d_sizeof(const char *type_name) {
     if (!strcmp(type_name, "NrCfg")) return sizeof(NrCfg);
     if (!strcmp(type_name, "NrResult")) return sizeof(NrResult);
     if (!strcmp(type_name, "PathList")) return sizeof(PathList);
+    if (!strcmp(type_name, "NrSlsCfg")) return sizeof(NrSlsCfg);
+    if (!strcmp(type_name, "NrSlsResult")) return sizeof(NrSlsResult);
     return 0;
 }
 

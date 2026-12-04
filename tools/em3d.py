@@ -123,6 +123,15 @@ def _load():
         "fxb_cic_decim": (C.c_int, [C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_int, C.c_void_p]),
         "fxb_budget": (C.c_int, [C.c_int, C.c_int, C.c_int, C.c_int, C.c_double, C.c_void_p, C.c_int]),
         "fxb_export_vectors": (C.c_int, [C.c_char_p, C.c_char_p, C.c_int, C.c_uint64]),
+        # P6 系统级 (include/em3d/nr_sls.h)
+        "nr_sls_default": (None, [C.c_void_p]),
+        "nr_sls_drop": (C.c_int, [C.c_void_p, C.c_void_p]),
+        "nr_sls_run": (C.c_int, [C.c_void_p, C.c_void_p]),
+        "nr_sls_free": (None, [C.c_void_p]),
+        "nr_sls_antenna_db": (C.c_double, [C.c_void_p, C.c_double, C.c_double]),
+        "nr_sls_eesm_db": (C.c_double, [C.c_void_p, C.c_int, C.c_double]),
+        "nr_sls_eesm_beta": (C.c_double, [C.c_int]),
+        "nr_sls_tilt_sweep": (C.c_int, [C.c_void_p, C.c_double, C.c_double, C.c_double, C.c_int, C.c_void_p, C.c_int, C.c_void_p]),
     }
     for name, (res, args) in sig.items():
         f = getattr(lib, name)
@@ -738,3 +747,115 @@ def read_vec(path):
     w = int(fmt[1:].split(".")[0])
     vals = [(v - (1 << w)) if fmt[0] == "s" and v >> (w - 1) & 1 else v for v in words]
     return hdr, np.array(vals, dtype=np.int64).reshape(int(hdr["rows"]), int(hdr["fields"]))
+
+
+# ---------------- P6: 系统级 ----------------
+_I, _D, _PD, _PI = C.c_int, C.c_double, C.POINTER(C.c_double), C.POINTER(C.c_int)
+
+
+class SlsCfg(C.Structure):
+    _fields_ = [("n_rings", _I), ("wrap", _I), ("scenario", _I), ("ue_per_cell", _I),
+                ("isd_m", _D), ("fc_ghz", _D), ("h_bs", _D), ("h_ut", _D), ("min_d2d_m", _D), ("indoor_frac", _D),
+                ("shadow", _I), ("n_prb", _I), ("scs_khz", _I),
+                ("p_tx_dbm", _D), ("g_max_dbi", _D), ("hpbw_h_deg", _D), ("hpbw_v_deg", _D), ("am_db", _D), ("sla_v_db", _D),
+                ("tilt_deg", _D), ("nf_db", _D),
+                ("sched", _I), ("n_tti", _I), ("n_sb", _I), ("pf_tc", _D), ("speed_kmh", _D), ("tdl_model", _I), ("ds_ns", _D),
+                ("cqi_delay", _I), ("olla", _I), ("bler_target", _D), ("bler_slope_db", _D), ("fast_fading", _I),
+                ("seed", C.c_uint64)]
+
+
+class _SlsRes(C.Structure):
+    _fields_ = [("n_site", _I), ("n_cell", _I), ("n_ue", _I),
+                ("site_xy", _PD), ("ue_xy", _PD), ("ue_site", _PI), ("ue_indoor", _PI), ("serving", _PI),
+                ("rsrp_dbm", _PD), ("geo_sinr_db", _PD), ("gain_db", _PD), ("d2d_m", _PD), ("los", _PI), ("sf_db", _PD),
+                ("o2i_db", _PD), ("thr_mbps", _PD), ("mean_mcs", _PD), ("bler", _PD), ("sched_frac", _PD),
+                ("sinr_p5", _D), ("sinr_p50", _D), ("sinr_p95", _D), ("cell_thr_mbps", _D), ("thr_p5_mbps", _D),
+                ("thr_p50_mbps", _D), ("se_cell", _D), ("se_edge", _D), ("jain", _D), ("bler_avg", _D), ("mcs_avg", _D)]
+
+
+assert C.sizeof(SlsCfg) == _lib.em3d_sizeof(b"NrSlsCfg"), "NrSlsCfg layout mismatch"
+assert C.sizeof(_SlsRes) == _lib.em3d_sizeof(b"NrSlsResult"), "NrSlsResult layout mismatch"
+SCHED = {"rr": 0, "pf": 1, "maxci": 2}
+
+
+def sls_cfg(**kw):
+    c = SlsCfg()
+    _lib.nr_sls_default(C.byref(c))
+    for k, v in kw.items():
+        if k == "sched" and isinstance(v, str):
+            v = SCHED[v]
+        if not hasattr(c, k):
+            raise KeyError(k)
+        setattr(c, k, v)
+    return c
+
+
+def _sls_collect(c, r, dynamic):
+    import numpy as np
+    nu, ns, nc = r.n_ue, r.n_site, r.n_cell
+
+    def a(p, n, shape=None):
+        x = np.ctypeslib.as_array(p, shape=(n,)).copy()
+        return x.reshape(shape) if shape else x
+    out = {"n_site": ns, "n_cell": nc, "n_ue": nu,
+           "site_xy": a(r.site_xy, 2 * ns, (ns, 2)), "ue_xy": a(r.ue_xy, 2 * nu, (nu, 2)), "ue_site": a(r.ue_site, nu),
+           "ue_indoor": a(r.ue_indoor, nu), "serving": a(r.serving, nu), "rsrp_dbm": a(r.rsrp_dbm, nu),
+           "geo_sinr_db": a(r.geo_sinr_db, nu), "gain_db": a(r.gain_db, nu * nc, (nu, nc)), "d2d_m": a(r.d2d_m, nu * ns, (nu, ns)),
+           "los": a(r.los, nu * ns, (nu, ns)), "sf_db": a(r.sf_db, nu * ns, (nu, ns)), "o2i_db": a(r.o2i_db, nu),
+           "sinr_p5": r.sinr_p5, "sinr_p50": r.sinr_p50, "sinr_p95": r.sinr_p95}
+    if dynamic:
+        out.update({"thr_mbps": a(r.thr_mbps, nu), "mean_mcs": a(r.mean_mcs, nu), "bler": a(r.bler, nu),
+                    "sched_frac": a(r.sched_frac, nu)})
+        for k in ("cell_thr_mbps", "thr_p5_mbps", "thr_p50_mbps", "se_cell", "se_edge", "jain", "bler_avg", "mcs_avg"):
+            out[k] = getattr(r, k)
+    return out
+
+
+def sls_drop(cfg=None, **kw):
+    """撒点 + 大尺度 (nr_sls_drop): 返回 dict (numpy 数组: 站/UE 坐标, 耦合增益矩阵, LOS/阴影, 服务小区, 几何 SINR)"""
+    c = cfg if cfg is not None else sls_cfg(**kw)
+    r = _SlsRes()
+    if _lib.nr_sls_drop(C.byref(c), C.byref(r)) != 0:
+        raise ValueError("sls: invalid configuration")
+    try:
+        return _sls_collect(c, r, False)
+    finally:
+        _lib.nr_sls_free(C.byref(r))
+
+
+def sls_run(cfg=None, **kw):
+    """撒点 + TTI 循环 (调度 + EESM L2S + OLLA): 在 sls_drop 的基础上多出每 UE 吞吐与汇总指标"""
+    c = cfg if cfg is not None else sls_cfg(**kw)
+    r = _SlsRes()
+    if _lib.nr_sls_run(C.byref(c), C.byref(r)) != 0:
+        raise ValueError("sls: invalid configuration")
+    try:
+        return _sls_collect(c, r, True)
+    finally:
+        _lib.nr_sls_free(C.byref(r))
+
+
+def sls_antenna_db(cfg, theta_deg, phi_deg):
+    return _lib.nr_sls_antenna_db(C.byref(cfg), theta_deg, phi_deg)
+
+
+def sls_eesm_db(sinr_db, beta):
+    import numpy as np
+    x = np.ascontiguousarray(sinr_db, dtype=np.float64)
+    return _lib.nr_sls_eesm_db(x.ctypes.data, len(x), beta)
+
+
+def sls_eesm_beta(mcs):
+    return _lib.nr_sls_eesm_beta(mcs)
+
+
+def sls_tilt_sweep(cfg, t0, t1, dt, obj="geo"):
+    """下倾扫描: 返回 (数组 [n, 3] = tilt, 边缘指标, 平均指标; 最优下倾)"""
+    import numpy as np
+    o = {"edge": 0, "mean": 1, "geo": 2}[obj]
+    out = np.zeros(3 * 128)
+    best = C.c_double(float("nan"))
+    n = _lib.nr_sls_tilt_sweep(C.byref(cfg), t0, t1, dt, o, out.ctypes.data, 128, C.byref(best))
+    if n <= 0:
+        raise ValueError("sls: tilt sweep failed")
+    return out[:3 * n].reshape(n, 3), best.value

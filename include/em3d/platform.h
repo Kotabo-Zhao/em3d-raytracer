@@ -29,6 +29,10 @@ static inline int em3d_atomic_load(const em3d_atomic_int *a) {
 /* 高精度单调时钟（毫秒） */
 double em3d_time_ms(void);
 
+/* 构建时的源码版本 (git describe --always --dirty, 构建系统通过 -DEM3D_GIT_HASH 注入;
+   未注入时为 "unknown")。所有结果文件的元数据都带上它, 用于追溯与复现。 */
+const char *em3d_git_hash(void);
+
 /* 逻辑 CPU 核心数（至少返回 1） */
 int em3d_cpu_count(void);
 

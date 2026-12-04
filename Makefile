@@ -19,7 +19,8 @@ CORE_SRCS := \
     src/core/platform.c src/core/scene.c src/core/curved.c src/core/rt3.c \
     src/core/channel.c src/core/models.c src/core/interf.c src/core/phy_legacy.c \
     src/core/rawce.c src/core/ne_engine.c src/core/mimo_rx.c src/core/pdcch_rx.c \
-    src/core/gpu_pack.c src/core/nrldpc.c src/core/nr_tx.c src/core/nr_ce.c src/core/nr_csi.c src/core/lte_turbo.c src/core/nr_phy.c src/core/nr_ic_audit.c
+    src/core/gpu_pack.c src/core/nrldpc.c src/core/nr_tx.c src/core/nr_ce.c src/core/nr_csi.c src/core/lte_turbo.c src/core/nr_phy.c src/core/nr_ic_audit.c \
+    src/core/json.c src/core/npy.c src/core/nr_cfg.c
 
 GL_C_SRCS := src/gui_win32/glcore.c src/gui_win32/gfx.c src/gui_win32/render.c
 IMGUI_SRCS := \
@@ -28,6 +29,10 @@ IMGUI_SRCS := \
     third_party/imgui/imgui_impl_win32.cpp third_party/imgui/imgui_impl_opengl3.cpp \
     third_party/implot/implot.cpp third_party/implot/implot_items.cpp \
     src/gui_win32/studio_app.cpp
+
+# 源码版本写进库 (em3d_git_hash), 结果文件元数据据此追溯。只在版本变化时更新 stamp, 避免每次全量重编
+GIT_HASH := $(shell git describe --always --dirty --abbrev=12 2>/dev/null || echo unknown)
+GIT_STAMP = $(BUILD_DIR)/git_hash.stamp
 
 CORE_OBJS := $(patsubst src/core/%.c,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 CORE_LIB  := $(BUILD_DIR)/libem3d_core.a
@@ -54,6 +59,15 @@ $(BUILD_DIR)/obj:
 
 $(BUILD_DIR)/obj/%.o: src/core/%.c $(HDRS) | $(BUILD_DIR)/obj
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(GIT_STAMP): FORCE | $(BUILD_DIR)/obj
+	@echo '$(GIT_HASH)' | cmp -s - $@ || echo '$(GIT_HASH)' > $@
+$(BUILD_DIR)/obj/platform.o: $(GIT_STAMP)
+$(BUILD_DIR)/obj/platform.o: CFLAGS += -DEM3D_GIT_HASH='"$(GIT_HASH)"'
+$(BUILD_DIR)/winobj/src/core/platform.o: $(GIT_STAMP)
+$(BUILD_DIR)/winobj/src/core/platform.o: WIN_CFLAGS += -DEM3D_GIT_HASH='"$(GIT_HASH)"'
+.PHONY: FORCE
+FORCE:
 
 $(CORE_LIB): $(CORE_OBJS)
 	ar rcs $@ $^

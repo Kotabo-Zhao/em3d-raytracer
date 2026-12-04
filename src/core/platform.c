@@ -125,3 +125,8 @@ void em3d_once(em3d_once_t *once, em3d_once_fn fn) { pthread_once(once, fn); }
 void em3d_mutex_lock(em3d_mutex_t *m)   { pthread_mutex_lock(m); }
 void em3d_mutex_unlock(em3d_mutex_t *m) { pthread_mutex_unlock(m); }
 #endif
+
+#ifndef EM3D_GIT_HASH
+#define EM3D_GIT_HASH "unknown"
+#endif
+const char *em3d_git_hash(void) { return EM3D_GIT_HASH; }

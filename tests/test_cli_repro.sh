@@ -40,7 +40,7 @@ check "stop rule: every point runs >= ntb and <= max_tb TBs, stops after >= min_
 
 "$CLI" nr-sweep --chan awgn --snr 10:1:10 --ntb 4 --mcs 5 --prb 4 --dump dmp >/dev/null 2>&1
 check "dump: CE / EQ / LLR probes written as .npy with meta.json" \
-    sh -c "ls dmp/snr_+10.00/ce.h_est.npy dmp/snr_+10.00/eq.s_hat.npy dmp/snr_+10.00/llr.descr.npy dmp/snr_+10.00/meta.json && head -c 6 dmp/snr_+10.00/llr.raw.npy | grep -q NUMPY"
+    sh -c "ls dmp/snr_+10.00/ce.h_est.npy dmp/snr_+10.00/eq.s_hat.npy dmp/snr_+10.00/llr.descr.npy dmp/snr_+10.00/meta.json && head -c 6 dmp/snr_+10.00/llr.raw.npy | tail -c 5 | grep -q NUMPY"
 
 "$CLI" probe --scene tdl_a --freq 3.5 --save-config p.json --out p1.csv >/dev/null 2>&1
 "$CLI" probe --config p.json --out p2.csv >/dev/null 2>&1

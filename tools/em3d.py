@@ -36,6 +36,9 @@ class _ProbeSink(C.Structure):
 def _load():
     cand = [os.environ.get("EM3D_LIB")] if os.environ.get("EM3D_LIB") else []
     cand += [str(_ROOT / "build" / n) for n in ("libem3d.so", "libem3d.dylib", "em3d.dll")]
+    # 安装包布局 (tools/package.sh): <prefix>/share/em3d/python/em3d.py 与 <prefix>/lib/libem3d.so
+    _pfx = Path(__file__).resolve().parents[3] if len(Path(__file__).resolve().parents) > 3 else _ROOT
+    cand += [str(_pfx / "lib" / n) for n in ("libem3d.so", "libem3d.dylib")]
     for p in cand:
         if p and os.path.exists(p):
             lib = C.CDLL(p)

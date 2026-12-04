@@ -1,5 +1,8 @@
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1   /* macOS: _POSIX_C_SOURCE 会隐藏 _SC_NPROCESSORS_ONLN */
+#endif
 #endif
 /* platform.c — POSIX / Win32 线程与单调时钟实现 */
 #include "em3d/platform.h"

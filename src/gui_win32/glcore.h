@@ -1,7 +1,13 @@
 #ifndef GLCORE_H
 #define GLCORE_H
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#ifndef WINAPI
+#define WINAPI
+#endif
+#endif
 #include <stddef.h>
 
 typedef unsigned int   GLenum;
@@ -157,6 +163,10 @@ GLFN(void, glBindBufferBase, (GLenum, GLuint, GLuint));
 GLFN(void, glGetBufferSubData, (GLenum, GLintptr, GLsizeiptr, void*));
 #undef GLFN
 
+#ifndef _WIN32
+/* Linux / macOS: 窗口层 (GLFW) 在 gl_load 前提供 GL 函数取址 (glfwGetProcAddress) */
+void gl_set_loader(void *(*loader)(const char *name));
+#endif
 int  gl_load(void);          /* 返回 0 成功 */
 int  gl_has_compute(void);   /* 返回 1 表示支持 OpenGL 4.3 Compute Shader */
 

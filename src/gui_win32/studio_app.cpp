@@ -4,9 +4,7 @@
  * 实时可视化融入同一个主工作台面板 (Dear ImGui + ImPlot + OpenGL 3.3 PBR FBO)
  */
 #define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <commdlg.h>
-#include <dwmapi.h>
+#include "gui_port.h"   /* Windows: windows.h/commdlg/dwmapi; Linux/macOS: POSIX 适配 (P8) */
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,7 +13,11 @@
 #include <algorithm>
 
 #include "imgui.h"
+#ifdef _WIN32
 #include "imgui_impl_win32.h"
+#else
+#include "imgui_impl_glfw.h"
+#endif
 #include "imgui_impl_opengl3.h"
 #include "implot.h"
 
@@ -40,7 +42,9 @@ extern "C" {
 #include "em3d/pdcch_rx.h"
 }
 
+#ifdef _WIN32
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
+#endif
 
 #define WM_APP_DONE (WM_APP + 1)
 #define WM_APP_SINR (WM_APP + 2)
@@ -48,8 +52,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 
 /* ==================== 全局状态 ==================== */
 static HWND  g_hw = nullptr;
+#ifdef _WIN32
 static HDC   g_dc = nullptr;
 static HGLRC g_rc = nullptr;
+#endif
 static int   g_w = 1680, g_h = 980;
 static bool  g_running = true;
 static bool  g_dark_theme = true;
@@ -306,10 +312,12 @@ static void apply_studio_theme(bool dark) {
         c[ImGuiCol_TabSelected] = ImVec4(0.020f, 0.520f, 0.780f, 0.22f);
         ImPlot::StyleColorsLight();
     }
+#ifdef _WIN32
     if (g_hw) {
         BOOL dm = dark ? TRUE : FALSE;
         DwmSetWindowAttribute(g_hw, 20, &dm, sizeof(dm));
     }
+#endif
 }
 
 static void update_ui_scale() {
@@ -2489,13 +2497,9 @@ static void draw_studio_ui() {
     ImGui::End();
 }
 
-/* ==================== Win32 消息与 OpenGL 3.3 入口 ==================== */
-static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
-    if (ImGui_ImplWin32_WndProcHandler(hw, msg, wp, lp)) return true;
+/* ==================== 工作线程完成消息 (Win32 消息循环与 GLFW 主循环共用) ==================== */
+static LRESULT on_app_message(UINT msg, WPARAM wp) {
     switch (msg) {
-        case WM_SIZE:
-            if (wp != SIZE_MINIMIZED) { g_w = LOWORD(lp); g_h = HIWORD(lp); }
-            return 0;
         case WM_APP_DONE:
             g_busy = 0;
             if (g_work) {
@@ -2541,6 +2545,160 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
             free(j);
             return 0;
         }
+    }
+    return 0;
+}
+
+/* ==================== 平台无关的启动 / 每帧 / 退出 (Win32 与 GLFW 入口共用) ==================== */
+static const char *const k_ui_font_paths[] = {
+    "C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\msyh.ttf", "C:\\Windows\\Fonts\\simhei.ttf",
+    /* macOS */
+    "/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Medium.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    /* Linux (Noto CJK / 文泉驿 / Droid) */
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/fonts/wqy-microhei/wqy-microhei.ttc", "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+};
+static const char *const k_math_roman_paths[] = {
+    "C:\\Windows\\Fonts\\cambria.ttc", "C:\\Windows\\Fonts\\times.ttf", "C:\\Windows\\Fonts\\georgia.ttf",
+    "/System/Library/Fonts/Supplemental/Times New Roman.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSerif.ttf", "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+};
+static const char *const k_math_italic_paths[] = {
+    "C:\\Windows\\Fonts\\cambriai.ttf", "C:\\Windows\\Fonts\\timesi.ttf", "C:\\Windows\\Fonts\\georgiai.ttf",
+    "/System/Library/Fonts/Supplemental/Times New Roman Italic.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSerif-Italic.ttf", "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf",
+};
+
+static void studio_init_imgui_fonts() {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImPlot::CreateContext();
+    ImGuiIO &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    io.IniFilename = nullptr;
+
+    bool font_loaded = false;
+    static ImVector<ImWchar> full_ranges;
+    ImFontGlyphRangesBuilder builder;
+    builder.AddRanges(io.Fonts->GetGlyphRangesChineseFull());
+    static const ImWchar math_ranges[] = {
+        0x00A0, 0x00FF, /* Latin-1 (± × ÷ ° ² ³) */
+        0x0370, 0x03FF, /* Greek (α β γ δ ε θ λ μ π ρ σ τ φ ω Σ Δ Ω) */
+        0x2010, 0x205F, /* General Punctuation (′ — …) */
+        0x2070, 0x209F, /* Superscripts & Subscripts */
+        0x2100, 0x214F, /* Letterlike Symbols (ℂ ℝ ℤ) */
+        0x2190, 0x22FF, /* Arrows & Mathematical Operators (→ ← ⇒ ∑ ∏ √ ∞ ∠ ≈ ≠ ≤ ≥ ∈ ⊕) */
+        0x25A0, 0x25CF, /* Geometric Markers (● ■) */
+        0
+    };
+    builder.AddRanges(math_ranges);
+    builder.BuildRanges(&full_ranges);
+    for (const char *fp : k_ui_font_paths) {
+        if (GetFileAttributesA(fp) != INVALID_FILE_ATTRIBUTES) {
+            io.Fonts->AddFontFromFileTTF(fp, 24.0f, nullptr, full_ranges.Data);
+            font_loaded = true;
+            break;
+        }
+    }
+    if (!font_loaded) io.Fonts->AddFontDefault();
+    static ImVector<ImWchar> math_only_ranges;
+    ImFontGlyphRangesBuilder mb;
+    mb.AddRanges(io.Fonts->GetGlyphRangesDefault());
+    mb.AddRanges(math_ranges);
+    mb.BuildRanges(&math_only_ranges);
+    ImFontConfig mcfg;
+    mcfg.OversampleH = 4;
+    mcfg.OversampleV = 3;
+    mcfg.PixelSnapH  = true;
+    mcfg.RasterizerMultiply = 1.22f;
+    ImFontConfig mcfg_sm = mcfg;
+    mcfg_sm.RasterizerMultiply = 1.28f;
+    for (const char *mfp : k_math_roman_paths) {
+        if (GetFileAttributesA(mfp) != INVALID_FILE_ATTRIBUTES) {
+            g_math_font    = io.Fonts->AddFontFromFileTTF(mfp, 20.0f, &mcfg, math_only_ranges.Data);
+            g_math_font_sm = io.Fonts->AddFontFromFileTTF(mfp, 14.0f, &mcfg_sm, math_only_ranges.Data);
+            break;
+        }
+    }
+    for (const char *mfp : k_math_italic_paths) {
+        if (GetFileAttributesA(mfp) != INVALID_FILE_ATTRIBUTES) {
+            g_math_italic_font    = io.Fonts->AddFontFromFileTTF(mfp, 20.0f, &mcfg, math_only_ranges.Data);
+            g_math_italic_font_sm = io.Fonts->AddFontFromFileTTF(mfp, 14.0f, &mcfg_sm, math_only_ranges.Data);
+            break;
+        }
+    }
+    if (!g_math_italic_font) g_math_italic_font = g_math_font;
+    if (!g_math_italic_font_sm) g_math_italic_font_sm = g_math_font_sm ? g_math_font_sm : g_math_italic_font;
+
+}
+
+static void studio_init_state() {
+    apply_studio_theme(true);
+
+    scene_init(&g_sc, 200.0f);
+    g_sc.mode = SC_CITY; g_sc.seed = 42; g_sc.density = 0.55f;
+
+    memset(&g_cfg, 0, sizeof(g_cfg));
+    g_cfg.freq_ghz = 3.5f; g_cfg.tx_dbm = 23.0f; g_cfg.nrays = 6000;
+    g_cfg.max_ref = 2; g_cfg.max_trans = 1; g_cfg.coherent = 1;
+    g_cfg.capture = 1.0f; g_cfg.thresh_db = -140.0f; g_cfg.rx_h = 1.5f;
+    g_cfg.diffraction = 1; g_cfg.max_diff = 1; g_cfg.prop_mask = RT3_PROP_ALL;
+
+    g_view.show_rays = 1; g_view.show_heat = 1; g_view.show_grid = 1;
+    g_view.show_edges = 1; g_view.shadows = 1; g_view.sun_az = 0.85f;
+    g_view.sun_el = 0.72f; g_view.ray_stride = 6; g_view.exposure = 1.18f;
+
+    nr_default_cfg(&g_nrcfg);
+    g_nrcfg.n_rx = 2; g_nrcfg.n_layers = 2; g_nrcfg.snr_db = 14.0; g_nrcfg.snr_from_rt3 = 1;
+    g_nrcfg.ce_mode = NR_CE_DFT; g_nrcfg.ne_mode = NR_NE_NR_BB;
+    g_nrcfg.harq_mode = NR_HARQ_IR; g_nrcfg.max_retx = 4; g_nrcfg.ldpc_q_bits = 6;
+
+}
+
+static void studio_frame_body() {
+    ImGui::NewFrame();
+
+    draw_studio_ui();
+
+    ImGui::Render();
+    glViewport(0, 0, g_w, g_h);
+    glClearColor(0.039f, 0.051f, 0.082f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+}
+
+static void studio_shutdown_common(void (*platform_shutdown)()) {
+    g_cancel = 1; g_ib = 1;
+    if (g_sim_th)  { WaitForSingleObject(g_sim_th, 3000); CloseHandle(g_sim_th); }
+    if (g_sinr_th) { WaitForSingleObject(g_sinr_th, 3000); CloseHandle(g_sinr_th); }
+    if (g_nr_th)   { WaitForSingleObject(g_nr_th, 3000); CloseHandle(g_nr_th); }
+    if (g_sim)  rt3_destroy(g_sim);
+    if (g_work) rt3_destroy(g_work);
+    interf_free(&g_int);
+    if (g_fbo_tex) glDeleteTextures(1, &g_fbo_tex);
+    if (g_fbo_rbo) glDeleteTextures(1, &g_fbo_rbo);
+    if (g_fbo)     glDeleteFramebuffers(1, &g_fbo);
+    ImGui_ImplOpenGL3_Shutdown();
+    platform_shutdown();
+    ImPlot::DestroyContext();
+    ImGui::DestroyContext();
+    render_free();
+    scene_free(&g_sc);
+}
+
+#ifdef _WIN32
+/* ==================== Win32 消息与 OpenGL 3.3 入口 ==================== */
+static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp) {
+    if (ImGui_ImplWin32_WndProcHandler(hw, msg, wp, lp)) return true;
+    switch (msg) {
+        case WM_SIZE:
+            if (wp != SIZE_MINIMIZED) { g_w = LOWORD(lp); g_h = HIWORD(lp); }
+            return 0;
+        case WM_APP_DONE:
+        case WM_APP_SINR:
+        case WM_APP_NR:
+            return on_app_message(msg, wp);
         case WM_DESTROY:
             g_running = false;
             PostQuitMessage(0);
@@ -2613,103 +2771,10 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
     }
     if (render_init() != 0) return 1;
 
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImPlot::CreateContext();
-    ImGuiIO &io = ImGui::GetIO();
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.IniFilename = nullptr;
-
-    const char *font_paths[] = {
-        "C:\\Windows\\Fonts\\msyh.ttc",
-        "C:\\Windows\\Fonts\\msyh.ttf",
-        "C:\\Windows\\Fonts\\simhei.ttf"
-    };
-    bool font_loaded = false;
-    static ImVector<ImWchar> full_ranges;
-    ImFontGlyphRangesBuilder builder;
-    builder.AddRanges(io.Fonts->GetGlyphRangesChineseFull());
-    static const ImWchar math_ranges[] = {
-        0x00A0, 0x00FF, /* Latin-1 (± × ÷ ° ² ³) */
-        0x0370, 0x03FF, /* Greek (α β γ δ ε θ λ μ π ρ σ τ φ ω Σ Δ Ω) */
-        0x2010, 0x205F, /* General Punctuation (′ — …) */
-        0x2070, 0x209F, /* Superscripts & Subscripts */
-        0x2100, 0x214F, /* Letterlike Symbols (ℂ ℝ ℤ) */
-        0x2190, 0x22FF, /* Arrows & Mathematical Operators (→ ← ⇒ ∑ ∏ √ ∞ ∠ ≈ ≠ ≤ ≥ ∈ ⊕) */
-        0x25A0, 0x25CF, /* Geometric Markers (● ■) */
-        0
-    };
-    builder.AddRanges(math_ranges);
-    builder.BuildRanges(&full_ranges);
-    for (const char *fp : font_paths) {
-        if (GetFileAttributesA(fp) != INVALID_FILE_ATTRIBUTES) {
-            io.Fonts->AddFontFromFileTTF(fp, 24.0f, nullptr, full_ranges.Data);
-            font_loaded = true;
-            break;
-        }
-    }
-    if (!font_loaded) io.Fonts->AddFontDefault();
-    const char *math_roman_fonts[] = {
-        "C:\\Windows\\Fonts\\cambria.ttc",
-        "C:\\Windows\\Fonts\\times.ttf",
-        "C:\\Windows\\Fonts\\georgia.ttf"
-    };
-    const char *math_italic_fonts[] = {
-        "C:\\Windows\\Fonts\\cambriai.ttf",
-        "C:\\Windows\\Fonts\\timesi.ttf",
-        "C:\\Windows\\Fonts\\georgiai.ttf"
-    };
-    static ImVector<ImWchar> math_only_ranges;
-    ImFontGlyphRangesBuilder mb;
-    mb.AddRanges(io.Fonts->GetGlyphRangesDefault());
-    mb.AddRanges(math_ranges);
-    mb.BuildRanges(&math_only_ranges);
-    ImFontConfig mcfg;
-    mcfg.OversampleH = 4;
-    mcfg.OversampleV = 3;
-    mcfg.PixelSnapH  = true;
-    mcfg.RasterizerMultiply = 1.22f;
-    ImFontConfig mcfg_sm = mcfg;
-    mcfg_sm.RasterizerMultiply = 1.28f;
-    for (const char *mfp : math_roman_fonts) {
-        if (GetFileAttributesA(mfp) != INVALID_FILE_ATTRIBUTES) {
-            g_math_font    = io.Fonts->AddFontFromFileTTF(mfp, 20.0f, &mcfg, math_only_ranges.Data);
-            g_math_font_sm = io.Fonts->AddFontFromFileTTF(mfp, 14.0f, &mcfg_sm, math_only_ranges.Data);
-            break;
-        }
-    }
-    for (const char *mfp : math_italic_fonts) {
-        if (GetFileAttributesA(mfp) != INVALID_FILE_ATTRIBUTES) {
-            g_math_italic_font    = io.Fonts->AddFontFromFileTTF(mfp, 20.0f, &mcfg, math_only_ranges.Data);
-            g_math_italic_font_sm = io.Fonts->AddFontFromFileTTF(mfp, 14.0f, &mcfg_sm, math_only_ranges.Data);
-            break;
-        }
-    }
-    if (!g_math_italic_font) g_math_italic_font = g_math_font;
-    if (!g_math_italic_font_sm) g_math_italic_font_sm = g_math_font_sm ? g_math_font_sm : g_math_italic_font;
-
+    studio_init_imgui_fonts();
     ImGui_ImplWin32_InitForOpenGL(g_hw);
     ImGui_ImplOpenGL3_Init("#version 330");
-    apply_studio_theme(true);
-
-    scene_init(&g_sc, 200.0f);
-    g_sc.mode = SC_CITY; g_sc.seed = 42; g_sc.density = 0.55f;
-
-    memset(&g_cfg, 0, sizeof(g_cfg));
-    g_cfg.freq_ghz = 3.5f; g_cfg.tx_dbm = 23.0f; g_cfg.nrays = 6000;
-    g_cfg.max_ref = 2; g_cfg.max_trans = 1; g_cfg.coherent = 1;
-    g_cfg.capture = 1.0f; g_cfg.thresh_db = -140.0f; g_cfg.rx_h = 1.5f;
-    g_cfg.diffraction = 1; g_cfg.max_diff = 1; g_cfg.prop_mask = RT3_PROP_ALL;
-
-    g_view.show_rays = 1; g_view.show_heat = 1; g_view.show_grid = 1;
-    g_view.show_edges = 1; g_view.shadows = 1; g_view.sun_az = 0.85f;
-    g_view.sun_el = 0.72f; g_view.ray_stride = 6; g_view.exposure = 1.18f;
-
-    nr_default_cfg(&g_nrcfg);
-    g_nrcfg.n_rx = 2; g_nrcfg.n_layers = 2; g_nrcfg.snr_db = 14.0; g_nrcfg.snr_from_rt3 = 1;
-    g_nrcfg.ce_mode = NR_CE_DFT; g_nrcfg.ne_mode = NR_NE_NR_BB;
-    g_nrcfg.harq_mode = NR_HARQ_IR; g_nrcfg.max_retx = 4; g_nrcfg.ldpc_q_bits = 6;
-
+    studio_init_state();
     ShowWindow(g_hw, show);
     UpdateWindow(g_hw);
     regen_scene(false);
@@ -2732,37 +2797,17 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int show) {
         update_ui_scale();
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplWin32_NewFrame();
-        ImGui::NewFrame();
-
-        draw_studio_ui();
-
-        ImGui::Render();
-        glViewport(0, 0, g_w, g_h);
-        glClearColor(0.039f, 0.051f, 0.082f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        studio_frame_body();
         SwapBuffers(g_dc);
         Sleep(1);
     }
 
-    g_cancel = 1; g_ib = 1;
-    if (g_sim_th)  { WaitForSingleObject(g_sim_th, 3000); CloseHandle(g_sim_th); }
-    if (g_sinr_th) { WaitForSingleObject(g_sinr_th, 3000); CloseHandle(g_sinr_th); }
-    if (g_nr_th)   { WaitForSingleObject(g_nr_th, 3000); CloseHandle(g_nr_th); }
-    if (g_sim)  rt3_destroy(g_sim);
-    if (g_work) rt3_destroy(g_work);
-    interf_free(&g_int);
-    if (g_fbo_tex) glDeleteTextures(1, &g_fbo_tex);
-    if (g_fbo_rbo) glDeleteTextures(1, &g_fbo_rbo);
-    if (g_fbo)     glDeleteFramebuffers(1, &g_fbo);
-    ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplWin32_Shutdown();
-    ImPlot::DestroyContext();
-    ImGui::DestroyContext();
-    render_free();
-    scene_free(&g_sc);
+    studio_shutdown_common(ImGui_ImplWin32_Shutdown);
     wglMakeCurrent(nullptr, nullptr);
     wglDeleteContext(g_rc);
     ReleaseDC(g_hw, g_dc);
     return 0;
 }
+#else  /* !_WIN32 */
+#include "main_glfw.inc"
+#endif

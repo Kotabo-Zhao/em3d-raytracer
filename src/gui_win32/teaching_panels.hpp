@@ -133,6 +133,80 @@ static const Em3dNpyArray *pb_get(int i, Em3dNpyType t) {
     return (g_pb[i].data && g_pb[i].dtype == t) ? &g_pb[i] : nullptr;
 }
 
+
+/* 发射机数字前端 (nr_rf): 记忆多项式 PA + ILA DPD / 相噪模板 / 频率相关 IQ / DC / SFO; 嵌在左栏 "4. 射频损伤" 面板里, 同 em3d_cli rf-chain */
+static void draw_rf_frontend_lab(void) {
+    static NrRfChainCfg s_c = [] { NrRfChainCfg c; nr_rf_chain_default(&c); c.dpd_iter = 2; return c; }();
+    static NrRfChainResult s_r0, s_r1;
+    static bool s_ok = false, s_dirty = true;
+    static std::vector<float> s_f, s_p0, s_p1, s_bo, s_evm0, s_evm1, s_aclr0, s_aclr1;
+    ImGui::TextColored(ImVec4(0.98f, 0.82f, 0.32f, 1.0f), "发射机 DFE: 记忆多项式 PA + ILA DPD (独立评估, 不影响上方链路)");
+    bool chg = false;
+    float bo = (float)s_c.backoff_db;
+    if (ImGui::SliderFloat("PA 回退 (相对 DAC 满幅)##rf", &bo, 4.0f, 20.0f, "%.1f dB")) { s_c.backoff_db = bo; chg = true; }
+    help_tip("Ding 2004 记忆多项式 PA (1/3/5 阶 × 3 抽头); DAC 满幅 0.8; OFDM PAPR 约 9~10 dB, 回退低于 PAPR 时 DAC 限幅");
+    static const char *pn_it[4] = { "无相噪", "3.5 GHz LO", "28 GHz LO", "自由振荡" };
+    int pn = s_c.pn_template + 1;
+    if (ImGui::Combo("相噪模板##rf", &pn, pn_it, 4)) { s_c.pn_template = pn - 1; chg = true; }
+    float g = (float)s_c.iq.gain_db, ph = (float)s_c.iq.phase_deg, sfo = (float)s_c.sfo_ppm, dc = (float)s_c.iq.dc_re;
+    if (ImGui::SliderFloat("IQ 幅度失配##rf", &g, 0.0f, 2.0f, "%.2f dB")) { s_c.iq.gain_db = g; chg = true; }
+    if (ImGui::SliderFloat("IQ 相位失配##rf", &ph, 0.0f, 10.0f, "%.1f°")) { s_c.iq.phase_deg = ph; chg = true; }
+    float hq1 = (float)s_c.iq.h_q[1];
+    if (ImGui::SliderFloat("Q 路 FIR 第2抽头 (频率相关)##rf", &hq1, -0.1f, 0.1f, "%.3f")) {
+        s_c.iq.h_q[1] = hq1; s_c.iq.n_taps = hq1 != 0.0f ? 2 : 1; chg = true;
+    }
+    if (ImGui::SliderFloat("DC 偏置 (I)##rf", &dc, 0.0f, 0.05f, "%.3f")) { s_c.iq.dc_re = dc; chg = true; }
+    if (ImGui::SliderFloat("SFO##rf", &sfo, -100.0f, 100.0f, "%.1f ppm")) { s_c.sfo_ppm = sfo; chg = true; }
+    bool comp = s_c.sfo_comp != 0;
+    if (ImGui::Checkbox("SFO + CPE 补偿##rf", &comp)) { s_c.sfo_comp = s_c.cpe_comp = comp ? 1 : 0; chg = true; }
+    ImGui::SameLine();
+    bool sweep = ImGui::Button("回退扫描 6~16 dB##rf");
+    s_dirty |= chg;
+    if (s_dirty && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {   /* 拖动滑块时不重算 (每次约 0.1~0.3 s) */
+        s_dirty = false;
+        static double p0[512], p1[512];
+        NrRfChainCfg c = s_c;
+        c.dpd_en = 0; bool a = nr_rf_chain_run(&c, &s_r0, p0, 512) == 0;
+        c.dpd_en = 1; bool b = nr_rf_chain_run(&c, &s_r1, p1, 512) == 0;
+        s_ok = a && b;
+        s_f.resize(512); s_p0.resize(512); s_p1.resize(512);
+        for (int k = 0; k < 512; k++) { s_f[k] = (k - 256) / 512.0f; s_p0[k] = (float)p0[k]; s_p1[k] = (float)p1[k]; }
+    }
+    if (sweep) {
+        s_bo.clear(); s_evm0.clear(); s_evm1.clear(); s_aclr0.clear(); s_aclr1.clear();
+        for (double b = 6.0; b <= 16.0 + 1e-9; b += 1.0) {
+            NrRfChainCfg c = s_c; c.backoff_db = b; NrRfChainResult r0, r1;
+            c.dpd_en = 0; nr_rf_chain_run(&c, &r0, NULL, 0);
+            c.dpd_en = 1; nr_rf_chain_run(&c, &r1, NULL, 0);
+            s_bo.push_back((float)b); s_evm0.push_back((float)r0.evm_pct); s_evm1.push_back((float)r1.evm_pct);
+            s_aclr0.push_back((float)fmin(r0.aclr_lo_db, r0.aclr_hi_db)); s_aclr1.push_back((float)fmin(r1.aclr_lo_db, r1.aclr_hi_db));
+        }
+    }
+    if (!s_ok) { ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "rf-chain 运行失败"); return; }
+    ImGui::Text("EVM %.2f%% → DPD %.2f%% | ACLR %.1f/%.1f → %.1f/%.1f dB", s_r0.evm_pct, s_r1.evm_pct,
+                s_r0.aclr_lo_db, s_r0.aclr_hi_db, s_r1.aclr_lo_db, s_r1.aclr_hi_db);
+    ImGui::TextDisabled("PAPR %.1f dB | 限幅 %.2f%% | PN RMS %.2f° | IRR %.1f dB | DC 估计 %.4f | SFO 估计 %.2f ppm%s",
+                        s_r0.papr_db, s_r1.clip_pct, s_r0.pn_rms_deg, std::isfinite(s_r0.irr_db) ? s_r0.irr_db : 999.0,
+                        s_r0.dc_est_re, s_r0.sfo_est_ppm, "");
+    if (s_c.sfo_comp) ImGui::TextDisabled("补偿后 EVM %.2f%% (无 DPD) / %.2f%% (DPD)", s_r0.evm_comp_pct, s_r1.evm_comp_pct);
+    if (ImPlot::BeginPlot("发射频谱 (Welch, 以 fs 归一)##rfpsd", ImVec2(-1, S(170.0f)))) {
+        ImPlot::SetupAxes("f / fs", "PSD (dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+        ImPlot::PlotLine("无 DPD", s_f.data(), s_p0.data(), 512);
+        ImPlot::PlotLine("ILA DPD", s_f.data(), s_p1.data(), 512);
+        ImPlot::EndPlot();
+    }
+    if (!s_bo.empty() && ImPlot::BeginPlot("EVM / ACLR 随回退##rfbo", ImVec2(-1, S(160.0f)))) {
+        ImPlot::SetupAxes("回退 (dB)", "EVM (%)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+        ImPlot::SetupAxis(ImAxis_Y2, "ACLR (dB)", ImPlotAxisFlags_AuxDefault | ImPlotAxisFlags_AutoFit);
+        ImPlot::PlotLine("EVM 无DPD", s_bo.data(), s_evm0.data(), (int)s_bo.size());
+        ImPlot::PlotLine("EVM DPD", s_bo.data(), s_evm1.data(), (int)s_bo.size());
+        ImPlot::SetAxes(ImAxis_X1, ImAxis_Y2);
+        ImPlot::PlotLine("ACLR 无DPD", s_bo.data(), s_aclr0.data(), (int)s_bo.size());
+        ImPlot::PlotLine("ACLR DPD", s_bo.data(), s_aclr1.data(), (int)s_bo.size());
+        ImPlot::EndPlot();
+    }
+}
+
 static void draw_probe_replay() {
     if (!ImGui::CollapsingHeader("探针导出与回放 (CE / 均衡 / LLR, .npy)")) return;
     if (ImGui::Button("导出当前链路探针并回放")) probe_export_current();

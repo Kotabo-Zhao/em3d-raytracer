@@ -91,6 +91,26 @@ def _load():
         "nr_cell_search": (C.c_int, [C.c_void_p, C.c_void_p, C.c_int, C.c_void_p]),
         "nr_olla_init": (None, [C.c_void_p, C.c_double, C.c_double]),
         "nr_olla_run_link": (C.c_int, [C.c_void_p, C.c_void_p, C.c_void_p, C.c_double, C.c_int, C.c_void_p, C.c_void_p]),
+        # P4 射频与数字前端 (include/em3d/nr_rf.h)
+        "nr_pa_default": (None, [C.c_void_p]),
+        "nr_mp_apply": (None, [C.c_void_p, C.c_void_p, C.c_void_p, C.c_int]),
+        "nr_dac_clip": (C.c_int, [C.c_void_p, C.c_int, C.c_double]),
+        "nr_dpd_train": (C.c_int, [C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_int, C.c_double, C.c_void_p]),
+        "nr_pn_template_count": (C.c_int, []),
+        "nr_pn_template": (C.c_void_p, [C.c_int]),
+        "nr_pn_psd_dbc": (C.c_double, [C.c_void_p, C.c_double]),
+        "nr_pn_rms_rad": (C.c_double, [C.c_void_p, C.c_double, C.c_double]),
+        "nr_pn_generate": (C.c_int, [C.c_void_p, C.c_double, C.c_int, C.c_uint64, C.c_void_p]),
+        "nr_iq_default": (None, [C.c_void_p]),
+        "nr_iq_apply": (None, [C.c_void_p, C.c_void_p, C.c_void_p, C.c_int]),
+        "nr_iq_irr_db": (C.c_double, [C.c_void_p, C.c_double]),
+        "nr_sfo_resample": (None, [C.c_void_p, C.c_int, C.c_double, C.c_void_p]),
+        "nr_evm_pct": (C.c_double, [C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_int]),
+        "nr_psd_welch": (C.c_int, [C.c_void_p, C.c_int, C.c_int, C.c_void_p]),
+        "nr_aclr_db": (C.c_int, [C.c_void_p, C.c_int, C.c_double, C.c_double, C.c_void_p, C.c_void_p]),
+        "nr_tx_filter": (C.c_int, [C.c_void_p, C.c_int, C.c_double, C.c_int]),
+        "nr_rf_chain_default": (None, [C.c_void_p]),
+        "nr_rf_chain_run": (C.c_int, [C.c_void_p, C.c_void_p, C.c_void_p, C.c_int]),
     }
     for name, (res, args) in sig.items():
         f = getattr(lib, name)
@@ -426,3 +446,172 @@ def olla_link(cfg, ch, target=0.1, step_db=0.5, bias_db=3.0, n_tb=100):
     if _lib.nr_olla_run_link(o, cfg._buf, ch._buf, bias_db, n_tb, C.byref(st), tr.ctypes.data) != 0:
         raise RuntimeError("olla run failed")
     return st, tr
+
+
+# ---------------- P4: 射频与数字前端 ----------------
+class MemPoly(C.Structure):
+    _fields_ = [("K", C.c_int), ("M", C.c_int), ("re", (C.c_double * 4) * 4), ("im", (C.c_double * 4) * 4)]
+
+    def coeffs(self):
+        """complex 数组 [K, M]"""
+        import numpy as np
+        return np.array([[complex(self.re[k][m], self.im[k][m]) for m in range(self.M)] for k in range(self.K)])
+
+
+class PnTemplate(C.Structure):
+    _fields_ = [("name", C.c_char_p), ("psd0_dbc", C.c_double), ("n_p", C.c_int), ("n_z", C.c_int),
+                ("fp", C.c_double * 4), ("fz", C.c_double * 4)]
+
+
+class IqImb(C.Structure):
+    _fields_ = [("gain_db", C.c_double), ("phase_deg", C.c_double), ("n_taps", C.c_int),
+                ("h_i", C.c_double * 5), ("h_q", C.c_double * 5), ("dc_re", C.c_double), ("dc_im", C.c_double)]
+
+
+class RfChainCfg(C.Structure):
+    _fields_ = [("n_prb", C.c_int), ("osr", C.c_int), ("backoff_db", C.c_double), ("dpd_en", C.c_int),
+                ("dpd_iter", C.c_int), ("pn_template", C.c_int), ("iq", IqImb), ("sfo_ppm", C.c_double),
+                ("sfo_comp", C.c_int), ("cpe_comp", C.c_int), ("seed", C.c_uint64)]
+
+
+class RfChainResult(C.Structure):
+    _fields_ = [("evm_pct", C.c_double), ("clip_pct", C.c_double), ("aclr_lo_db", C.c_double), ("aclr_hi_db", C.c_double),
+                ("papr_db", C.c_double), ("pn_rms_deg", C.c_double), ("irr_db", C.c_double), ("dc_est_re", C.c_double),
+                ("dc_est_im", C.c_double), ("sfo_est_ppm", C.c_double), ("evm_comp_pct", C.c_double), ("nfft", C.c_int)]
+
+    def to_dict(self):
+        return {k: getattr(self, k) for k, _ in self._fields_}
+
+
+def _c64(x):
+    import numpy as np
+    return np.ascontiguousarray(x, dtype=np.complex64)
+
+
+def pa_default():
+    p = MemPoly()
+    _lib.nr_pa_default(C.byref(p))
+    return p
+
+
+def mp_apply(poly, x):
+    import numpy as np
+    xi = _c64(x)
+    y = np.zeros_like(xi)
+    _lib.nr_mp_apply(C.byref(poly), xi.ctypes.data, y.ctypes.data, len(xi))
+    return y
+
+
+def dac_clip(x, a_max=0.8):
+    xi = _c64(x).copy()
+    n = _lib.nr_dac_clip(xi.ctypes.data, len(xi), a_max)
+    return xi, n
+
+
+def dpd_train(pa, x, K=3, M=3, n_iter=2, loading=1e-6):
+    xi = _c64(x)
+    d = MemPoly()
+    if _lib.nr_dpd_train(C.byref(pa), xi.ctypes.data, len(xi), K, M, n_iter, loading, C.byref(d)) != 0:
+        raise ValueError("DPD training failed (K/M out of range or singular)")
+    return d
+
+
+def pn_template(i):
+    p = _lib.nr_pn_template(i)
+    if not p:
+        raise IndexError(i)
+    return C.cast(p, C.POINTER(PnTemplate)).contents
+
+
+def pn_psd_dbc(t, f_hz):
+    return _lib.nr_pn_psd_dbc(C.byref(t), f_hz)
+
+
+def pn_rms_rad(t, f_lo, f_hi):
+    return _lib.nr_pn_rms_rad(C.byref(t), f_lo, f_hi)
+
+
+def pn_generate(t, fs, n, seed=1):
+    import numpy as np
+    phi = np.zeros(n)
+    if _lib.nr_pn_generate(C.byref(t), fs, n, seed, phi.ctypes.data) != 0:
+        raise ValueError("n must be a power of two >= 4")
+    return phi
+
+
+def iq_imb(gain_db=0.0, phase_deg=0.0, h_i=(1.0,), h_q=(1.0,), dc=0j):
+    q = IqImb()
+    _lib.nr_iq_default(C.byref(q))
+    q.gain_db, q.phase_deg = gain_db, phase_deg
+    q.n_taps = max(len(h_i), len(h_q))
+    for k in range(5):
+        q.h_i[k] = h_i[k] if k < len(h_i) else 0.0
+        q.h_q[k] = h_q[k] if k < len(h_q) else 0.0
+    q.dc_re, q.dc_im = dc.real, dc.imag
+    return q
+
+
+def iq_apply(q, x):
+    import numpy as np
+    xi = _c64(x)
+    y = np.zeros_like(xi)
+    _lib.nr_iq_apply(C.byref(q), xi.ctypes.data, y.ctypes.data, len(xi))
+    return y
+
+
+def iq_irr_db(q, f_norm):
+    return _lib.nr_iq_irr_db(C.byref(q), f_norm)
+
+
+def sfo_resample(x, ppm):
+    import numpy as np
+    xi = _c64(x)
+    y = np.zeros_like(xi)
+    _lib.nr_sfo_resample(xi.ctypes.data, len(xi), ppm, y.ctypes.data)
+    return y
+
+
+def evm_pct(ref, meas, n_sc, eq=True):
+    r, m = _c64(ref), _c64(meas)
+    return _lib.nr_evm_pct(r.ctypes.data, m.ctypes.data, len(r), n_sc, int(eq))
+
+
+def psd_welch(x, nfft):
+    import numpy as np
+    xi = _c64(x)
+    p = np.zeros(nfft)
+    if _lib.nr_psd_welch(xi.ctypes.data, len(xi), nfft, p.ctypes.data) == 0:
+        raise ValueError("nfft must be a power of two <= len(x)")
+    return p
+
+
+def aclr_db(x, bw_norm, offset_norm):
+    xi = _c64(x)
+    lo, hi = C.c_double(), C.c_double()
+    _lib.nr_aclr_db(xi.ctypes.data, len(xi), bw_norm, offset_norm, C.byref(lo), C.byref(hi))
+    return lo.value, hi.value
+
+
+def tx_filter(x, fc_norm, taps):
+    xi = _c64(x).copy()
+    if _lib.nr_tx_filter(xi.ctypes.data, len(xi), fc_norm, taps) != 0:
+        raise ValueError("taps must be odd >= 3, 0 < fc < 0.5")
+    return xi
+
+
+def rf_chain(psd_nfft=0, iq=None, **kw):
+    """发射链路一次评估 (nr_rf_chain_run); 关键字覆盖 RfChainCfg 字段; psd_nfft > 0 时附带 PSD (dB)"""
+    import numpy as np
+    c = RfChainCfg()
+    _lib.nr_rf_chain_default(C.byref(c))
+    if iq is not None:
+        c.iq = iq
+    for k, v in kw.items():
+        if not hasattr(c, k):
+            raise KeyError(k)
+        setattr(c, k, v)
+    r = RfChainResult()
+    psd = np.zeros(psd_nfft) if psd_nfft > 0 else None
+    if _lib.nr_rf_chain_run(C.byref(c), C.byref(r), psd.ctypes.data if psd is not None else None, psd_nfft) != 0:
+        raise ValueError("rf chain: invalid configuration")
+    return (r, psd) if psd is not None else r

@@ -32,6 +32,7 @@ extern "C" {
 #include "em3d/models.h"
 #include "em3d/phy_legacy.h"
 #include "em3d/nr_phy.h"
+#include "em3d/nr_rf.h"
 #include "em3d/nr_ic_audit.h"
 #include "em3d/pdcch_rx.h"
 }
@@ -1645,6 +1646,8 @@ static void draw_studio_ui() {
                                 g_nr.auto_ri_dropped ? " | Auto-RI已降秩" : "");
             if (rt_chg) run_probe_at(g_rb);
             else if (rf_chg) start_nr();
+            ImGui::Separator();
+            draw_rf_frontend_lab();
         }
         ImGui::EndChild();
 

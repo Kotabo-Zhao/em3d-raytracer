@@ -20,7 +20,7 @@ CORE_SRCS := \
     src/core/channel.c src/core/models.c src/core/interf.c src/core/phy_legacy.c \
     src/core/rawce.c src/core/ne_engine.c src/core/mimo_rx.c src/core/pdcch_rx.c \
     src/core/gpu_pack.c src/core/nrldpc.c src/core/nr_tx.c src/core/nr_ce.c src/core/nr_csi.c src/core/lte_turbo.c src/core/nr_phy.c src/core/nr_ic_audit.c \
-    src/core/json.c src/core/npy.c src/core/nr_cfg.c src/core/nr_grid.c src/core/chan38901.c src/core/nr_rx.c
+    src/core/json.c src/core/npy.c src/core/nr_cfg.c src/core/nr_grid.c src/core/chan38901.c src/core/nr_rx.c src/core/nr_rf.c
 
 GL_C_SRCS := src/gui_win32/glcore.c src/gui_win32/gfx.c src/gui_win32/render.c
 IMGUI_SRCS := \
@@ -38,7 +38,7 @@ CORE_OBJS := $(patsubst src/core/%.c,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 CORE_LIB  := $(BUILD_DIR)/libem3d_core.a
 CLI_BIN   := $(BUILD_DIR)/em3d_cli
 BENCH_BIN := $(BUILD_DIR)/em3d_bench
-TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety $(BUILD_DIR)/test_gpu_pack $(BUILD_DIR)/test_bvh_brute $(BUILD_DIR)/test_run_meta $(BUILD_DIR)/test_nr_grid $(BUILD_DIR)/test_chan38901 $(BUILD_DIR)/test_nr_rx
+TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety $(BUILD_DIR)/test_gpu_pack $(BUILD_DIR)/test_bvh_brute $(BUILD_DIR)/test_run_meta $(BUILD_DIR)/test_nr_grid $(BUILD_DIR)/test_chan38901 $(BUILD_DIR)/test_nr_rx $(BUILD_DIR)/test_nr_rf
 
 WINCC     ?= x86_64-w64-mingw32-gcc
 WINCXX    ?= x86_64-w64-mingw32-g++
@@ -97,6 +97,7 @@ test-py: $(SHARED_LIB) $(CLI_BIN)
 	python3 tests/test_nr_grid_ref.py
 	python3 tests/test_chan38901_ref.py
 	python3 tests/test_nr_rx_ref.py
+	python3 tests/test_nr_rf_ref.py
 
 # 固定种子基准: 输出耗时与结果校验和 (校验和在重复/线程数之间不一致时退出码 2)
 bench: $(BENCH_BIN)

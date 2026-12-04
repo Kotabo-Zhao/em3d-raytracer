@@ -19,7 +19,8 @@ CORE_SRCS := \
     src/core/platform.c src/core/scene.c src/core/curved.c src/core/rt3.c \
     src/core/channel.c src/core/models.c src/core/interf.c src/core/phy_legacy.c \
     src/core/rawce.c src/core/ne_engine.c src/core/mimo_rx.c src/core/pdcch_rx.c \
-    src/core/gpu_pack.c src/core/nrldpc.c src/core/nr_tx.c src/core/nr_ce.c src/core/nr_csi.c src/core/lte_turbo.c src/core/nr_phy.c src/core/nr_ic_audit.c
+    src/core/gpu_pack.c src/core/nrldpc.c src/core/nr_tx.c src/core/nr_ce.c src/core/nr_csi.c src/core/lte_turbo.c src/core/nr_phy.c src/core/nr_ic_audit.c \
+    src/core/json.c src/core/npy.c src/core/nr_cfg.c
 
 GL_C_SRCS := src/gui_win32/glcore.c src/gui_win32/gfx.c src/gui_win32/render.c
 IMGUI_SRCS := \
@@ -29,11 +30,15 @@ IMGUI_SRCS := \
     third_party/implot/implot.cpp third_party/implot/implot_items.cpp \
     src/gui_win32/studio_app.cpp
 
+# 源码版本写进库 (em3d_git_hash), 结果文件元数据据此追溯。只在版本变化时更新 stamp, 避免每次全量重编
+GIT_HASH := $(shell git describe --always --dirty --abbrev=12 2>/dev/null || echo unknown)
+GIT_STAMP = $(BUILD_DIR)/git_hash.stamp
+
 CORE_OBJS := $(patsubst src/core/%.c,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 CORE_LIB  := $(BUILD_DIR)/libem3d_core.a
 CLI_BIN   := $(BUILD_DIR)/em3d_cli
 BENCH_BIN := $(BUILD_DIR)/em3d_bench
-TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety $(BUILD_DIR)/test_gpu_pack $(BUILD_DIR)/test_bvh_brute
+TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety $(BUILD_DIR)/test_gpu_pack $(BUILD_DIR)/test_bvh_brute $(BUILD_DIR)/test_run_meta
 
 WINCC     ?= x86_64-w64-mingw32-gcc
 WINCXX    ?= x86_64-w64-mingw32-g++
@@ -45,7 +50,7 @@ WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopen
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
 
-.PHONY: all test win64 clean tsan asan glsl-check bench bench-quick
+.PHONY: all test win64 clean tsan asan glsl-check bench bench-quick shared test-py
 
 all: $(CORE_LIB) $(CLI_BIN)
 
@@ -54,6 +59,15 @@ $(BUILD_DIR)/obj:
 
 $(BUILD_DIR)/obj/%.o: src/core/%.c $(HDRS) | $(BUILD_DIR)/obj
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(GIT_STAMP): FORCE | $(BUILD_DIR)/obj
+	@echo '$(GIT_HASH)' | cmp -s - $@ || echo '$(GIT_HASH)' > $@
+$(BUILD_DIR)/obj/platform.o: $(GIT_STAMP)
+$(BUILD_DIR)/obj/platform.o: CFLAGS += -DEM3D_GIT_HASH='"$(GIT_HASH)"'
+$(BUILD_DIR)/winobj/src/core/platform.o: $(GIT_STAMP)
+$(BUILD_DIR)/winobj/src/core/platform.o: WIN_CFLAGS += -DEM3D_GIT_HASH='"$(GIT_HASH)"'
+.PHONY: FORCE
+FORCE:
 
 $(CORE_LIB): $(CORE_OBJS)
 	ar rcs $@ $^
@@ -67,18 +81,34 @@ $(BUILD_DIR)/test_%: tests/test_%.c $(CORE_LIB)
 $(BENCH_BIN): bench/em3d_bench.c $(CORE_LIB)
 	$(CC) $(CFLAGS) bench/em3d_bench.c $(CORE_LIB) -o $@ $(LDFLAGS)
 
+# Python 绑定 (tools/em3d.py, ctypes) 用的共享库: 同一组核心源码以 -fPIC 另编一份
+PIC_OBJS  := $(patsubst src/core/%.c,$(BUILD_DIR)/picobj/%.o,$(CORE_SRCS))
+SHARED_LIB := $(BUILD_DIR)/libem3d.so
+$(BUILD_DIR)/picobj/%.o: src/core/%.c $(HDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -fPIC -c $< -o $@
+$(BUILD_DIR)/picobj/platform.o: $(GIT_STAMP)
+$(BUILD_DIR)/picobj/platform.o: CFLAGS += -DEM3D_GIT_HASH='"$(GIT_HASH)"'
+$(SHARED_LIB): $(PIC_OBJS)
+	$(CC) -shared $^ -o $@ $(LDFLAGS)
+shared: $(SHARED_LIB)
+test-py: $(SHARED_LIB) $(CLI_BIN)
+	python3 tests/test_python_binding.py
+
 # 固定种子基准: 输出耗时与结果校验和 (校验和在重复/线程数之间不一致时退出码 2)
 bench: $(BENCH_BIN)
 	./$(BENCH_BIN) --csv $(BUILD_DIR)/bench.csv
 bench-quick: $(BENCH_BIN)
 	./$(BENCH_BIN) --quick --csv $(BUILD_DIR)/bench_quick.csv
 
-test: $(TEST_BINS)
+test: $(TEST_BINS) $(CLI_BIN)
 	@set -e; \
 	for t in $(TEST_BINS); do \
 		echo "=== Running $$t ==="; \
 		./$$t; \
 	done; \
+	echo "=== Running tests/test_cli_repro.sh ==="; \
+	sh tests/test_cli_repro.sh $(CLI_BIN); \
 	echo "ALL UNIT TESTS PASSED!"
 
 $(BUILD_DIR)/winobj/%.o: %.c $(HDRS)

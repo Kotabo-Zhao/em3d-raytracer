@@ -5,6 +5,19 @@ set(CMAKE_CXX_STANDARD 17)
 
 file(GLOB CORE_SRCS "src/core/*.c")
 add_library(em3d_core STATIC ${CORE_SRCS})
+
+# 源码版本写进库 (em3d_git_hash), 结果文件元数据据此追溯 (配置时取值, 与 Makefile 口径一致)
+find_package(Git QUIET)
+set(EM3D_GIT_HASH "unknown")
+if(GIT_FOUND)
+    execute_process(COMMAND ${GIT_EXECUTABLE} describe --always --dirty --abbrev=12
+                    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} OUTPUT_VARIABLE EM3D_GIT_HASH
+                    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(NOT EM3D_GIT_HASH)
+        set(EM3D_GIT_HASH "unknown")
+    endif()
+endif()
+set_source_files_properties(src/core/platform.c PROPERTIES COMPILE_DEFINITIONS "EM3D_GIT_HASH=\"${EM3D_GIT_HASH}\"")
 target_include_directories(em3d_core PUBLIC include src/core)
 if(UNIX)
     target_link_libraries(em3d_core PUBLIC m pthread)

@@ -14,6 +14,15 @@
 
 /* 3GPP TS 38.214 Table 5.1.3.1-1 (64QAM, MCS 0..28) */
 #include "nr_phy_internal.h"
+#include "em3d/npy.h"
+
+/* 探针回调辅助: sink 为空时零开销 */
+static void nr_probe_emit(const NrProbeSink *pb, const char *name, int dtype, int ndim,
+                          int d0, int d1, int d2, const void *data) {
+    if (!pb || !pb->fn) return;
+    int shape[3] = { d0, d1, d2 };
+    pb->fn(pb->user, name, dtype, ndim, shape, data);
+}
 
 /* LDPC 图缓存 (线程安全)。
    旧实现为无锁全局 4 槽缓存: nr_sweep_snr 的并发 nr_run_avg 会同时读写槽位,
@@ -113,7 +122,8 @@ static void fft256_radix2(double *re, double *im, int inverse) {
 }
 
 static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
-                           NrLdpc *ldpc_cached, uint64_t seed, NrResult *out) {
+                           NrLdpc *ldpc_cached, uint64_t seed, NrResult *out,
+                           const NrProbeSink *probe) {
     memset(out, 0, sizeof(*out));
     int qm = 2; double rate = 0.5;
     if (nr_mcs_lookup(cfg->mcs_table, cfg->mcs, &qm, &rate) != 0) return -1;
@@ -1133,6 +1143,26 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             }
         }
         ce_mse_acc += (true_pow > 1e-12) ? (err_pow / true_pow) : 0.0;
+        if (probe && tx == 0) {
+            /* 探针 ce.*: 与上面 NMSE 统计使用同一个 "真值" 口径 (含 STO 残余相位斜坡) */
+            size_t nh = (size_t)n_sc * (size_t)n_rx * (size_t)n_lay;
+            float *pb_true = (float *)malloc(nh * 2 * sizeof(float));
+            float *pb_est  = (float *)malloc(nh * 2 * sizeof(float));
+            if (pb_true && pb_est) {
+                for (int sc = 0; sc < n_sc; sc++)
+                    for (int r = 0; r < n_rx; r++)
+                        for (int l = 0; l < n_lay; l++) {
+                            int idx = (sc * n_rx + r) * n_lay + l;
+                            double ph_n = sto_net_slope * (double)sc;
+                            C2 ht_eff = c2mul(c2(hTrueI[idx], hTrueQ[idx]), c2(cos(ph_n), sin(ph_n)));
+                            pb_true[2 * idx] = (float)ht_eff.re; pb_true[2 * idx + 1] = (float)ht_eff.im;
+                            pb_est[2 * idx] = (float)h_est_all[idx].re; pb_est[2 * idx + 1] = (float)h_est_all[idx].im;
+                        }
+                nr_probe_emit(probe, "ce.h_true", EM3D_NPY_C64, 3, n_sc, n_rx, n_lay, pb_true);
+                nr_probe_emit(probe, "ce.h_est",  EM3D_NPY_C64, 3, n_sc, n_rx, n_lay, pb_est);
+            }
+            free(pb_true); free(pb_est);
+        }
 
         /* 5e. 空间噪声协方差估计 (NE: Ideal / Blind Diff / 融合基带 融合 NE!) */
         memset(ne_imask, 0, sizeof(ne_imask));
@@ -1203,6 +1233,10 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         mcfg.diag_load_exp = 8;
         mcfg.quantize_s8_3 = cfg->llr_s8_3;
         mcfg.t_rho = 32.0;
+
+        /* 探针 eq.*: 首次传输时逐 RE 记录检测输出 */
+        float *pb_shat = (probe && tx == 0)
+            ? (float *)calloc((size_t)n_data_re * (size_t)n_lay * 2, sizeof(float)) : NULL;
 
         for (int sym = 0; sym < n_data_sym; sym++) {
             for (int sc = 0; sc < n_sc; sc++) {
@@ -1402,6 +1436,12 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 }
                 pds_mimo_detect_re(&mcfg, L_rb[rb], H_est_re, y_vec,
                                    &rx_llr_all[re_idx * n_lay * qm], s_hat_re);
+                if (pb_shat) {
+                    for (int l = 0; l < n_lay; l++) {
+                        pb_shat[2 * (re_idx * n_lay + l)]     = (float)s_hat_re[l].re;
+                        pb_shat[2 * (re_idx * n_lay + l) + 1] = (float)s_hat_re[l].im;
+                    }
+                }
                 if (tx == 0 && sym == 0 && sc == probe_sc) {
                     NrScProbe *sp = &out->sc_probe;
                     for (int l = 0; l < n_lay && l < 4; l++) {
@@ -1443,9 +1483,31 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             }
         }
 
+        if (pb_shat) {
+            float *pb_x = (float *)malloc((size_t)n_data_re * (size_t)n_lay * 2 * sizeof(float));
+            if (pb_x) {
+                for (int i = 0; i < n_data_re * n_lay; i++) { pb_x[2 * i] = txI[i]; pb_x[2 * i + 1] = txQ[i]; }
+                nr_probe_emit(probe, "eq.x_tx", EM3D_NPY_C64, 2, n_data_re, n_lay, 0, pb_x);
+            }
+            nr_probe_emit(probe, "eq.s_hat", EM3D_NPY_C64, 2, n_data_re, n_lay, 0, pb_shat);
+            free(pb_x);
+            free(pb_shat);
+            pb_shat = NULL;
+            nr_probe_emit(probe, "llr.raw", EM3D_NPY_F32, 1, G_total, 0, 0, rx_llr_all);
+        }
+
         /* 5g. 解扰 + HARQ 软合并 + 浮点/定点 LDPC 译码 + TB 级 CRC 校验 */
         for (int i = 0; i < G_total; i++) {
             if (scram_bits[i]) rx_llr_all[i] = -rx_llr_all[i];
+        }
+        if (probe && tx == 0) {
+            nr_probe_emit(probe, "llr.descr", EM3D_NPY_F32, 1, G_total, 0, 0, rx_llr_all);
+            uint8_t *pb_b = (uint8_t *)malloc((size_t)G_total);
+            if (pb_b) {
+                for (int i = 0; i < G_total; i++) pb_b[i] = (uint8_t)((tx_coded[i] ^ scram_bits[i]) & 1u);
+                nr_probe_emit(probe, "llr.tx_bits", EM3D_NPY_U8, 1, G_total, 0, 0, pb_b);
+                free(pb_b);
+            }
         }
 
         int all_cb_ok = 1;
@@ -2017,43 +2079,73 @@ cleanup_fail:
 
 int nr_run(const NrCfg *cfg, const PathList *pl, NrResult *out) {
     if (!cfg || !out) return -1;
-    return nr_run_internal(cfg, pl, NULL, cfg->seed, out);
+    int rc = nr_run_internal(cfg, pl, NULL, cfg->seed, out, NULL);
+    if (rc == 0) {
+        out->n_tb_run = 1;
+        out->n_tb_err = out->crc_ok ? 0 : 1;
+        nr_wilson_ci(out->n_tb_err, 1, 1.96, &out->bler_ci_lo, &out->bler_ci_hi);
+    }
+    return rc;
 }
+
+/* 单个 TB 的统计量。nr_run_avg 先把每个 TB 的结果写到按 TB 序号排列的数组里,
+   再按序号顺序归约: 结果与线程数 / 分块方式无关, 同一配置在任何机器上逐比特一致。 */
+typedef struct {
+    int    ok, pass;
+    double ber, tput, mse_lin, ne, it, tx, evm, sinr;
+} NrTbStat;
 
 typedef struct {
     const NrCfg *cfg;
     const PathList *pl;
     int bg, iLS, zc;
     int i_begin, i_end;
-    int n_ok, n_pass;
-    double ber_sum, tput_sum, mse_lin_sum, ne_sum, it_sum, tx_sum, evm_sum, sinr_sum;
-    NrResult last;
+    NrTbStat *stats;
+    NrResult last;          /* 本块中序号最大的成功 TB */
     int has_last;
+    int first_const_i;      /* 本块中第一个带星座采样的 TB 序号 (-1 = 无) */
+    int n_const;
+    float ci[256], cq[256];
+    unsigned char ce[256];
 } NrAvgWorkerCtx;
+
+static uint64_t nr_tb_seed(const NrCfg *cfg, int i) {
+    return (cfg->seed ? cfg->seed : 1ULL) + (uint64_t)i * 0x9E3779B97F4A7C15ULL;
+}
+
+static void nr_avg_run_range(NrAvgWorkerCtx *w, NrLdpc *ldpc) {
+    NrResult *cur = (NrResult *)calloc(1, sizeof(NrResult));
+    if (!cur) return;
+    for (int i = w->i_begin; i < w->i_end; i++) {
+        NrTbStat *st = &w->stats[i];
+        if (nr_run_internal(w->cfg, w->pl, ldpc, nr_tb_seed(w->cfg, i), cur, NULL) != 0) continue;
+        st->ok      = 1;
+        st->pass    = cur->crc_ok ? 1 : 0;
+        st->ber     = cur->ber;
+        st->tput    = cur->throughput_mbps;
+        st->mse_lin = pow(10.0, cur->ce_mse_db / 10.0);
+        st->evm     = cur->evm_pct;
+        st->sinr    = cur->post_sinr_db;
+        st->ne      = cur->ne_est_var;
+        st->it      = cur->avg_iters;
+        st->tx      = (double)cur->tx_used;
+        w->last = *cur;
+        w->has_last = 1;
+        if (w->first_const_i < 0 && cur->n_const > 0) {
+            w->first_const_i = i;
+            w->n_const = cur->n_const > 256 ? 256 : cur->n_const;
+            memcpy(w->ci, cur->const_i, (size_t)w->n_const * sizeof(float));
+            memcpy(w->cq, cur->const_q, (size_t)w->n_const * sizeof(float));
+            memcpy(w->ce, cur->const_err, (size_t)w->n_const * sizeof(unsigned char));
+        }
+    }
+    free(cur);
+}
 
 static void nr_avg_worker(void *arg) {
     NrAvgWorkerCtx *w = (NrAvgWorkerCtx *)arg;
     NrLdpc *ldpc_t = nrldpc_create(w->bg, w->iLS, w->zc);
-    NrResult *cur = (NrResult *)calloc(1, sizeof(NrResult));
-    if (cur) {
-        for (int i = w->i_begin; i < w->i_end; i++) {
-            uint64_t s = (w->cfg->seed ? w->cfg->seed : 1ULL) + (uint64_t)i * 0x9E3779B97F4A7C15ULL;
-            if (nr_run_internal(w->cfg, w->pl, ldpc_t, s, cur) != 0) continue;
-            w->last = *cur;
-            w->has_last = 1;
-            w->n_ok++;
-            if (cur->crc_ok) w->n_pass++;
-            w->ber_sum     += cur->ber;
-            w->tput_sum    += cur->throughput_mbps;
-            w->mse_lin_sum += pow(10.0, cur->ce_mse_db / 10.0);
-            w->evm_sum     += cur->evm_pct;
-            w->sinr_sum    += cur->post_sinr_db;
-            w->ne_sum      += cur->ne_est_var;
-            w->it_sum      += cur->avg_iters;
-            w->tx_sum      += (double)cur->tx_used;
-        }
-        free(cur);
-    }
+    nr_avg_run_range(w, ldpc_t);
     if (ldpc_t) nrldpc_destroy(ldpc_t);
 }
 
@@ -2083,78 +2175,72 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     NrLdpc *ldpc = nrldpc_get_cached(bg, iLS, zc);
     if (!ldpc) return -1;
 
+    NrTbStat *stats = (NrTbStat *)calloc((size_t)n_tb, sizeof(NrTbStat));
+    int n_thr = 1;
+    if (n_tb >= 4) {
+        n_thr = em3d_cpu_count();
+        if (n_thr > 4) n_thr = 4;
+        if (n_thr > n_tb) n_thr = n_tb;
+        if (n_thr < 2) n_thr = 2;
+    }
+    NrAvgWorkerCtx *wctx = stats ? (NrAvgWorkerCtx *)calloc((size_t)n_thr, sizeof(NrAvgWorkerCtx)) : NULL;
+    if (!stats || !wctx) {
+        free(stats); free(wctx);
+        nrldpc_release_cached(ldpc);
+        return -1;
+    }
+    for (int t = 0; t < n_thr; t++) {
+        wctx[t].cfg = cfg; wctx[t].pl = pl;
+        wctx[t].bg = bg; wctx[t].iLS = iLS; wctx[t].zc = zc;
+        wctx[t].i_begin = (int)(((long long)t * n_tb) / n_thr);
+        wctx[t].i_end   = (int)(((long long)(t + 1) * n_tb) / n_thr);
+        wctx[t].stats = stats;
+        wctx[t].first_const_i = -1;
+    }
+    if (n_thr == 1) {
+        nr_avg_run_range(&wctx[0], ldpc);
+    } else {
+        Em3dThread *th[4] = {0, 0, 0, 0};
+        for (int t = 0; t < n_thr; t++) th[t] = em3d_thread_create(nr_avg_worker, &wctx[t]);
+        for (int t = 0; t < n_thr; t++) {
+            if (th[t]) em3d_thread_join(th[t]);
+            else nr_avg_worker(&wctx[t]);
+        }
+    }
+
+    /* 按 TB 序号顺序归约 (与线程划分无关) */
     int n_ok = 0, n_pass = 0;
     double ber_sum = 0.0, tput_sum = 0.0, mse_lin_sum = 0.0, ne_sum = 0.0, it_sum = 0.0, tx_sum = 0.0, evm_sum = 0.0, sinr_sum = 0.0;
+    for (int i = 0; i < n_tb; i++) {
+        const NrTbStat *st = &stats[i];
+        if (!st->ok) continue;
+        n_ok++;
+        n_pass      += st->pass;
+        ber_sum     += st->ber;
+        tput_sum    += st->tput;
+        mse_lin_sum += st->mse_lin;
+        evm_sum     += st->evm;
+        sinr_sum    += st->sinr;
+        ne_sum      += st->ne;
+        it_sum      += st->it;
+        tx_sum      += st->tx;
+    }
     int saved_const = 0;
     float save_ci[256], save_cq[256];
     unsigned char save_ce[256];
     NrResult last;
     memset(&last, 0, sizeof(last));
-
-    if (n_tb >= 4) {
-        int n_thr = em3d_cpu_count();
-        if (n_thr > 4) n_thr = 4;
-        if (n_thr > n_tb) n_thr = n_tb;
-        if (n_thr < 2) n_thr = 2;
-        NrAvgWorkerCtx *wctx = (NrAvgWorkerCtx *)calloc((size_t)n_thr, sizeof(NrAvgWorkerCtx));
-        Em3dThread *th[4] = {0, 0, 0, 0};
-        if (wctx) {
-            for (int t = 0; t < n_thr; t++) {
-                wctx[t].cfg = cfg; wctx[t].pl = pl;
-                wctx[t].bg = bg; wctx[t].iLS = iLS; wctx[t].zc = zc;
-                wctx[t].i_begin = (t * n_tb) / n_thr;
-                wctx[t].i_end   = ((t + 1) * n_tb) / n_thr;
-                th[t] = em3d_thread_create(nr_avg_worker, &wctx[t]);
-            }
-            for (int t = 0; t < n_thr; t++) {
-                if (th[t]) em3d_thread_join(th[t]);
-                else nr_avg_worker(&wctx[t]);
-                n_ok        += wctx[t].n_ok;
-                n_pass      += wctx[t].n_pass;
-                ber_sum     += wctx[t].ber_sum;
-                tput_sum    += wctx[t].tput_sum;
-                mse_lin_sum += wctx[t].mse_lin_sum;
-                evm_sum     += wctx[t].evm_sum;
-                sinr_sum    += wctx[t].sinr_sum;
-                ne_sum      += wctx[t].ne_sum;
-                it_sum      += wctx[t].it_sum;
-                tx_sum      += wctx[t].tx_sum;
-                if (wctx[t].has_last) {
-                    last = wctx[t].last;
-                    if (!saved_const && last.n_const > 0) {
-                        saved_const = last.n_const;
-                        memcpy(save_ci, last.const_i, (size_t)saved_const * sizeof(float));
-                        memcpy(save_cq, last.const_q, (size_t)saved_const * sizeof(float));
-                        memcpy(save_ce, last.const_err, (size_t)saved_const * sizeof(unsigned char));
-                    }
-                }
-            }
-            free(wctx);
+    for (int t = 0; t < n_thr; t++) {
+        if (wctx[t].has_last) last = wctx[t].last;          /* 序号最大的成功 TB */
+        if (!saved_const && wctx[t].first_const_i >= 0) {   /* 序号最小的带星座 TB */
+            saved_const = wctx[t].n_const;
+            memcpy(save_ci, wctx[t].ci, sizeof(save_ci));
+            memcpy(save_cq, wctx[t].cq, sizeof(save_cq));
+            memcpy(save_ce, wctx[t].ce, sizeof(save_ce));
         }
-    } else {
-    for (int i = 0; i < n_tb; i++) {
-        NrResult cur;
-        uint64_t s = (cfg->seed ? cfg->seed : 1ULL) + (uint64_t)i * 0x9E3779B97F4A7C15ULL;
-        if (nr_run_internal(cfg, pl, ldpc, s, &cur) != 0) continue;
-        last = cur;
-        n_ok++;
-        if (cur.crc_ok) n_pass++;
-        ber_sum += cur.ber;
-        tput_sum += cur.throughput_mbps;
-        mse_lin_sum += pow(10.0, cur.ce_mse_db / 10.0);
-        evm_sum += cur.evm_pct;
-        sinr_sum += cur.post_sinr_db;
-        if (!saved_const && cur.n_const > 0) {
-            saved_const = cur.n_const;
-            memcpy(save_ci, cur.const_i, (size_t)saved_const * sizeof(float));
-            memcpy(save_cq, cur.const_q, (size_t)saved_const * sizeof(float));
-            memcpy(save_ce, cur.const_err, (size_t)saved_const * sizeof(unsigned char));
-        }
-        ne_sum += cur.ne_est_var;
-        it_sum += cur.avg_iters;
-        tx_sum += (double)cur.tx_used;
     }
-    }
+    free(wctx);
+    free(stats);
     nrldpc_release_cached(ldpc);   /* 归还引用; 图仍留在缓存中供下次复用 */
     if (n_ok == 0) return -1;
 
@@ -2231,7 +2317,139 @@ int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out) {
     out->ne_est_var = ne_sum / (double)n_ok;
     out->avg_iters = it_sum / (double)n_ok;
     out->tx_used = (int)round(tx_sum / (double)n_ok);
+    out->n_tb_run = n_ok;
+    out->n_tb_err = n_ok - n_pass;
+    nr_wilson_ci(out->n_tb_err, out->n_tb_run, 1.96, &out->bler_ci_lo, &out->bler_ci_hi);
     return 0;
+}
+
+void nr_wilson_ci(int k, int n, double z, double *lo, double *hi) {
+    double l = 0.0, h = 1.0;
+    if (n > 0) {
+        if (k < 0) k = 0;
+        if (k > n) k = n;
+        double p = (double)k / (double)n, nn = (double)n, z2 = z * z;
+        double den = 1.0 + z2 / nn;
+        double ctr = (p + z2 / (2.0 * nn)) / den;
+        double half = z * sqrt(p * (1.0 - p) / nn + z2 / (4.0 * nn * nn)) / den;
+        l = ctr - half; h = ctr + half;
+        if (k == 0) l = 0.0;        /* 消除舍入误差, 端点精确 */
+        if (k == n) h = 1.0;
+        if (l < 0.0) l = 0.0;
+        if (h > 1.0) h = 1.0;
+    }
+    if (lo) *lo = l;
+    if (hi) *hi = h;
+}
+
+int nr_run_until(const NrCfg *cfg, const PathList *pl, int min_err, int min_tb, int max_tb, NrResult *out) {
+    if (!cfg || !out || max_tb <= 0) return -1;
+    if (min_tb < 1) min_tb = 1;
+    if (min_tb > max_tb) min_tb = max_tb;
+    /* 停止规则: 至少 min_tb 个 TB; 之后错误数达到 min_err 或 TB 数达到 max_tb 即停。
+       批大小从 min_tb 起按 2 倍增长 (上限 256), 兼顾多线程效率与停得及时。
+       第 b 批的基准种子 = seed + start*φ, 使第 i 个 TB 的种子与 nr_run_avg 完全一致。 */
+    const uint64_t phi = 0x9E3779B97F4A7C15ULL;
+    uint64_t base = cfg->seed ? cfg->seed : 1ULL;
+    int done = 0, errs = 0, ok_tot = 0, batch = min_tb;
+    double ber_w = 0, tput_w = 0, mse_w = 0, evm_w = 0, sinr_w = 0, ne_w = 0, it_w = 0, tx_w = 0;
+    NrResult *cur = (NrResult *)calloc(1, sizeof(NrResult));
+    if (!cur) return -1;
+    int have = 0;
+    while (done < max_tb) {
+        int nb = batch;
+        if (nb > max_tb - done) nb = max_tb - done;
+        NrCfg c = *cfg;
+        c.seed = base + (uint64_t)done * phi;
+        if (nr_run_avg(&c, pl, nb, cur) == 0) {
+            int k = cur->n_tb_run;
+            ok_tot += k;
+            errs += cur->n_tb_err;
+            ber_w += cur->ber * k; tput_w += cur->throughput_mbps * k;
+            mse_w += pow(10.0, cur->ce_mse_db / 10.0) * k;
+            evm_w += cur->evm_pct * k; sinr_w += cur->post_sinr_db * k;
+            ne_w += cur->ne_est_var * k; it_w += cur->avg_iters * k; tx_w += (double)cur->tx_used * k;
+            if (!have) { *out = *cur; have = 1; }   /* 可视化快照 (星座等) 保留第一批 */
+        }
+        done += nb;
+        if (done >= min_tb && min_err > 0 && errs >= min_err) break;
+        if (batch < 256) batch *= 2;
+    }
+    free(cur);
+    if (!have || ok_tot == 0) return -1;
+    double n = (double)ok_tot;
+    out->n_tb_run = ok_tot;
+    out->n_tb_err = errs;
+    out->bler = (double)errs / n;
+    out->crc_ok = (errs == 0);
+    out->ber = ber_w / n;
+    out->throughput_mbps = tput_w / n;
+    out->ce_mse_db = 10.0 * log10(fmax(1e-12, mse_w / n));
+    out->evm_pct = evm_w / n;
+    out->post_sinr_db = sinr_w / n;
+    out->ne_est_var = ne_w / n;
+    out->avg_iters = it_w / n;
+    out->tx_used = (int)round(tx_w / n);
+    nr_wilson_ci(errs, ok_tot, 1.96, &out->bler_ci_lo, &out->bler_ci_hi);
+    return 0;
+}
+
+int nr_run_probe(const NrCfg *cfg, const PathList *pl, const NrProbeSink *sink, NrResult *out) {
+    if (!cfg || !out) return -1;
+    int rc = nr_run_internal(cfg, pl, NULL, cfg->seed, out, sink);
+    if (rc == 0) {
+        out->n_tb_run = 1;
+        out->n_tb_err = out->crc_ok ? 0 : 1;
+        nr_wilson_ci(out->n_tb_err, 1, 1.96, &out->bler_ci_lo, &out->bler_ci_hi);
+    }
+    return rc;
+}
+
+typedef struct {
+    const char *dir;
+    int n_written, n_failed;
+    FILE *manifest;
+} NrNpyDirSink;
+
+static void nr_npy_dir_emit(void *user, const char *name, int dtype, int ndim, const int *shape, const void *data) {
+    NrNpyDirSink *d = (NrNpyDirSink *)user;
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/%s.npy", d->dir, name);
+    if (em3d_npy_write(path, (Em3dNpyType)dtype, ndim, shape, data) == 0) d->n_written++;
+    else d->n_failed++;
+    if (d->manifest) {
+        fprintf(d->manifest, "%s    {\"name\": \"%s\", \"file\": \"%s.npy\", \"dtype\": \"%s\", \"shape\": [",
+                d->n_written + d->n_failed > 1 ? ",\n" : "", name, name, em3d_npy_descr((Em3dNpyType)dtype));
+        for (int i = 0; i < ndim; i++) fprintf(d->manifest, "%s%d", i ? ", " : "", shape[i]);
+        fprintf(d->manifest, "]}");
+    }
+}
+
+int nr_run_dump_npy(const NrCfg *cfg, const PathList *pl, const char *dir, NrResult *out) {
+    if (!cfg || !dir || !out) return -1;
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/meta.json", dir);
+    NrNpyDirSink d = { dir, 0, 0, NULL };
+    d.manifest = fopen(path, "w");
+    if (!d.manifest) return -1;
+    char *cj = (char *)malloc(8192);
+    if (!cj) { fclose(d.manifest); return -1; }
+    nr_cfg_to_json(cfg, cj, 8192, NULL);
+    fprintf(d.manifest, "{\n  \"generator\": \"em3d nr_run_probe\",\n  \"git\": \"%s\",\n"
+            "  \"cfg_hash\": \"%016llx\",\n  \"seed\": %llu,\n  \"nr\": %s,\n  \"probes\": [\n",
+            em3d_git_hash(), (unsigned long long)nr_cfg_hash(cfg), (unsigned long long)cfg->seed, cj);
+    free(cj);
+    NrProbeSink sink = { nr_npy_dir_emit, &d };
+    int rc = nr_run_probe(cfg, pl, &sink, out);
+    fprintf(d.manifest, "\n  ]");
+    if (rc == 0) {
+        fprintf(d.manifest, ",\n  \"result\": {\"crc_ok\": %d, \"ber\": %.9g, \"tbs\": %d, \"ce_mse_db\": %.6f}",
+                out->crc_ok, out->ber, out->tbs, out->ce_mse_db);
+    }
+    fprintf(d.manifest, "\n}\n");
+    if (fclose(d.manifest) != 0) rc = -1;
+    if (d.n_failed) rc = -1;
+    return rc;
 }
 
 typedef struct {
@@ -2240,6 +2458,8 @@ typedef struct {
     int idx;
     float snr;
     float bler_irc, bler_mrc, bler_q6, nmse_lmmse, nmse_ls;
+    float bler_irc_lo, bler_irc_hi;
+    int   n_tb_irc;
 } NrSweepTask;
 
 static void nr_sweep_worker(void *arg) {
@@ -2256,6 +2476,9 @@ static void nr_sweep_worker(void *arg) {
     nr_run_avg(&c, t->pl, 4, r);
     t->bler_irc   = (float)r->bler;
     t->nmse_lmmse = (float)r->ce_mse_db;
+    t->bler_irc_lo = (float)r->bler_ci_lo;
+    t->bler_irc_hi = (float)r->bler_ci_hi;
+    t->n_tb_irc    = r->n_tb_run;
 
     /* 2. MRC Baseline (no IRC whitening) */
     c.mrc_en = 1;
@@ -2297,6 +2520,9 @@ int nr_sweep_snr(const NrCfg *base_cfg, const PathList *pl, NrSweepResult *out) 
         out->bler_q6[i]    = tasks[i].bler_q6;
         out->nmse_lmmse[i] = tasks[i].nmse_lmmse;
         out->nmse_ls[i]    = tasks[i].nmse_ls;
+        out->bler_irc_lo[i] = tasks[i].bler_irc_lo;
+        out->bler_irc_hi[i] = tasks[i].bler_irc_hi;
+        out->n_tb_irc[i]    = tasks[i].n_tb_irc;
     }
     out->valid = 1;
     return 0;

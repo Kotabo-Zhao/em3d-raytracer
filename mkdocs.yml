@@ -1,0 +1,15 @@
+site_name: EM3D × NR-PHY 教学平台
+docs_dir: docs
+site_dir: build/site
+nav:
+  - 首页: index.md
+  - 30 分钟上手: QUICKSTART.md
+  - 课程与排障题: COURSE.md
+  - 架构与模块: ARCHITECTURE.md
+  - 审计与变更: AUDIT_AND_CHANGELOG.md
+theme:
+  name: mkdocs
+markdown_extensions:
+  - tables
+  - toc:
+      permalink: true

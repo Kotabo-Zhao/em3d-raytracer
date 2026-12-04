@@ -50,7 +50,7 @@ WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopen
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
 
-.PHONY: all test win64 gui gui-smoke clean tsan asan glsl-check bench bench-quick shared test-py
+.PHONY: all test win64 gui gui-smoke package package-win quickstart-test clean tsan asan glsl-check bench bench-quick shared test-py
 
 all: $(CORE_LIB) $(CLI_BIN)
 
@@ -159,6 +159,14 @@ gui: $(GUI_BIN)
 # 无显示器环境 (CI) 用 Xvfb 启动 GUI 渲染 30 帧, 检查确实画出了界面
 gui-smoke: $(GUI_BIN)
 	sh tools/gui_smoke.sh $(GUI_BIN)
+
+# 安装包: Linux tar.gz + .deb / macOS tar.gz (含 GUI 时先 make gui); Windows zip 用 make package-win (先 make win64)
+package: $(CLI_BIN) $(SHARED_LIB)
+	sh tools/package.sh
+package-win:
+	sh tools/package.sh --windows
+quickstart-test:
+	sh tests/test_quickstart.sh
 
 # ---- Sanitizer 变体 (Linux / macOS, GCC 或 Clang) ----
 # ThreadSanitizer: 发现数据竞争时测试进程以退出码 66 结束, make test 随之失败

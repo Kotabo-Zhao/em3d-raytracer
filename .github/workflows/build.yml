@@ -37,6 +37,16 @@ jobs:
       - name: Cross-compile Windows 64-bit GUI (em3d_studio.exe)
         run: make -j$(nproc) win64
 
+      - name: Package Windows zip (make package-win)
+        run: make package-win
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: em3d-package-windows
+          path: build/packages/*.zip
+          if-no-files-found: error
+
       - name: Upload Windows GUI Artifact (em3d_studio.exe)
         uses: actions/upload-artifact@v4
         with:
@@ -74,3 +84,106 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: make -j$(nproc) ${{ matrix.san }}
+
+  gui-linux:
+    name: Linux GUI (GLFW) + Xvfb smoke + quickstart + packages
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install GLFW, Xvfb, Mesa and CJK fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libglfw3-dev xvfb xauth libgl1-mesa-dri fonts-noto-cjk fonts-dejavu-core python3-numpy
+
+      - name: Build CLI, shared library and native GUI
+        run: make -j$(nproc) all shared gui
+
+      - name: GUI smoke run under Xvfb (30 frames, screenshot must show the UI)
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: make gui-smoke
+
+      - name: Quickstart (commands from docs/QUICKSTART.md, timed)
+        run: make quickstart-test
+
+      - name: Packages (tar.gz + .deb) and install check
+        run: |
+          make package
+          sudo dpkg -i build/packages/*.deb
+          em3d_cli version
+          em3d_cli edu modules M01 > /dev/null
+
+      - name: Upload Linux packages and GUI screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: em3d-package-linux
+          path: |
+            build/packages/*
+            ${{ runner.temp }}/em3d_studio_smoke.ppm
+          if-no-files-found: error
+
+  macos:
+    name: macOS CLI + unit tests + GUI (GLFW) + package
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install GLFW
+        run: brew install glfw
+
+      - name: Build CLI & run unit tests
+        run: make -j$(sysctl -n hw.ncpu) CC=clang all test
+
+      - name: Build native GUI
+        run: make -j$(sysctl -n hw.ncpu) CC=clang CXX=clang++ GLFW_CFLAGS="-I$(brew --prefix)/include" GLFW_LIBS="-L$(brew --prefix)/lib -lglfw" gui
+
+      - name: GUI binary starts (--version, no window)
+        run: ./build/em3d_studio --version
+
+      - name: Quickstart + package
+        run: |
+          python3 -m pip install --quiet --break-system-packages numpy || true
+          make CC=clang quickstart-test
+          make CC=clang shared
+          sh tools/package.sh
+
+      - name: Upload macOS package
+        uses: actions/upload-artifact@v4
+        with:
+          name: em3d-package-macos
+          path: build/packages/*
+          if-no-files-found: error
+
+  docs:
+    name: Docs site (mkdocs --strict, course page in sync with edu.c)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build CLI
+        run: make -j$(nproc) all
+
+      - name: Course page is generated from the code
+        run: |
+          python3 tools/gen_course_docs.py build/em3d_cli docs/COURSE.md
+          git diff --exit-code docs/COURSE.md
+
+      - name: Build site
+        run: |
+          python3 -m pip install --quiet mkdocs
+          mkdocs build --strict
+
+      - name: Upload site
+        uses: actions/upload-artifact@v4
+        with:
+          name: em3d-docs-site
+          path: build/site
+          if-no-files-found: error

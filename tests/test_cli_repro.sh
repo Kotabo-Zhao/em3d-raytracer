@@ -175,5 +175,17 @@ else
     check "edu grade: C compiler for student library" false
 fi
 
+# ---- 动画引擎 (P10) ----
+"$CLI" anim list > al.txt 2>/dev/null
+check "anim list: >= 11 animations, each tied to a course module" sh -c "test \$(grep -c '^a[0-9]' al.txt) -ge 11"
+"$CLI" anim run a03 --seed 9 --json an1.json --html an1.html > ar1.txt 2>/dev/null
+"$CLI" anim run a03 --seed 9 > ar2.txt 2>/dev/null
+check "anim run: same seed -> same frame hash" cmp ar1.txt ar2.txt
+"$CLI" anim replay an1.json > ar3.txt 2>/dev/null
+check "anim replay: JSON dump replays to the same hash" sh -c "test \"\$(sed 's/.*hash=//' ar1.txt)\" = \"\$(sed 's/.*hash=//' ar3.txt)\""
+check "anim html: single-file player with embedded frames" sh -c "grep -q 'em3d-anim-1' an1.html && grep -q 'id=\"play\"' an1.html"
+"$CLI" anim run a03 --set zc=17 >/dev/null 2>&1; rc=$?
+check "anim run: bad parameter fails with non-zero exit" test $rc -ne 0
+
 echo "[test_cli_repro] $pass passed, $fail failed"
 test "$fail" -eq 0

@@ -24,7 +24,7 @@ if(UNIX)
 endif()
 
 add_executable(em3d_cli src/cli/main.c)
-target_link_libraries(em3d_cli PRIVATE em3d_core)
+target_link_libraries(em3d_cli PRIVATE em3d_core ${CMAKE_DL_LIBS})
 
 # 固定种子基准 (见 bench/em3d_bench.c)
 add_executable(em3d_bench bench/em3d_bench.c)

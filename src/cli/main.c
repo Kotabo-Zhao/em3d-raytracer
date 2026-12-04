@@ -21,6 +21,7 @@
 #include "em3d/nr_rf.h"
 #include "em3d/fxp.h"
 #include "em3d/nr_sls.h"
+#include "em3d/edu.h"
 #include "em3d/npy.h"
 #include "em3d/platform.h"
 #include <stdint.h>
@@ -69,6 +70,7 @@ static void usage(void) {
         "                    [--tilt-sweep 0:2:20 --obj edge|mean|geo]\n"
         "                    系统级: 19/7 站 wrap-around, 38.901 UMa, RSRP 关联, 几何 SINR, RR/PF/MaxCI 子带调度 + EESM/OLLA;\n"
         "                    输出 SINR/吞吐分位数与 5%% 边缘吞吐; --per-ue 每 UE 一行 (画 CDF); --tilt-sweep 下倾扫描选最优 (网规闭环)\n"
+        "  em3d_cli edu modules|problems|run|slots|template|grade ...   教学平台: 课程模块/排障题库/学员插槽/一键评分 (em3d_cli edu help)\n"
         "  em3d_cli nr-grid [--l0 2|3] [--add-pos 0..3] [--dmrs-type 1|2] [--slot N] [--dump DIR]\n"
         "                    时隙 PDSCH 资源网格 (DM-RS/PT-RS/数据 RE 统计, 每符号 CP); 使用 NrCfg 的 n_prb/scs_khz/n_sym/n_id/ptrs_en;\n"
         "                    --dump 写 DIR/grid_type.npy (u8 [14,12·n_prb]) 与 DIR/tx_slot.npy (c64 时域样点)\n"
@@ -1253,6 +1255,131 @@ static int cmd_config_schema(void) {
     return 0;
 }
 
+
+/* ---------- P7 教学平台: 课程模块 / 排障题库 / 学员插槽 / 一键评分 ---------- */
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
+static char *read_text_file(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+    if (n < 0) { fclose(f); return NULL; }
+    char *s = (char *)malloc((size_t)n + 1);
+    if (s && fread(s, 1, (size_t)n, f) != (size_t)n) { free(s); s = NULL; }
+    if (s) s[n] = 0;
+    fclose(f);
+    return s;
+}
+
+/* 学员动态库: 导出 student_<slot> (如 student_crc24a), 找到几个注册几个; 返回注册数, 出错 -1 */
+static int edu_load_slot_lib(const char *path) {
+#ifdef _WIN32
+    (void)path; fprintf(stderr, "em3d_cli: --slot-lib 只在 Linux/macOS 上支持 (Windows 请用 Python 绑定注册回调)\n"); return -1;
+#else
+    void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!h) { fprintf(stderr, "em3d_cli: dlopen %s failed: %s\n", path, dlerror()); return -1; }
+    int n = 0;
+    for (int i = 0; i < edu_slot_count(); i++) {
+        char sym[64]; snprintf(sym, sizeof(sym), "student_%s", edu_slot_name(i));
+        void *fn = dlsym(h, sym);
+        if (fn) { edu_slot_set(edu_slot_name(i), fn); fprintf(stderr, "[edu] slot %-10s <- %s:%s\n", edu_slot_name(i), path, sym); n++; }
+    }
+    if (!n) fprintf(stderr, "em3d_cli: %s exports no student_<slot> symbol\n", path);
+    return n ? n : -1;
+#endif
+}
+
+static const EduProblem *edu_find_problem(const char *id) {
+    for (int i = 0; i < edu_problem_count(); i++) if (!strcmp(edu_problem(i)->id, id)) return edu_problem(i);
+    return NULL;
+}
+
+static void edu_print_module(FILE *o, const EduModule *m, int full) {
+    fprintf(o, "%-6s [%s] %s\n", m->id, m->level, m->title);
+    if (!full) return;
+    fprintf(o, "  原理: %s\n  公式: %s\n  代码: %s\n  可视化: %s\n  实验: %s\n  预期: %s\n", m->principle, m->formula, m->code, m->visual, m->lab_cmd, m->lab_expect);
+    for (int q = 0; q < m->n_quiz; q++)
+        fprintf(o, "  自测 %s: %s%s%s\n", m->quiz[q].id, m->quiz[q].question, m->quiz[q].options ? "  " : "", m->quiz[q].options ? m->quiz[q].options : "");
+}
+
+static int cmd_edu(int argc, char **argv) {
+    const char *sub = argc >= 3 ? argv[2] : "help";
+    const char *out = NULL, *answers = NULL, *id = NULL;
+    int ntb = 40, full = 0, clean = 0;
+    for (int i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--out") && i + 1 < argc) out = argv[++i];
+        else if (!strcmp(argv[i], "--answers") && i + 1 < argc) answers = argv[++i];
+        else if (!strcmp(argv[i], "--ntb") && i + 1 < argc) ntb = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--slot-lib") && i + 1 < argc) { if (edu_load_slot_lib(argv[++i]) < 0) return 2; }
+        else if (!strcmp(argv[i], "--full")) full = 1;
+        else if (!strcmp(argv[i], "--clean")) clean = 1;
+        else if (argv[i][0] != '-' && !id) id = argv[i];
+        else { fprintf(stderr, "em3d_cli edu: unknown option %s\n", argv[i]); return 2; }
+    }
+    if (ntb < 1 || ntb > 100000) { fprintf(stderr, "em3d_cli edu: bad --ntb\n"); return 2; }
+    FILE *o = stdout;
+    if (out && strcmp(out, "-")) { o = fopen(out, "w"); if (!o) { perror(out); return 1; } }
+    int rc = 0;
+    if (!strcmp(sub, "modules")) {
+        int hit = 0;
+        for (int i = 0; i < edu_module_count(); i++) {
+            const EduModule *m = edu_module(i);
+            if (id && strcmp(id, m->id)) continue;
+            edu_print_module(o, m, full || id); hit++;
+        }
+        if (id && !hit) { fprintf(stderr, "em3d_cli edu: no module %s\n", id); rc = 2; }
+    } else if (!strcmp(sub, "problems")) {
+        for (int i = 0; i < edu_problem_count(); i++) {
+            const EduProblem *p = edu_problem(i);
+            fprintf(o, "%-4s [%s] %s\n     现象: %s\n     场景: %s\n     提示: %s\n", p->id, p->level, p->title, p->symptom, p->setup, p->hint);
+        }
+        fprintf(o, "根因选项:");
+        for (int f = 1; f < NR_FAULT_COUNT; f++) fprintf(o, " %s", nr_fault_name(f));
+        fprintf(o, "\n");
+    } else if (!strcmp(sub, "run")) {   /* 跑一道排障题: 带故障 (默认) 或 --clean 参考, 打印症状指标 */
+        const EduProblem *p = id ? edu_find_problem(id) : NULL;
+        if (!p) { fprintf(stderr, "em3d_cli edu run: need a problem id (F01..)\n"); rc = 2; }
+        else {
+            EduSymptom s;
+            if (edu_problem_measure(p, !clean, ntb, &s)) { fprintf(stderr, "em3d_cli edu run: setup failed\n"); rc = 1; }
+            else {
+                fprintf(o, "# problem=%s variant=%s n_tb=%d\nmetric,value\n", p->id, clean ? "reference" : "faulty", s.n_tb);
+                fprintf(o, "bler,%.4f\nbler_first_tx,%.4f\nevm_pct,%.3f\npost_sinr_db,%.3f\nce_mse_db,%.3f\nne_est_var,%.6g\nllr_mean_abs,%.4f\n",
+                        s.bler, s.bler_first_tx, s.evm_pct, s.post_sinr_db, s.ce_mse_db, s.ne_est_var, s.llr_mean_abs);
+            }
+        }
+    } else if (!strcmp(sub, "slots")) {
+        for (int i = 0; i < edu_slot_count(); i++) fprintf(o, "%-10s student_%s  %s\n", edu_slot_name(i), edu_slot_name(i), edu_slot_doc(i));
+    } else if (!strcmp(sub, "template")) {
+        static char buf[65536];
+        edu_answers_template(buf, sizeof(buf));
+        fputs(buf, o);
+    } else if (!strcmp(sub, "grade")) {
+        char *ans = NULL;
+        if (answers && !(ans = read_text_file(answers))) { perror(answers); rc = 1; }
+        else {
+            static char buf[1 << 18];
+            double sc = 0, mx = 0;
+            int n = edu_grade_all(ans, ntb, buf, sizeof(buf), &sc, &mx);
+            if (n < 0) { fprintf(stderr, "em3d_cli edu grade: bad answers JSON\n"); rc = 2; }
+            else { fputs(buf, o); fprintf(stderr, "[edu] score %.2f / %.0f\n", sc, mx); }
+        }
+        free(ans);
+    } else {
+        fprintf(o == stdout ? stdout : o,
+            "em3d_cli edu modules [ID] [--full]         课程模块 (六段: 原理/公式/代码/可视化/实验/自测)\n"
+            "em3d_cli edu problems                      排障题库 (现象/场景/提示) + 根因选项\n"
+            "em3d_cli edu run F01 [--clean] [--ntb N]   跑一道排障题 (带隐藏故障 / --clean 无故障参考), 输出症状指标\n"
+            "em3d_cli edu slots                         学员插槽接口 (动态库导出 student_<slot>)\n"
+            "em3d_cli edu template [--out answers.json] 答题模板\n"
+            "em3d_cli edu grade [--answers a.json] [--slot-lib libstu.so] [--ntb N] [--out grade.json]  一键评分 (成绩 JSON)\n");
+        rc = strcmp(sub, "help") ? 2 : 0;
+    }
+    if (o != stdout) fclose(o);
+    return rc;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) { usage(); return 0; }
     if (!strcmp(argv[1], "probe"))         return cmd_probe(argc, argv);
@@ -1274,6 +1401,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "fx-vectors"))    return cmd_fx_vectors(argc, argv);
     if (!strcmp(argv[1], "fx-loss"))       return cmd_fx_loss(argc, argv);
     if (!strcmp(argv[1], "sls"))           return cmd_sls(argc, argv);
+    if (!strcmp(argv[1], "edu"))           return cmd_edu(argc, argv);
     if (!strcmp(argv[1], "config-schema")) return cmd_config_schema();
     if (!strcmp(argv[1], "--version") || !strcmp(argv[1], "version")) { printf("em3d %s\n", em3d_git_hash()); return 0; }
     usage();

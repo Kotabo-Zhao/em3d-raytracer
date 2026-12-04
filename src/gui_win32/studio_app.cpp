@@ -1654,6 +1654,9 @@ static void draw_studio_ui() {
             ImGui::Separator();
             draw_sls_lab();
         }
+        if (ImGui::CollapsingHeader("5. 课程模块 / 排障题 / 自动评分")) {
+            draw_edu_course_lab();
+        }
         ImGui::EndChild();
 
         ImGui::SameLine();

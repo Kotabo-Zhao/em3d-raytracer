@@ -93,8 +93,32 @@ typedef struct {
     double oob_interf_dbm;   /* 0或<=-130关闭; 如 -75..-35 dBm 带外/邻道干扰功率 */
     double oob_interf_offset_mhz; /* 带外/邻道干扰中心频偏 (MHz, 如 +3.2 或 -3.2 MHz) */
     int    probe_sc;       /* 指定追踪的子载波索引 k (0..n_sc-1) */
+    int    fault;          /* 教学故障注入 NrFault (0 = 无), 见 edu.h 的排障题库 */
     uint64_t seed;
 } NrCfg;
+
+/* 教学故障注入 (P7): 配置类故障由 nr_fault_apply_cfg 改写配置, 代码类故障在 nr_phy.c 对应位置分支; 只影响接收端 */
+typedef enum {
+    NR_FAULT_NONE = 0,
+    NR_FAULT_TIMING_OFF,        /* 首径定时同步关闭 (remove_tau0 = 0) */
+    NR_FAULT_CFO_COMP_OFF,      /* CFO 估计/补偿未使能 */
+    NR_FAULT_STO_COMP_OFF,      /* STO 补偿未使能 */
+    NR_FAULT_PTRS_OFF,          /* PT-RS 相位跟踪关闭 */
+    NR_FAULT_IRC_OFF,           /* IRC 白化被旁路 (退化为 MRC) */
+    NR_FAULT_LLR_SIGN,          /* LLR 符号约定取反 */
+    NR_FAULT_LLR_SCALE,         /* LLR 缩放错 8 倍 (定点译码器饱和) */
+    NR_FAULT_DESCR_CINIT,       /* 解扰 c_init 错一位 */
+    NR_FAULT_IQ_SWAP,           /* 数据 RE I/Q 互换 */
+    NR_FAULT_ADC_CLIP,          /* AGC 增益过大, ADC 削波 */
+    NR_FAULT_NVAR_3DB,          /* 噪声方差估计偏大 3 dB */
+    NR_FAULT_RV_ORDER,          /* 接收端 RV 顺序表错 (0,3,2,1) */
+    NR_FAULT_HARQ_NO_COMBINE,   /* HARQ 软合并缓冲每次重传被清零 */
+    NR_FAULT_LAYER_SWAP,        /* 两层 LLR 层序接反 */
+    NR_FAULT_LDPC_ITER1,        /* LDPC 最大迭代数配成 1 */
+    NR_FAULT_COUNT
+} NrFault;
+void        nr_fault_apply_cfg(NrCfg *cfg);   /* 配置类故障: 改写 cfg (代码类故障不改) */
+const char *nr_fault_name(int fault);
 
 
 /* 单子载波全链路逐级算子数值追踪 (用于任意指定子载波 k 的全过程可视化) */
@@ -159,7 +183,8 @@ typedef struct {
     int    bg;             /* LDPC Base Graph 1 或 2 */
     int    zc;             /* 提升因子 Zc */
     int    n_cb;           /* 码块数 C */
-    int    crc_ok;         /* 1 = TB 级 CRC 通过 */
+    int    crc_ok;         /* 1 = TB 正确 (CRC 通过且与发送比特一致) */
+    int    crc_false_pass; /* 1 = CRC 通过但比特错误 (漏检, 已计为误块) */
     int    tx_used;        /* HARQ 实际传输次数 (1..max_retx) */
     int    bit_errors;     /* 译码后误比特数 */
     double ber;            /* 误比特率 */

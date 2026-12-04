@@ -116,6 +116,15 @@
 - 入口：CLI `em3d_cli sls`（汇总 / `--per-ue` 每 UE 一行 / `--tilt-sweep`），GUI 左栏“4. 射频损伤 / 3D邻区基站”面板内的系统级子节点，Python `em3d.sls_drop` / `sls_run` / `sls_tilt_sweep`；`test_nr_sls_ref.py` 用独立 numpy 实现复算站点、wrap 距离、耦合增益、关联、几何 SINR、EESM 与汇总指标。
 - 未做：干扰链路快衰落与 MIMO/波束赋形、非满缓冲业务模型、上行与功控、站间阴影相关、L2S 的链路级标定（β 与 BLER 曲线来自近似）；与 IMT-2020 / 38.802 校准结果只做了区间与趋势对比。
 
+## 教学平台 (`edu.h`)
+
+- 课程模块：14 个（M01–M14，L1 5 个 / L2 6 个 / L3 3 个），每个按六段模板填写：原理（含规范章节）、公式、代码锚点（`源文件:函数`）、可视化（GUI 页或 CLI 输出）、动手实验（可直接运行的 `em3d_cli` 命令 + 预期现象）、自测题（共 18 题，选择题或“值±容差”数值题）。
+- 排障题库：15 道（F01–F15），每题 = 场景配置 + 隐藏故障 `NrCfg.fault`（`NrFault`：定时、CFO、STO、PT-RS、IRC、LLR 符号/缩放、解扰 c_init、I/Q 互换、ADC 削波、噪声估计偏 3 dB、RV 顺序、HARQ 不合并、层序、LDPC 1 次迭代）+ 现象 + 提示探针 + 根因与修复。配置类故障由 `nr_fault_apply_cfg` 改写配置，代码类故障在 `nr_phy.c` 的对应位置分支，只影响接收端；`test_edu` 保证每道题的带故障与无故障两次运行在 BLER / EVM / SINR / CE MSE 等指标上有可测差异。
+- 学员插槽：`crc24a` / `gold`（接入 `nr_phy` 接收端，可跑端到端 BLER）、`qam_llr`、`fft`、`cnu_minsum`。注册方式：C 动态库导出 `student_<slot>`（`em3d_cli edu grade --slot-lib`，模板 `labs/edu/student_template.c`），或 Python ctypes 回调（`edu_slot_set`）。
+- 评分：每个插槽三层——L1 接口单测、L2 黄金向量逐个对比（报第一处不一致的向量序号与期望/实际值）、L3 链路 BLER 不劣于参考 + 0.05；加排障题根因与自测题，输出成绩 JSON（`em3d_grade`、git 版本、每项明细、总分）。
+- 入口：CLI `em3d_cli edu modules|problems|run|slots|template|grade`；GUI 左栏“5. 课程模块 / 排障题 / 自动评分”（模块六段与自测作答、排障题“测量症状（故障 vs 参考）”对比表与根因提交、一键评分写 `edu_grade.json`）。
+- 未做：L2/L3 的 Python 回调插槽评分示例、按模块的学习进度持久化、题库随机化（同一场景换种子/参数出变体）。
+
 ## 线程与 GPU 约定
 
 - `rt3_run` 按输入规模划分 chunk，chunk 内与 chunk 间累加顺序固定，结果与线程数无关（`bench` 会校验）。线程数优先级：`rt3_set_threads`（仅测试/基准使用，不在 `rt3.h` 导出）> 环境变量 `EM3D_THREADS` > CPU 核数。

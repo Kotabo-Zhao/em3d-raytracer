@@ -38,7 +38,7 @@ static void draw_rx_spectrum_widget(float h_px = 0.0f) {
 
     /* 仪器级标题栏: Span / OBW / 噪声底噪 / ACLR-L & ACLR-R / PAPR / SQNR */
     ImGui::TextColored(ImVec4(0.28f, 0.94f, 0.88f, 1.0f),
-        "📶 RF 实时频谱分析仪 (256pt Hann-FFT) | Span=%.1fMHz OBW=%.2fMHz | 底噪=%.1fdBm/bin | ACLR L/R=%.1f/%.1fdB | PAPR=%.1fdB",
+        "[RF] RF 实时频谱分析仪 (256pt Hann-FFT) | Span=%.1fMHz OBW=%.2fMHz | 底噪=%.1fdBm/bin | ACLR L/R=%.1f/%.1fdB | PAPR=%.1fdB",
         span_mhz, obw_mhz, g_nr.rx_psd_noise_dbm, g_nr.aclr_left_db, g_nr.aclr_right_db, g_nr.papr_db);
 
     /* 紧贴频谱仪的实时 RF 参数配置条: 可直接配置噪声功率(dBm) + 带外干扰(dBm & 频偏MHz) + 清峰值 */
@@ -167,6 +167,7 @@ static void draw_rx_spectrum_widget(float h_px = 0.0f) {
     dl->AddText(ImVec2(gx0 + gw * 0.5f - S(42), gy1 + S(2)), IM_COL32(251, 191, 36, 230), fc);
     dl->AddText(ImVec2(gx1 - S(48), gy1 + S(2)), IM_COL32(150, 182, 215, 230), fr);
     ImGui::Dummy(ImVec2(w, h));
+    ImGui::TextDisabled("[频谱原理] 中心青色区为 OFDM 占用带宽(OBW)，两侧为保护带/邻道(ACLR)；黄色虚线为可配热噪声底噪。低 PA IBO 会在保护带长出 3/5 阶交调再生肩部，带外干扰会在邻道形成独立频谱峰。");
     ImGui::EndChild();
 }
 
@@ -642,7 +643,7 @@ static void pi_anim_csi_pmi(bool is_lte) {
         g_nr.csi_ri, g_nr.csi_cqi, g_nr.mimo_cond_num);
     if (g_nrcfg.n_layers >= 4 && g_nr.csi_ri < 4) {
         ImGui::TextColored(ImVec4(0.98f, 0.55f, 0.32f, 1.0f),
-            "⚠ 物理秩告警: 远场纯LOS下 4×4 信道仅 Rank-%d (σ3=%.2f, σ4=%.2f≈0)，强发4流必然掉SINR，真实3GPP会降秩至RI=%d！",
+            "[避坑] 物理秩告警: 远场纯LOS下 4×4 信道仅 Rank-%d (σ3=%.2f, σ4=%.2f≈0)，强发4流必然掉SINR，真实3GPP会降秩至RI=%d！",
             g_nr.csi_ri, g_nr.singular_s[2], g_nr.singular_s[3], g_nr.csi_ri);
     }
     ImDrawList *dl = ImGui::GetWindowDrawList();

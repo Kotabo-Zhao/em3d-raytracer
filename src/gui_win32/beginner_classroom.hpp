@@ -651,7 +651,26 @@ static const char *g_eng_simplify_lte[10] = {
 };
 
 
+static int g_edu_submode = 0; /* 0 = 10关交互推导(含步进动画), 1 = 14模块课程/排障/自动评分 */
+
 static void draw_beginner_classroom_view() {
+    {
+        ImGui::PushStyleColor(ImGuiCol_Button, g_edu_submode == 0 ? ImVec4(0.08f, 0.56f, 0.78f, 1.0f) : ImVec4(0.16f, 0.22f, 0.34f, 1.0f));
+        if (ImGui::SmallButton("A. 10关交互精讲 + 本关步进动画##ed0")) g_edu_submode = 0;
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Button, g_edu_submode == 1 ? ImVec4(0.08f, 0.56f, 0.78f, 1.0f) : ImVec4(0.16f, 0.22f, 0.34f, 1.0f));
+        if (ImGui::SmallButton("B. 14模块体系课程 / 排障实战 / 自动评分##ed1")) g_edu_submode = 1;
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        ImGui::TextDisabled("（已融合 10 关推导 + 14 模块课程 + 27 个引擎/源码步进动画）");
+    }
+    if (g_edu_submode == 1) {
+        ImGui::BeginChild("##EduCourseFull", ImVec2(-1, -1), true);
+        draw_edu_course_lab();
+        ImGui::EndChild();
+        return;
+    }
     float avail_w = ImGui::GetContentRegionAvail().x;
 
     /* 1. 顶部 10 关两行导航栏 */
@@ -708,7 +727,7 @@ static void draw_beginner_classroom_view() {
                            "【%s · %d×%d MIMO · 资源网格与 60FPS 动画】",
                            is_lte_mode ? "4G LTE" : "5G NR", g_nrcfg.n_rx, g_nrcfg.n_layers);
         ImGui::SameLine();
-        if (ImGui::SmallButton(g_pi_anim_play ? "⏸ 暂停动画" : "▶ 播放动画")) g_pi_anim_play = !g_pi_anim_play;
+        if (ImGui::SmallButton(g_pi_anim_play ? "|| 暂停动画" : "▶ 播放动画")) g_pi_anim_play = !g_pi_anim_play;
         ImGui::SameLine();
         ImGui::SetNextItemWidth(S(74.0f));
         ImGui::SliderFloat("##pi_spd", &g_pi_anim_speed, 0.3f, 2.5f, "%.1fx");
@@ -862,7 +881,7 @@ static void draw_beginner_classroom_view() {
         if (ImGui::SmallButton("从第1步重来")) { st = 1; g_teach_autoplay = false; }
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, g_teach_autoplay ? ImVec4(0.84f, 0.34f, 0.16f, 1.0f) : ImVec4(0.10f, 0.56f, 0.38f, 1.0f));
-        if (ImGui::SmallButton(g_teach_autoplay ? "⏸ 暂停自动推演" : "▶ 自动逐步推演")) {
+        if (ImGui::SmallButton(g_teach_autoplay ? "|| 暂停自动推演" : "▶ 自动逐步推演")) {
             g_teach_autoplay = !g_teach_autoplay;
             if (g_teach_autoplay && st >= smax) st = 1;
             g_teach_timer = 0.0f;
@@ -890,22 +909,28 @@ static void draw_beginner_classroom_view() {
             const TeachInsight &ins = is_lte_r ? g_teach_insights_lte[g_quest_idx] : g_teach_insights[g_quest_idx];
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.08f, 0.14f, 0.22f, 0.94f));
             ImGui::BeginChild("##InsightCard", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
-            ImGui::TextColored(ImVec4(0.38f, 0.92f, 0.72f, 1.0f), "💡 一句话直觉类比:");
+            ImGui::TextColored(ImVec4(0.38f, 0.92f, 0.72f, 1.0f), "[直觉] 一句话直觉类比:");
             ImGui::SameLine(); ImGui::TextWrapped("%s", ins.analogy);
-            ImGui::TextColored(ImVec4(0.98f, 0.72f, 0.30f, 1.0f), "⚠ 芯片/工程避坑:");
+            ImGui::TextColored(ImVec4(0.98f, 0.72f, 0.30f, 1.0f), "[避坑] 芯片/工程避坑:");
             ImGui::SameLine(); ImGui::TextWrapped("%s", ins.pitfall);
             ImGui::Separator();
             const ProtoEncyclopedia &pe = is_lte_r ? g_proto_ency_lte[g_quest_idx] : g_proto_ency[g_quest_idx];
             ImGui::TextColored(is_lte_r ? ImVec4(0.98f, 0.80f, 0.30f, 1.0f) : ImVec4(0.42f, 0.78f, 1.0f, 1.0f),
-                               is_lte_r ? "📘 4G LTE 3GPP 协议规范: %s" : "📘 5G NR 3GPP 协议规范: %s", pe.spec_ref);
-            ImGui::TextColored(ImVec4(0.82f, 0.70f, 1.0f, 1.0f), "🏛 为什么这么设计 (通俗+专业):");
+                               is_lte_r ? "[协议] 4G LTE 3GPP 协议规范: %s" : "[协议] 5G NR 3GPP 协议规范: %s", pe.spec_ref);
+            ImGui::TextColored(ImVec4(0.82f, 0.70f, 1.0f, 1.0f), "[设计] 为什么这么设计 (通俗+专业):");
             ImGui::TextWrapped("%s", pe.why_design);
-            ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.88f, 1.0f), is_lte_r ? "🔄 3G→4G 演进与 5G 对比:" : "🔄 4G→5G 演进与权衡:");
+            ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.88f, 1.0f), is_lte_r ? "[演进] 3G→4G 演进与 5G 对比:" : "[演进] 4G→5G 演进与权衡:");
             ImGui::SameLine(); ImGui::TextWrapped("%s", pe.evolution);
-            ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.98f, 1.0f), "⚙ 芯片/工程简化实践:");
+            ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.98f, 1.0f), "[芯片] 芯片/工程简化实践:");
             ImGui::SameLine(); ImGui::TextWrapped("%s", is_lte_r ? g_eng_simplify_lte[g_quest_idx] : g_eng_simplify_nr[g_quest_idx]);
             ImGui::EndChild();
             ImGui::PopStyleColor();
+        }
+        {
+            static const char *q_anim_mod[10] = { "M05", "M06", "M07", "M02", "M08", "M09", "M09", "M03", "M04", "M10" };
+            if (ImGui::CollapsingHeader("[动画] 本关真实引擎 & 源码步进动画 (点击单步回放 / 导出HTML)")) {
+                draw_anim_module_section(q_anim_mod[g_quest_idx % 10]);
+            }
         }
 
         char nb[280], tk[220];
@@ -917,13 +942,13 @@ static void draw_beginner_classroom_view() {
             ImGui::BeginChild("##Mimo4RxBanner", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
             if (g_quest_idx == 3)
                 ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f),
-                    is_lte_r ? "⚡ 当前为 %d×%d 4收模式: LTE 4Tx 在 l=1,8 追加 Port 2/3 CRS，频分+DTX正交分离全部 4 端口。"
-                             : "⚡ 当前为 %d×%d 4收模式: 5G NR 按 TS 38.211 §7.4.1.1.2 启用 Type 1 双 CDM 组 (CDM0 偶SC: P1000/1001 + CDM1 奇SC: P1002/1003)，组内各做 FD-CDM2！",
+                    is_lte_r ? " 当前为 %d×%d 4收模式: LTE 4Tx 在 l=1,8 追加 Port 2/3 CRS，频分+DTX正交分离全部 4 端口。"
+                             : " 当前为 %d×%d 4收模式: 5G NR 按 TS 38.211 §7.4.1.1.2 启用 Type 1 双 CDM 组 (CDM0 偶SC: P1000/1001 + CDM1 奇SC: P1002/1003)，组内各做 FD-CDM2！",
                     g_nrcfg.n_rx, g_nrcfg.n_layers);
             else if (g_quest_idx == 5) {
                 const NrScProbe &sp4 = g_nr.sc_probe;
                 ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f),
-                    "⚡ 当前为 %d×%d 4收模式: R_nn ∈ C^{4×4} (diag=[%.3f, %.3f, %.3f, %.3f])，4×4 Cholesky L diag=[%.3f, %.3f, %.3f, %.3f]，可同时零陷 3 路干扰！",
+                    " 当前为 %d×%d 4收模式: R_nn ∈ C^{4×4} (diag=[%.3f, %.3f, %.3f, %.3f])，4×4 Cholesky L diag=[%.3f, %.3f, %.3f, %.3f]，可同时零陷 3 路干扰！",
                     g_nrcfg.n_rx, g_nrcfg.n_layers,
                     sp4.rn4_re[0], sp4.rn4_re[5], sp4.rn4_re[10], sp4.rn4_re[15],
                     sp4.chol4_re[0], sp4.chol4_re[5], sp4.chol4_re[10], sp4.chol4_re[15]);
@@ -931,11 +956,11 @@ static void draw_beginner_classroom_view() {
             else if (g_quest_idx == 6)
                 ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f),
                     g_nrcfg.n_layers == 4
-                    ? "⚡ 当前为 4×4 MIMO (4收4流): 白化信道 H_w ∈ C^{4×4}，采用 4×4 增广 QRD / MMSE / SIC / RML 并行解调 4 个独立数据流（峰值速率翻倍）。"
-                    : "⚡ 当前为 4×2 MIMO (4收2流): 4 根接收天线解调 2 路数据流 (H_w ∈ C^{4×2})，具备 2 阶额外接收分集与极强抗干扰余量！");
+                    ? " 当前为 4×4 MIMO (4收4流): 白化信道 H_w ∈ C^{4×4}，采用 4×4 增广 QRD / MMSE / SIC / RML 并行解调 4 个独立数据流（峰值速率翻倍）。"
+                    : " 当前为 4×2 MIMO (4收2流): 4 根接收天线解调 2 路数据流 (H_w ∈ C^{4×2})，具备 2 阶额外接收分集与极强抗干扰余量！");
             else
                 ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.85f, 1.0f),
-                    "⚡ 当前为 %d×%d 4收模式: 实测 Jacobi SVD σ=[%.2f, %.2f, %.2f, %.2f] | κ=%.1f | 3GPP 推荐秩 RI=%d。",
+                    " 当前为 %d×%d 4收模式: 实测 Jacobi SVD σ=[%.2f, %.2f, %.2f, %.2f] | κ=%.1f | 3GPP 推荐秩 RI=%d。",
                     g_nrcfg.n_rx, g_nrcfg.n_layers,
                     g_nr.singular_s[0], g_nr.singular_s[1], g_nr.singular_s[2], g_nr.singular_s[3],
                     g_nr.mimo_cond_num, g_nr.csi_ri);
@@ -1318,7 +1343,7 @@ static void draw_beginner_classroom_view() {
                 snprintf(b10, 28, "%+.4f", inv_o); snprintf(b11, 28, "%.4f", inv_d);
                 snprintf(nb, sizeof(nb), R"(\det(\mathbf{R}_{pp} + \sigma_n^2\mathbf{I}) = (%.4f)^2 - (%.2f)^2 = %.4f)", 1.0f + sig2, g_sb_ce_rho, d_mat);
                 draw_deriv_step_card(2, "完整展开 2×2 相关加噪矩阵与它的逆矩阵",
-                    "【如何推导出最优线性滤波器】设我们用周围导频的加权和 Ĥ(k) = w^H h_raw 去估计目标子载波 H(k)，目标是让均方误差 J(w) = E[|H(k) - w^H h_raw|²] 最小。\n【求导步骤】把平方展开得 J(w) = 1 - w^H r_kp - r_kp^H w + w^H (R_pp + σ_n²I) w。对复向量 w* 求 Wirtinger 梯度并令其为 0，立刻得到 (R_pp + σ_n²I) w = r_kp！矩阵 M = R_pp + σ_n²I 同时编码了“信道自身相关性 ρ_f”与“噪声强度 σ_n²”。",
+                    "【如何推导出最优线性滤波器】设我们用周围导频的加权和 H_hat(k) = w^H h_raw 去估计目标子载波 H(k)，目标是让均方误差 J(w) = E[|H(k) - w^H h_raw|²] 最小。\n【求导步骤】把平方展开得 J(w) = 1 - w^H r_kp - r_kp^H w + w^H (R_pp + σ_n²I) w。对复向量 w* 求 Wirtinger 梯度并令其为 0，立刻得到 (R_pp + σ_n²I) w = r_kp！矩阵 M = R_pp + σ_n²I 同时编码了“信道自身相关性 ρ_f”与“噪声强度 σ_n²”。",
                     R"(\mathbf{M} = \mathbf{R}_{pp} + \sigma_n^2 \mathbf{I} \;\Rightarrow\; \mathbf{M}^{-1} = \frac{1}{\det(\mathbf{M})}\begin{bmatrix}1+\sigma_n^2 & -\rho_f \\ -\rho_f & 1+\sigma_n^2\end{bmatrix})", nb,
                     "注意逆矩阵对角为正、非对角为负，负责消除两导频间的冗余相关。");
                 draw_mat2_pair(R"(\mathbf{R}_{pp}+\sigma_n^2\mathbf{I}=)", a00, a01, a10, a11,
@@ -1506,7 +1531,7 @@ static void draw_beginner_classroom_view() {
                 snprintf(nb, sizeof(nb), R"(f = \sgn(%+.1f)\sgn(%+.1f)\min(|%.1f|,|%.1f|) = %+.2f, \quad g = %+.2f)",
                          g_sb_pol_l0, g_sb_pol_l1, g_sb_pol_l0, g_sb_pol_l1, f_val, g_val);
                 draw_deriv_step_card(3, "Polar 极化码 2×2 蝶形核 G₂ 与 SC 译码 f/g 递推",
-                    "【信道极化的惊人直觉】Arıkan 发现，如果把两个独立比特 u0, u1 经 2×2 矩阵 G2 混合成 x0 = u0⊕u1, x1 = u1 再发出去：\n【推导逻辑】接收端先译 u0 时不知道 u1，只能把两路 LLR 串联做异或运算 f(L0,L1) ≈ sgn(L0L1)·min(|L0|,|L1|)，幅值被拉低（信道变差，专门放已知的“冻结比特 0”）；一旦 u0 确定，译 u1 时两路观测直接同相相加 g = (1-2û0)L0 + L1，信噪比翻倍（信道变强，专门传宝贵的信息比特）！递归做 N=256 次，好信道趋近无差错！",
+                    "【信道极化的惊人直觉】Arıkan 发现，如果把两个独立比特 u0, u1 经 2×2 矩阵 G2 混合成 x0 = u0⊕u1, x1 = u1 再发出去：\n【推导逻辑】接收端先译 u0 时不知道 u1，只能把两路 LLR 串联做异或运算 f(L0,L1) ≈ sgn(L0L1)·min(|L0|,|L1|)，幅值被拉低（信道变差，专门放已知的“冻结比特 0”）；一旦 u0 确定，译 u1 时两路观测直接同相相加 g = (1-2u_hat0)L0 + L1，信噪比翻倍（信道变强，专门传宝贵的信息比特）！递归做 N=256 次，好信道趋近无差错！",
                     R"(\mathbf{G}_2 = \begin{bmatrix}1 & 0 \\ 1 & 1\end{bmatrix}, \quad f(L_0,L_1) \approx \sgn(L_0L_1)\min(|L_0|,|L_1|), \quad g = (1-2\hat{u}_0)L_0 + L_1)", nb,
                     "拖动左侧 L0、L1，看 f 变弱而 g 叠加变强（这就是“信道极化”本质）！");
                 draw_math_mat2(R"(\mathbf{G}_2 =)", a00, a01, a10, a11);
@@ -1524,7 +1549,7 @@ static void draw_beginner_classroom_view() {
                     (void)pm_pen;
                 } else {
                     draw_deriv_step_card(4, "CRC24C 校验与重编码 FA Checker 虚警剔除",
-                        "【为什么过了 CRC 还会是假的？】手机每次盲检要试几十个候选位置，即使当前位置根本没发给自己的指令（全是纯噪声），24-bit CRC 也有 2^{-24} 概率偶然蒙对（虚警），一旦误信虚假调度就会导致整帧数据错乱！\n【FA Checker 原理】把译出的信息位重新做一次 Polar 编码得到重建码字 x̂，逐比特检查它与原始接收 LLR 的符号是否一致。如果是真信号，不一致比特数 IBC 极小；如果是纯噪声蒙对的，约一半比特符号相反（IBC 极大），一眼即可剔除虚警！",
+                        "【为什么过了 CRC 还会是假的？】手机每次盲检要试几十个候选位置，即使当前位置根本没发给自己的指令（全是纯噪声），24-bit CRC 也有 2^{-24} 概率偶然蒙对（虚警），一旦误信虚假调度就会导致整帧数据错乱！\n【FA Checker 原理】把译出的信息位重新做一次 Polar 编码得到重建码字 x_hat，逐比特检查它与原始接收 LLR 的符号是否一致。如果是真信号，不一致比特数 IBC 极小；如果是纯噪声蒙对的，约一半比特符号相反（IBC 极大），一眼即可剔除虚警！",
                         R"(\mathrm{IBC} = \sum_{n=0}^{N-1} \mathbb{I}\left(\mathrm{sign}(\mathrm{LLR}_n) \ne (1 - 2\hat{x}_n)\right))", nb,
                         "防止纯噪声盲检时因 CRC 偶然碰撞误解出虚假调度指令。");
                 }
@@ -1598,7 +1623,7 @@ static void draw_beginner_classroom_view() {
         {
             const TeachInsight &ins = is_lte_r ? g_teach_insights_lte[g_quest_idx] : g_teach_insights[g_quest_idx];
             char qhdr[96];
-            snprintf(qhdr, sizeof(qhdr), "🎯 %s 第 %d 关随堂自测 (%s)##Quiz%d_%d",
+            snprintf(qhdr, sizeof(qhdr), " %s 第 %d 关随堂自测 (%s)##Quiz%d_%d",
                      is_lte_r ? "[LTE]" : "[NR]", g_quest_idx + 1, qdone_arr[g_quest_idx] ? "已掌握 ✓" : "点击作答", is_lte_r ? 1 : 0, g_quest_idx);
             if (ImGui::CollapsingHeader(qhdr, ImGuiTreeNodeFlags_DefaultOpen)) {
                 ImGui::TextWrapped("题目: %s", ins.q_text);
@@ -1630,7 +1655,7 @@ static void draw_beginner_classroom_view() {
                            (g_nrcfg.rat_mode == 1) ? "4G LTE Turbo" : "5G NR LDPC",
                            g_nrcfg.n_rx, g_nrcfg.n_layers, sp.sc, sp.rb);
         ImGui::SameLine();
-        if (ImGui::SmallButton("进入 ④ 单子载波完整矩阵审计 →")) g_active_workspace = 3;
+        if (ImGui::SmallButton("进入 ⑤ 数字IC · 单子载波矩阵审计 →")) g_active_workspace = 4;
         if (sp.valid) {
             char b0[64], b1[64], b2[64], b3[64], b4[64], b5[64], b6[64];
             snprintf(b0, sizeof(b0), "1.编码比特\nb0=%d (扰%d)", sp.tx_coded_bits[0], sp.scram_bits[0]);

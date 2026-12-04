@@ -139,6 +139,18 @@ static const Em3dNpyArray *pb_get(int i, Em3dNpyType t) {
 
 
 /* P5 定点与实现: 位宽表 + 时隙复杂度/时延预算 (fxb_budget, 同 em3d_cli fx-table) + bit-true FFT 字长-SQNR 曲线 */
+/* 统一图表原理说明卡片: 每个图表清晰阐明【图意】与【物理/算法成因】 */
+static void draw_chart_note(const char *meaning, const char *cause) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.07f, 0.11f, 0.18f, 0.90f));
+    ImGui::BeginChild(ImGui::GetID(meaning), ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    ImGui::TextColored(ImVec4(0.35f, 0.88f, 0.96f, 1.0f), "[图意]");
+    ImGui::SameLine(); ImGui::TextWrapped("%s", meaning);
+    ImGui::TextColored(ImVec4(0.96f, 0.76f, 0.32f, 1.0f), "[成因]");
+    ImGui::SameLine(); ImGui::TextWrapped("%s", cause);
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
 static void draw_fx_budget_section(void) {
     if (!ImGui::CollapsingHeader("bit-true 模块位宽表 / 复杂度与时延预算 / FFT 字长-SQNR (P9 RTL 黄金模型)")) return;
     static int s_prb = 273, s_lay = 2, s_iter = 8; static float s_clk = 500.0f;
@@ -202,29 +214,37 @@ static void draw_rf_frontend_lab(void) {
     static NrRfChainResult s_r0, s_r1;
     static bool s_ok = false, s_dirty = true;
     static std::vector<float> s_f, s_p0, s_p1, s_bo, s_evm0, s_evm1, s_aclr0, s_aclr1;
-    ImGui::TextColored(ImVec4(0.98f, 0.82f, 0.32f, 1.0f), "发射机 DFE: 记忆多项式 PA + ILA DPD (独立评估, 不影响上方链路)");
+
+    float avail_w = ImGui::GetContentRegionAvail().x;
+    float avail_h = std::max(S(460.0f), ImGui::GetContentRegionAvail().y - S(8.0f));
+    float left_w  = clampf(avail_w * 0.27f, S(275.0f), S(350.0f));
+
+    /* 左栏: 射频前端与 DFE 参数控制区 */
+    ImGui::BeginChild("##RfParamCol", ImVec2(left_w, avail_h), true);
+    ImGui::TextColored(ImVec4(0.98f, 0.82f, 0.32f, 1.0f), "射频前端参数 (记忆多项式 PA + ILA DPD)");
+    ImGui::Separator();
     bool chg = false;
     float bo = (float)s_c.backoff_db;
-    if (ImGui::SliderFloat("PA 回退 (相对 DAC 满幅)##rf", &bo, 4.0f, 20.0f, "%.1f dB")) { s_c.backoff_db = bo; chg = true; }
-    help_tip("Ding 2004 记忆多项式 PA (1/3/5 阶 × 3 抽头); DAC 满幅 0.8; OFDM PAPR 约 9~10 dB, 回退低于 PAPR 时 DAC 限幅");
+    if (ImGui::SliderFloat("PA 回退 IBO##rf", &bo, 4.0f, 20.0f, "%.1f dB")) { s_c.backoff_db = bo; chg = true; }
+    help_tip("Ding 2004 记忆多项式 PA (1/3/5 阶 x 3 抽头); OFDM PAPR 约 9~10 dB, 回退低于 PAPR 时将进入压缩区");
     static const char *pn_it[4] = { "无相噪", "3.5 GHz LO", "28 GHz LO", "自由振荡" };
     int pn = s_c.pn_template + 1;
-    if (ImGui::Combo("相噪模板##rf", &pn, pn_it, 4)) { s_c.pn_template = pn - 1; chg = true; }
+    if (ImGui::Combo("本振相噪模板##rf", &pn, pn_it, 4)) { s_c.pn_template = pn - 1; chg = true; }
     float g = (float)s_c.iq.gain_db, ph = (float)s_c.iq.phase_deg, sfo = (float)s_c.sfo_ppm, dc = (float)s_c.iq.dc_re;
     if (ImGui::SliderFloat("IQ 幅度失配##rf", &g, 0.0f, 2.0f, "%.2f dB")) { s_c.iq.gain_db = g; chg = true; }
     if (ImGui::SliderFloat("IQ 相位失配##rf", &ph, 0.0f, 10.0f, "%.1f°")) { s_c.iq.phase_deg = ph; chg = true; }
     float hq1 = (float)s_c.iq.h_q[1];
-    if (ImGui::SliderFloat("Q 路 FIR 第2抽头 (频率相关)##rf", &hq1, -0.1f, 0.1f, "%.3f")) {
+    if (ImGui::SliderFloat("Q 路 FIR 第2抽头##rf", &hq1, -0.1f, 0.1f, "%.3f")) {
         s_c.iq.h_q[1] = hq1; s_c.iq.n_taps = hq1 != 0.0f ? 2 : 1; chg = true;
     }
     if (ImGui::SliderFloat("DC 偏置 (I)##rf", &dc, 0.0f, 0.05f, "%.3f")) { s_c.iq.dc_re = dc; chg = true; }
-    if (ImGui::SliderFloat("SFO##rf", &sfo, -100.0f, 100.0f, "%.1f ppm")) { s_c.sfo_ppm = sfo; chg = true; }
+    if (ImGui::SliderFloat("采样频偏 SFO##rf", &sfo, -100.0f, 100.0f, "%.1f ppm")) { s_c.sfo_ppm = sfo; chg = true; }
     bool comp = s_c.sfo_comp != 0;
-    if (ImGui::Checkbox("SFO + CPE 补偿##rf", &comp)) { s_c.sfo_comp = s_c.cpe_comp = comp ? 1 : 0; chg = true; }
-    ImGui::SameLine();
-    bool sweep = ImGui::Button("回退扫描 6~16 dB##rf");
+    if (ImGui::Checkbox("开启 SFO + CPE 补偿##rf", &comp)) { s_c.sfo_comp = s_c.cpe_comp = comp ? 1 : 0; chg = true; }
+    bool sweep = ImGui::Button("运行 PA 回退扫描 (6~16 dB)##rf", ImVec2(-1, 0));
+
     s_dirty |= chg;
-    if (s_dirty && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {   /* 拖动滑块时不重算 (每次约 0.1~0.3 s) */
+    if (s_dirty && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         s_dirty = false;
         static double p0[512], p1[512];
         NrRfChainCfg c = s_c;
@@ -244,29 +264,58 @@ static void draw_rf_frontend_lab(void) {
             s_aclr0.push_back((float)fmin(r0.aclr_lo_db, r0.aclr_hi_db)); s_aclr1.push_back((float)fmin(r1.aclr_lo_db, r1.aclr_hi_db));
         }
     }
-    if (!s_ok) { ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "rf-chain 运行失败"); return; }
-    ImGui::Text("EVM %.2f%% → DPD %.2f%% | ACLR %.1f/%.1f → %.1f/%.1f dB", s_r0.evm_pct, s_r1.evm_pct,
-                s_r0.aclr_lo_db, s_r0.aclr_hi_db, s_r1.aclr_lo_db, s_r1.aclr_hi_db);
-    ImGui::TextDisabled("PAPR %.1f dB | 限幅 %.2f%% | PN RMS %.2f° | IRR %.1f dB | DC 估计 %.4f | SFO 估计 %.2f ppm%s",
-                        s_r0.papr_db, s_r1.clip_pct, s_r0.pn_rms_deg, std::isfinite(s_r0.irr_db) ? s_r0.irr_db : 999.0,
-                        s_r0.dc_est_re, s_r0.sfo_est_ppm, "");
-    if (s_c.sfo_comp) ImGui::TextDisabled("补偿后 EVM %.2f%% (无 DPD) / %.2f%% (DPD)", s_r0.evm_comp_pct, s_r1.evm_comp_pct);
-    if (ImPlot::BeginPlot("发射频谱 (Welch, 以 fs 归一)##rfpsd", ImVec2(-1, S(170.0f)))) {
-        ImPlot::SetupAxes("f / fs", "PSD (dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-        ImPlot::PlotLine("无 DPD", s_f.data(), s_p0.data(), 512);
-        ImPlot::PlotLine("ILA DPD", s_f.data(), s_p1.data(), 512);
-        ImPlot::EndPlot();
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.35f, 0.90f, 1.0f, 1.0f), "当前实测射频 KPI");
+    if (s_ok) {
+        ImGui::Text("EVM: %.2f%% -> DPD %.2f%%", s_r0.evm_pct, s_r1.evm_pct);
+        ImGui::Text("ACLR L/R: %.1f/%.1f dB", s_r0.aclr_lo_db, s_r0.aclr_hi_db);
+        ImGui::Text("DPD ACLR: %.1f/%.1f dB", s_r1.aclr_lo_db, s_r1.aclr_hi_db);
+        ImGui::TextDisabled("PAPR: %.1f dB | 限幅: %.2f%%", s_r0.papr_db, s_r1.clip_pct);
+        ImGui::TextDisabled("PN RMS: %.2f° | IRR: %.1f dB", s_r0.pn_rms_deg, std::isfinite(s_r0.irr_db) ? s_r0.irr_db : 999.0);
+        ImGui::TextDisabled("DC 估计: %.4f | SFO: %.2f ppm", s_r0.dc_est_re, s_r0.sfo_est_ppm);
+        if (s_c.sfo_comp) ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.68f, 1.0f), "补偿后 EVM: %.2f%% / %.2f%%", s_r0.evm_comp_pct, s_r1.evm_comp_pct);
     }
-    if (!s_bo.empty() && ImPlot::BeginPlot("EVM / ACLR 随回退##rfbo", ImVec2(-1, S(160.0f)))) {
-        ImPlot::SetupAxes("回退 (dB)", "EVM (%)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-        ImPlot::SetupAxis(ImAxis_Y2, "ACLR (dB)", ImPlotAxisFlags_AuxDefault | ImPlotAxisFlags_AutoFit);
-        ImPlot::PlotLine("EVM 无DPD", s_bo.data(), s_evm0.data(), (int)s_bo.size());
-        ImPlot::PlotLine("EVM DPD", s_bo.data(), s_evm1.data(), (int)s_bo.size());
-        ImPlot::SetAxes(ImAxis_X1, ImAxis_Y2);
-        ImPlot::PlotLine("ACLR 无DPD", s_bo.data(), s_aclr0.data(), (int)s_bo.size());
-        ImPlot::PlotLine("ACLR DPD", s_bo.data(), s_aclr1.data(), (int)s_bo.size());
-        ImPlot::EndPlot();
+    ImGui::EndChild();
+
+    ImGui::SameLine();
+
+    /* 右栏: 宽屏图表展示区 (每图附原理与成因卡片) */
+    ImGui::BeginChild("##RfChartCol", ImVec2(-1, avail_h), true);
+    if (!s_ok) {
+        ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "rf-chain 运行失败");
+    } else {
+        float ph_h = s_bo.empty() ? std::max(S(240.0f), avail_h * 0.62f) : std::max(S(175.0f), avail_h * 0.38f);
+        if (ImPlot::BeginPlot("发射机 Welch 功率谱密度 PSD (无 DPD vs ILA DPD)##rfpsd", ImVec2(-1, ph_h))) {
+            ImPlot::SetupAxes("归一化频率 f / fs", "PSD (dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+            ImPlot::PlotLine("无 DPD (原始 PA 输出)", s_f.data(), s_p0.data(), 512);
+            ImPlot::PlotLine("ILA DPD (数字预失真线性化)", s_f.data(), s_p1.data(), 512);
+            ImPlot::EndPlot();
+        }
+        draw_chart_note(
+            "横轴为相对采样率归一化频率，中心平坦区为 OFDM 占用带宽，两侧跌落区为邻道保护带；蓝/橙线分别对应关闭与开启数字预失真 (DPD)。",
+            "OFDM 多子载波叠加导致 9~10 dB 高峰均比 (PAPR)，峰值推入功放非线性压缩区后产生 3/5 阶交调分量，引起带外频谱再生 (肩部抬升、ACLR 恶化)；ILA DPD 通过反向预畸变抵消功放非线性，压低带外肩部 10~20 dB。"
+        );
+        ImGui::Spacing();
+        if (!s_bo.empty()) {
+            if (ImPlot::BeginPlot("EVM (%) 与 ACLR (dB) 随 PA 回退 (IBO) 扫描曲线##rfbo", ImVec2(-1, std::max(S(170.0f), avail_h * 0.34f)))) {
+                ImPlot::SetupAxes("PA 输入回退 IBO (dB)", "EVM (%)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                ImPlot::SetupAxis(ImAxis_Y2, "ACLR (dB)", ImPlotAxisFlags_AuxDefault | ImPlotAxisFlags_AutoFit);
+                ImPlot::PlotLine("EVM 无DPD", s_bo.data(), s_evm0.data(), (int)s_bo.size());
+                ImPlot::PlotLine("EVM ILA DPD", s_bo.data(), s_evm1.data(), (int)s_bo.size());
+                ImPlot::SetAxes(ImAxis_X1, ImAxis_Y2);
+                ImPlot::PlotLine("ACLR 无DPD", s_bo.data(), s_aclr0.data(), (int)s_bo.size());
+                ImPlot::PlotLine("ACLR ILA DPD", s_bo.data(), s_aclr1.data(), (int)s_bo.size());
+                ImPlot::EndPlot();
+            }
+            draw_chart_note(
+                "左纵轴显示带内调制误差 EVM（越低越好），右纵轴显示邻道泄漏比 ACLR（越高越好），横轴为功放输入功率回退量 IBO。",
+                "增大 IBO 可让功放远离饱和点、显著改善 EVM 与 ACLR，但代价是功放直流效率急剧下降；开启 DPD 可在低 3~4 dB 回退下满足同等 3GPP ACLR/EVM 指标，大幅降低基站射频功耗。"
+            );
+        } else {
+            ImGui::TextDisabled("提示: 点击左侧「运行 PA 回退扫描 (6~16 dB)」可绘制 EVM/ACLR 随回退折中曲线。");
+        }
     }
+    ImGui::EndChild();
 }
 
 /* 系统级 (nr_sls): 19/7 站 wrap-around + RSRP 关联 + 几何 SINR + RR/PF/MaxCI 调度 + EESM/OLLA; 同 em3d_cli sls.
@@ -278,34 +327,56 @@ static void sls_cdf(const double *v, int n, std::vector<float> &x, std::vector<f
     for (int i = 0; i < n; i++) { x[i] = (float)t[i]; y[i] = (float)(i + 1) / (float)n; }
 }
 static void draw_sls_lab(void) {
-    if (!ImGui::TreeNode("系统级: 多小区 SINR / 调度 / 吞吐 CDF / 下倾网规 (em3d_cli sls)")) return;
     static NrSlsCfg s_c = [] { NrSlsCfg c; nr_sls_default(&c); c.n_rings = 1; c.ue_per_cell = 6; c.n_tti = 200; return c; }();
     static std::vector<float> s_gx, s_gy, s_tx[3], s_ty[3], s_ux, s_uy, s_us, s_sx, s_sy, s_tilt, s_te, s_tm;
     static double s_sum[3][4];
     static bool s_have = false, s_have_thr = false, s_all = true;
     static double s_best = NAN;
+    static const char *sch[3] = { "RR 轮询", "PF 比例公平", "Max-C/I" };
+
+    float avail_w = ImGui::GetContentRegionAvail().x;
+    float avail_h = std::max(S(480.0f), ImGui::GetContentRegionAvail().y - S(8.0f));
+    float left_w  = clampf(avail_w * 0.27f, S(280.0f), S(350.0f));
+
+    /* 左栏: 系统级拓扑与调度参数区 */
+    ImGui::BeginChild("##SlsParamCol", ImVec2(left_w, avail_h), true);
+    ImGui::TextColored(ImVec4(0.32f, 0.92f, 0.96f, 1.0f), "系统级网规参数 (7/19站 Wrap-Around)");
+    ImGui::Separator();
     int rings = s_c.n_rings;
-    ImGui::RadioButton("7 站##sls", &rings, 1); ImGui::SameLine(); ImGui::RadioButton("19 站##sls", &rings, 2); ImGui::SameLine();
+    ImGui::RadioButton("7 站##sls", &rings, 1); ImGui::SameLine(); ImGui::RadioButton("19 站##sls", &rings, 2);
     bool wrap = s_c.wrap != 0;
-    ImGui::Checkbox("wrap-around##sls", &wrap);
+    ImGui::Checkbox("启用 Wrap-Around 边界环绕##sls", &wrap);
     s_c.n_rings = rings; s_c.wrap = wrap ? 1 : 0;
-    help_tip("wrap-around: 每条链路取 7 个平移副本里最近的站, 外圈小区也能看到完整干扰环; 关掉后外圈 SINR 虚高");
+    help_tip("每条链路在 7 个平移副本中取最近基站，消除外圈小区的边界虚高 SINR 效应");
     float isd = (float)s_c.isd_m, tilt = (float)s_c.tilt_deg, ind = (float)s_c.indoor_frac;
     if (ImGui::SliderFloat("站间距 ISD##sls", &isd, 200.0f, 1732.0f, "%.0f m")) s_c.isd_m = isd;
-    if (ImGui::SliderFloat("下倾##sls", &tilt, 0.0f, 20.0f, "%.1f°")) s_c.tilt_deg = tilt;
+    if (ImGui::SliderFloat("电下倾角##sls", &tilt, 0.0f, 20.0f, "%.1f°")) s_c.tilt_deg = tilt;
     if (ImGui::SliderFloat("室内 UE 比例##sls", &ind, 0.0f, 1.0f, "%.2f")) s_c.indoor_frac = ind;
-    ImGui::SliderInt("每扇区 UE##sls", &s_c.ue_per_cell, 1, 20);
-    ImGui::SliderInt("TTI 数##sls", &s_c.n_tti, 50, 1000);
-    static const char *sch[3] = { "RR 轮询", "PF 比例公平", "Max-C/I" };
-    ImGui::Combo("调度器##sls", &s_c.sched, sch, 3); ImGui::SameLine(); ImGui::Checkbox("三种对比##sls", &s_all);
+    ImGui::SliderInt("每扇区 UE 数##sls", &s_c.ue_per_cell, 1, 20);
+    ImGui::SliderInt("仿真 TTI 数##sls", &s_c.n_tti, 50, 1000);
+    ImGui::Combo("调度算法##sls", &s_c.sched, sch, 3);
+    ImGui::Checkbox("同时对比三种调度器 (RR/PF/Max-C/I)##sls", &s_all);
     bool olla = s_c.olla != 0;
-    if (ImGui::Checkbox("OLLA##sls", &olla)) s_c.olla = olla ? 1 : 0;
-    ImGui::SameLine(); ImGui::SetNextItemWidth(S(90.0f));
-    ImGui::SliderInt("CQI 延迟 (TTI)##sls", &s_c.cqi_delay, 0, 16);
-    const bool geo = ImGui::Button("撒点 (几何 SINR)##sls"); ImGui::SameLine();
-    const bool run = ImGui::Button("运行调度 (吞吐)##sls"); ImGui::SameLine();
-    const bool sweep = ImGui::Button("下倾扫描 0~20°##sls");
-    help_tip("PF 度量 log2(1+SINR̂)/R̄ 逐子带选 UE; 链路到系统映射用 EESM 有效 SINR → MCS 表 1 阈值 → BLER; 干扰按平均功率 (教学简化)");
+    if (ImGui::Checkbox("启用外环 OLLA##sls", &olla)) s_c.olla = olla ? 1 : 0;
+    ImGui::SliderInt("CQI 反馈延迟 (TTI)##sls", &s_c.cqi_delay, 0, 16);
+    ImGui::Separator();
+    const bool geo   = ImGui::Button("1. 撒点评估几何 SINR##sls", ImVec2(-1, 0));
+    const bool run   = ImGui::Button("2. 运行多小区调度与吞吐##sls", ImVec2(-1, 0));
+    const bool sweep = ImGui::Button("3. 电下倾角扫描 (0~20°)##sls", ImVec2(-1, 0));
+
+    if (!s_have) { /* 首次进入自动运行一次撒点，避免空白页 */
+        NrSlsResult r;
+        if (nr_sls_drop(&s_c, &r) == 0) {
+            sls_cdf(r.geo_sinr_db, r.n_ue, s_gx, s_gy);
+            s_ux.resize(r.n_ue); s_uy.resize(r.n_ue); s_us.resize(r.n_ue);
+            for (int u = 0; u < r.n_ue; u++) { s_ux[u] = (float)r.ue_xy[2 * u]; s_uy[u] = (float)r.ue_xy[2 * u + 1]; s_us[u] = (float)r.geo_sinr_db[u]; }
+            s_sx.resize(r.n_site); s_sy.resize(r.n_site);
+            for (int k = 0; k < r.n_site; k++) { s_sx[k] = (float)r.site_xy[2 * k]; s_sy[k] = (float)r.site_xy[2 * k + 1]; }
+            s_sum[0][0] = r.sinr_p5; s_sum[0][1] = r.sinr_p50; s_sum[0][2] = r.sinr_p95;
+            s_have = true;
+            nr_sls_free(&r);
+        }
+    }
     if (geo || run) {
         NrSlsResult r;
         if (nr_sls_drop(&s_c, &r) == 0) {
@@ -338,54 +409,108 @@ static void draw_sls_lab(void) {
         s_tilt.clear(); s_te.clear(); s_tm.clear();
         for (int k = 0; k < n; k++) { s_tilt.push_back((float)out[3 * k]); s_te.push_back((float)out[3 * k + 1]); s_tm.push_back((float)out[3 * k + 2]); }
     }
+    ImGui::Separator();
     if (s_have) {
-        ImGui::Text("几何 SINR: 5%% %.1f dB | 50%% %.1f dB | 95%% %.1f dB", s_sum[0][0], s_sum[0][1], s_sum[0][2]);
-        if (ImPlot::BeginPlot("撒点与几何 SINR##slsmap", ImVec2(-1, S(220.0f)), ImPlotFlags_Equal)) {
-            ImPlot::SetupAxes("x (m)", "y (m)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-            static const char *bn[4] = { "SINR < 0 dB", "0~10 dB", "10~20 dB", "> 20 dB" };
-            static const ImVec4 bc[4] = { ImVec4(0.95f, 0.30f, 0.30f, 0.8f), ImVec4(0.98f, 0.75f, 0.25f, 0.8f), ImVec4(0.35f, 0.85f, 0.45f, 0.8f), ImVec4(0.25f, 0.65f, 0.98f, 0.8f) };
-            for (int b = 0; b < 4; b++) {
-                std::vector<float> x, y;
-                for (size_t u = 0; u < s_us.size(); u++) {
-                    int k = s_us[u] < 0 ? 0 : s_us[u] < 10 ? 1 : s_us[u] < 20 ? 2 : 3;
-                    if (k == b) { x.push_back(s_ux[u]); y.push_back(s_uy[u]); }
-                }
-                ImPlotSpec sp; sp.Marker = ImPlotMarker_Circle; sp.MarkerSize = 2.0f; sp.MarkerFillColor = bc[b]; sp.LineColor = bc[b];
-                if (!x.empty()) ImPlot::PlotScatter(bn[b], x.data(), y.data(), (int)x.size(), sp);
-            }
-            ImPlotSpec ss; ss.Marker = ImPlotMarker_Up; ss.MarkerSize = 6.0f; ss.MarkerFillColor = ImVec4(1, 1, 1, 1);
-            ImPlot::PlotScatter("站点", s_sx.data(), s_sy.data(), (int)s_sx.size(), ss);
-            ImPlot::EndPlot();
-        }
-        if (ImPlot::BeginPlot("几何 SINR CDF##slsg", ImVec2(-1, S(150.0f)))) {
-            ImPlot::SetupAxes("SINR (dB)", "CDF", ImPlotAxisFlags_AutoFit, 0);
-            ImPlot::SetupAxisLimits(ImAxis_Y1, 0, 1, ImGuiCond_Always);
-            ImPlot::PlotLine("几何 SINR", s_gx.data(), s_gy.data(), (int)s_gx.size());
-            ImPlot::EndPlot();
-        }
+        ImGui::TextColored(ImVec4(0.35f, 0.90f, 1.0f, 1.0f), "几何 SINR 统计");
+        ImGui::Text("5%% 边缘: %.1f dB | 50%%: %.1f dB | 95%%: %.1f dB", s_sum[0][0], s_sum[0][1], s_sum[0][2]);
     }
     if (s_have_thr) {
+        ImGui::Separator();
+        ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.68f, 1.0f), "调度吞吐与公平性");
         for (int k = 0; k < 3; k++)
             if (!s_tx[k].empty())
-                ImGui::Text("%s: 小区 %.1f Mbps | 5%% 边缘 %.2f Mbps | Jain %.2f | BLER %.3f", sch[k], s_sum[k][0], s_sum[k][1], s_sum[k][2], s_sum[k][3]);
-        if (ImPlot::BeginPlot("UE 吞吐 CDF##slst", ImVec2(-1, S(160.0f)))) {
-            ImPlot::SetupAxes("吞吐 (Mbps)", "CDF", ImPlotAxisFlags_AutoFit, 0);
-            ImPlot::SetupAxisLimits(ImAxis_Y1, 0, 1, ImGuiCond_Always);
-            for (int k = 0; k < 3; k++)
-                if (!s_tx[k].empty()) ImPlot::PlotLine(sch[k], s_tx[k].data(), s_ty[k].data(), (int)s_tx[k].size());
-            ImPlot::EndPlot();
-        }
+                ImGui::TextWrapped("%s: 小区 %.1f | 5%% %.2f Mbps | Jain %.2f", sch[k], s_sum[k][0], s_sum[k][1], s_sum[k][2]);
     }
     if (!s_tilt.empty()) {
-        ImGui::Text("下倾扫描: 5%% 几何 SINR 最优 %.0f° (再点 \"撒点\" 前把下倾滑块设到该值即完成一轮网规闭环)", s_best);
-        if (ImPlot::BeginPlot("下倾 vs SINR 分位数##slstilt", ImVec2(-1, S(150.0f)))) {
-            ImPlot::SetupAxes("下倾 (°)", "SINR (dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-            ImPlot::PlotLine("5%", s_tilt.data(), s_te.data(), (int)s_tilt.size());
-            ImPlot::PlotLine("50%", s_tilt.data(), s_tm.data(), (int)s_tilt.size());
-            ImPlot::EndPlot();
-        }
+        ImGui::Separator();
+        ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.30f, 1.0f), "推荐最优下倾角: %.0f°", s_best);
     }
-    ImGui::TreePop();
+    ImGui::EndChild();
+
+    ImGui::SameLine();
+
+    /* 右栏: 2x2 宽屏系统级图表区 (每图配独立原理与成因说明) */
+    ImGui::BeginChild("##SlsChartCol", ImVec2(-1, avail_h), true);
+    ImGui::Columns(2, "##Sls2x2", false);
+    float plot_h = std::max(S(185.0f), (avail_h - S(150.0f)) * 0.50f);
+
+    /* 左上: 拓扑与撒点 SINR */
+    if (s_have && ImPlot::BeginPlot("1. 多站拓扑与 UE 几何 SINR 分布##slsmap", ImVec2(-1, plot_h), ImPlotFlags_Equal)) {
+        ImPlot::SetupAxes("x (m)", "y (m)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+        static const char *bn[4] = { "<0 dB", "0~10 dB", "10~20 dB", ">20 dB" };
+        static const ImVec4 bc[4] = { ImVec4(0.95f, 0.30f, 0.30f, 0.85f), ImVec4(0.98f, 0.75f, 0.25f, 0.85f), ImVec4(0.35f, 0.85f, 0.45f, 0.85f), ImVec4(0.25f, 0.65f, 0.98f, 0.85f) };
+        for (int b = 0; b < 4; b++) {
+            std::vector<float> x, y;
+            for (size_t u = 0; u < s_us.size(); u++) {
+                int k = s_us[u] < 0 ? 0 : s_us[u] < 10 ? 1 : s_us[u] < 20 ? 2 : 3;
+                if (k == b) { x.push_back(s_ux[u]); y.push_back(s_uy[u]); }
+            }
+            ImPlotSpec sp; sp.Marker = ImPlotMarker_Circle; sp.MarkerSize = 2.8f; sp.MarkerFillColor = bc[b]; sp.LineColor = bc[b];
+            if (!x.empty()) ImPlot::PlotScatter(bn[b], x.data(), y.data(), (int)x.size(), sp);
+        }
+        ImPlotSpec ss; ss.Marker = ImPlotMarker_Up; ss.MarkerSize = 6.5f; ss.MarkerFillColor = ImVec4(1, 1, 1, 1);
+        ImPlot::PlotScatter("基站", s_sx.data(), s_sy.data(), (int)s_sx.size(), ss);
+        ImPlot::EndPlot();
+    }
+    draw_chart_note(
+        "白色三角为三扇区基站位置，彩色圆点为随机撒放的 UE 及其长期几何 SINR 分档（蓝/绿为强场，红为弱场边缘）。",
+        "靠近基站主瓣方向路损小且邻区干扰弱，呈蓝色高 SINR；处于小区交界或室内 O2I 穿损区域时，服务信号衰减且受相邻同频基站干扰叠加，呈红色低 SINR。"
+    );
+
+    ImGui::NextColumn();
+
+    /* 右上: 几何 SINR CDF */
+    if (s_have && ImPlot::BeginPlot("2. 几何 SINR 累积分布曲线 (CDF)##slsg", ImVec2(-1, plot_h))) {
+        ImPlot::SetupAxes("几何 SINR (dB)", "累积概率 CDF", ImPlotAxisFlags_AutoFit, 0);
+        ImPlot::SetupAxisLimits(ImAxis_Y1, 0, 1, ImGuiCond_Always);
+        ImPlot::PlotLine("几何 SINR CDF", s_gx.data(), s_gy.data(), (int)s_gx.size());
+        ImPlot::EndPlot();
+    }
+    draw_chart_note(
+        "纵轴 0.05 / 0.50 / 0.95 对应全网 5% 边缘、50% 中位数与 95% 峰值用户的 SINR 水平，曲线整体越靠右代表网络覆盖越优。",
+        "曲线形态由 3GPP TR 38.901 路损、对数正态阴影衰落、室内 O2I 穿损与同频多站干扰共同决定；关闭 Wrap-Around 会使外圈小区缺少邻区干扰导致曲线虚高。"
+    );
+
+    ImGui::NextColumn();
+    ImGui::Spacing();
+
+    /* 左下: 吞吐 CDF */
+    if (s_have_thr && ImPlot::BeginPlot("3. 多调度器 UE 吞吐 CDF (RR / PF / Max-C/I)##slst", ImVec2(-1, plot_h))) {
+        ImPlot::SetupAxes("用户吞吐 (Mbps)", "累积概率 CDF", ImPlotAxisFlags_AutoFit, 0);
+        ImPlot::SetupAxisLimits(ImAxis_Y1, 0, 1, ImGuiCond_Always);
+        for (int k = 0; k < 3; k++)
+            if (!s_tx[k].empty()) ImPlot::PlotLine(sch[k], s_tx[k].data(), s_ty[k].data(), (int)s_tx[k].size());
+        ImPlot::EndPlot();
+    } else {
+        ImGui::BeginChild("##SlsThrPh", ImVec2(-1, plot_h), true);
+        ImGui::TextDisabled("点击左侧「2. 运行多小区调度与吞吐」生成 RR / PF / Max-C/I 吞吐 CDF 对比图");
+        ImGui::EndChild();
+    }
+    draw_chart_note(
+        "对比三种经典调度器的用户吞吐分布：曲线右移代表吞吐更高，底部 5% 抬高代表边缘用户体验更好。",
+        "Max-C/I 永远把资源给信道最好的近点用户（总吞吐最高但边缘饿死）；RR 机械轮询最公平但损失多用户分集增益；PF 按瞬时速率与历史均速之比选人，兼顾容量与公平性。"
+    );
+
+    ImGui::NextColumn();
+    ImGui::Spacing();
+
+    /* 右下: 电下倾扫描 */
+    if (!s_tilt.empty() && ImPlot::BeginPlot("4. 电下倾角扫描 (0~20°) vs SINR 分位数##slstilt", ImVec2(-1, plot_h))) {
+        ImPlot::SetupAxes("电下倾角 (°)", "几何 SINR (dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+        ImPlot::PlotLine("5% 边缘 SINR", s_tilt.data(), s_te.data(), (int)s_tilt.size());
+        ImPlot::PlotLine("50% 中位 SINR", s_tilt.data(), s_tm.data(), (int)s_tilt.size());
+        ImPlot::EndPlot();
+    } else {
+        ImGui::BeginChild("##SlsTiltPh", ImVec2(-1, plot_h), true);
+        ImGui::TextDisabled("点击左侧「3. 电下倾角扫描 (0~20°)」寻找 5% 边缘最优网规下倾角");
+        ImGui::EndChild();
+    }
+    draw_chart_note(
+        "扫描天线垂直电下倾角对全网 5% 边缘与 50% 中位 SINR 的影响，峰值处即为当前站间距下的最优网规下倾角。",
+        "下倾过小会导致主瓣打穿本小区、越区干扰邻区（同频干扰激增）；下倾过大则本小区边缘落入垂直旁瓣（覆盖空洞），因此在两者平衡点出现最佳 SINR 峰值。"
+    );
+    ImGui::Columns(1);
+    ImGui::EndChild();
 }
 
 static void draw_probe_replay() {
@@ -678,6 +803,8 @@ static void handle_term_search() {
 }
 
 /* 综合教学实验与硬件分析抽屉 (#5/#7/#9/#10/#11/#12/#13/#15/#16/#17) */
+static void draw_anim_module_section(const char *module_id);
+
 static void draw_teaching_lab_workspace() {
     ImGui::BeginChild("##LabWorkspaceRoot", ImVec2(-1, -1), true);
     {
@@ -752,6 +879,15 @@ static void draw_teaching_lab_workspace() {
                 ImGui::EndTabItem();
             }
             /* Tab 1: 高阶工程图谱 (AoA玫瑰图 / Fused NE决策流 / PMI波束对比 / Polar热图 / HARQ-IR合并) */
+            if (ImGui::BeginTabItem("射频前端 DFE (PA/DPD/相噪/IQ/SFO)")) {
+                ImGui::BeginChild("##RfLabFull", ImVec2(-1, -1), false);
+                draw_rf_frontend_lab();
+                ImGui::Separator();
+                draw_anim_module_section("M11");
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+
             if (ImGui::BeginTabItem("高阶工程图谱 (AoA / NE / PMI / Polar / HARQ)")) {
                 ImGui::Columns(2, nullptr, false);
                 ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "多径到达角 AoA 极坐标玫瑰图 & SVD 奇异值");
@@ -822,68 +958,6 @@ static void draw_teaching_lab_workspace() {
                 ImGui::EndTabItem();
             }
 
-            /* Tab 3: 数字 IC 浮点 vs 定点 & 块浮点 (#12/#13/#16) */
-            if (ImGui::BeginTabItem("数字IC定点与硬件权衡 (#12/#13/#16)")) {
-                ImGui::Checkbox("随主仿真自动同步对比", &g_fx_auto_sync);
-                ImGui::SameLine();
-                if (ImGui::Button("立即重算浮点 vs 定点差分") || (g_fx_auto_sync && g_nr_ok && g_fx_sync_gen != g_nr_gen && !g_nr_busy)) {
-                    run_float_vs_fixed_diff();
-                }
-                if (g_has_fx_diff) {
-                    if (ImGui::BeginTable("##FxDiffTbl", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
-                        ImGui::TableSetupColumn("指标"); ImGui::TableSetupColumn("浮点基准");
-                        ImGui::TableSetupColumn("硬件定点 (Q6+S8.3)"); ImGui::TableSetupColumn("实现损耗 Δ");
-                        ImGui::TableHeadersRow();
-                        auto row = [](const char *k, const char *a, const char *b, const char *d) {
-                            ImGui::TableNextRow();
-                            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(k);
-                            ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(a);
-                            ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(b);
-                            ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted(d);
-                        };
-                        char b1[32], b2[32], b3[32];
-                        snprintf(b1, 32, "%.2f dB", g_fx_ref_float.post_sinr_db);
-                        snprintf(b2, 32, "%.2f dB", g_fx_ref_fixed.post_sinr_db);
-                        snprintf(b3, 32, "%+.2f dB", g_fx_ref_fixed.post_sinr_db - g_fx_ref_float.post_sinr_db);
-                        row("后均衡 SINR", b1, b2, b3);
-                        snprintf(b1, 32, "%.2f%%", g_fx_ref_float.evm_pct);
-                        snprintf(b2, 32, "%.2f%%", g_fx_ref_fixed.evm_pct);
-                        snprintf(b3, 32, "%+.2f%%", g_fx_ref_fixed.evm_pct - g_fx_ref_float.evm_pct);
-                        row("星座 EVM", b1, b2, b3);
-                        snprintf(b1, 32, "%.2f%%", g_fx_ref_float.llr_clip_pct);
-                        snprintf(b2, 32, "%.2f%%", g_fx_ref_fixed.llr_clip_pct);
-                        snprintf(b3, 32, "%+.2f%%", g_fx_ref_fixed.llr_clip_pct - g_fx_ref_float.llr_clip_pct);
-                        row("LLR 截断率", b1, b2, b3);
-                        snprintf(b1, 32, "%.2f", g_fx_ref_float.bler);
-                        snprintf(b2, 32, "%.2f", g_fx_ref_fixed.bler);
-                        snprintf(b3, 32, "%+.2f", g_fx_ref_fixed.bler - g_fx_ref_float.bler);
-                        row("BLER", b1, b2, b3);
-                        ImGui::EndTable();
-                    }
-                }
-                ImGui::Separator();
-                ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "#13 CTP-MIMO 逐 RB 块浮点指数追踪 (shift_r 偶数右移 & n_exp_hw)");
-                int nrb = std::min(24, std::max(1, g_nr.n_rb_vis));
-                float rbx[24], shf[24], exph[24];
-                for (int i = 0; i < nrb; i++) { rbx[i] = (float)i; shf[i] = (float)g_nr.ctp_rb_shift_r[i]; exph[i] = (float)g_nr.ctp_rb_exp_hw[i]; }
-                if (ImPlot::BeginPlot("##CtpExp", ImVec2(-1, std::max(S(150.0f), ImGui::GetContentRegionAvail().y * 0.38f)))) {
-                    ImPlot::SetupAxes("PRB 索引", "位移/指数");
-                    ImPlot::PlotStairs("shift_r (偶数右移)", rbx, shf, nrb);
-                    ImPlot::PlotStairs("n_exp_hw (公共指数)", rbx, exph, nrb);
-                    ImPlot::EndPlot();
-                }
-                ImGui::Separator();
-                int mac_ce = (g_nrcfg.ce_mode == NR_CE_LMMSE) ? 48 : ((g_nrcfg.ce_mode == NR_CE_DFT) ? 18 : 4);
-                int mac_eq = (g_nrcfg.eq_mode == MIMO_ALG_RML) ? 96 : ((g_nrcfg.mrc_en) ? 12 : 36);
-                int sram_kb = (g_nrcfg.ldpc_q_bits > 0 ? g_nrcfg.ldpc_q_bits : 16) * 12;
-                ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.35f, 1.0f),
-                                   "#16 硬件帕累托估算: 算力 ≈ %d MAC/RE (CE:%d + EQ:%d) | HARQ SRAM ≈ %d KB | 实测吞吐 = %.2f Mbps (BLER=%.2f)",
-                                   mac_ce + mac_eq, mac_ce, mac_eq, sram_kb, g_nr.throughput_mbps, g_nr.bler);
-                draw_fx_budget_section();
-                ImGui::EndTabItem();
-            }
-
-            /* Tab: 时隙资源网格 (nr_grid.h, 与 CLI nr-grid 同一函数) */
             if (ImGui::BeginTabItem("时隙资源网格 (DM-RS/PT-RS)")) {
                 static int s_l0 = 2, s_add = 1, s_type = 1, s_slot = 0;
                 ImGui::SetNextItemWidth(90); ImGui::SliderInt("l0##rg", &s_l0, 2, 3); ImGui::SameLine();
@@ -1069,59 +1143,14 @@ static void draw_teaching_lab_workspace() {
                         ImPlot::PlotLine("LS-Linear CE", g_sweep.snr_db, g_sweep.nmse_ls, NR_SWEEP_PTS);
                         ImPlot::EndPlot();
                     }
+                    draw_chart_note(
+                        "上图为 BLER 误块率瀑布曲线（越靠左代表所需 SNR 越低、灵敏度越高），下图为信道估计均方误差 NMSE（越低越准）。",
+                        "同频有色干扰下 IRC 利用 Cholesky 白化在干扰来波方向挖出零陷，比盲目合并的 MRC 获得数 dB 增益；2D LMMSE 利用频域/时域相关性抑噪，在低中 SNR 下显著优于无滤波的 LS 插值。"
+                    );
                 }
                 ImGui::EndTabItem();
             }
 
-            /* Tab 5: #18 芯片 ASIC PPA 评估 + 浮点/定点实现损失扫频 + Verilog/SV RTL 向量导出 */
-            if (ImGui::BeginTabItem("芯片 PPA / 定点损失 / RTL向量 (#18)")) {
-                NrHwPpa ppa;
-                nr_estimate_hw_ppa(&g_nrcfg, &g_nr, &ppa);
-                ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f), "⚙ 实时基带 ASIC PPA 硬件开销评估:");
-                ImGui::TextWrapped("%s", ppa.summary);
-                ImGui::TextDisabled("每时隙 MAC=%lld | 比较器=%lld | SRAM明细: HARQ=%.1f KB, 译码=%.1f KB, FFT/CE=%.1f KB",
-                                    ppa.mac_per_slot, ppa.cmp_per_slot,
-                                    ppa.sram_kb_harq, ppa.sram_kb_dec, ppa.sram_kb_fft_ce);
-                static const char *mod_lbl[5] = { "FFT", "CE", "NE+Chol", "MIMO", "Decoder" };
-                double mod_gops[5] = { ppa.gops_fft, ppa.gops_ce, ppa.gops_ne_chol, ppa.gops_mimo, ppa.gops_dec };
-                if (ImPlot::BeginPlot("##PpaGops", ImVec2(-1, S(130.0f)), ImPlotFlags_NoLegend)) {
-                    ImPlot::SetupAxes("硬件模块", "算力 (GOPS)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-                    ImPlot::SetupAxisTicks(ImAxis_X1, 0, 4, 5, mod_lbl);
-                    ImPlot::PlotBars("GOPS", mod_gops, 5, 0.55);
-                    ImPlot::EndPlot();
-                }
-                ImGui::Separator();
-                ImGui::SetNextItemWidth(S(110.0f));
-                ImGui::SliderInt("ADC位宽##fxp", &g_fxp_adc_b, 4, 12);
-                ImGui::SameLine();
-                ImGui::SetNextItemWidth(S(110.0f));
-                ImGui::SliderInt("LLR位宽##fxp", &g_fxp_llr_b, 4, 8);
-                ImGui::SameLine();
-                if (ImGui::Button("运行浮点 vs 定点实现损失扫频")) {
-                    nr_sweep_fxp_loss(&g_nrcfg, g_has_probe ? &g_probe : nullptr, g_fxp_adc_b, g_fxp_llr_b, &g_fxp_sweep);
-                }
-                ImGui::SameLine();
-                if (ImGui::Button("导出 Verilog/SV 测试向量 (.hex)")) {
-                    if (nr_export_rtl_vectors(&g_nrcfg, &g_nr, ".") == 0)
-                        snprintf(g_rtl_msg, sizeof(g_rtl_msg), "✓ 已导出 rtl_adc_in.hex / rtl_dmrs_est.hex / rtl_llr_out.hex / rtl_manifest.txt");
-                    else
-                        snprintf(g_rtl_msg, sizeof(g_rtl_msg), "✗ 导出失败");
-                }
-                if (g_rtl_msg[0]) ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.72f, 1.0f), "%s", g_rtl_msg);
-                if (g_fxp_sweep.valid) {
-                    ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.30f, 1.0f),
-                        "实测定点实现损失 (Implementation Loss @ BLER=0.1, ADC %db / LLR %db): %.2f dB",
-                        g_fxp_sweep.adc_bits, g_fxp_sweep.llr_bits, g_fxp_sweep.impl_loss_db);
-                    if (ImPlot::BeginPlot("##FxpLossPlot", ImVec2(-1, std::max(S(165.0f), ImGui::GetContentRegionAvail().y - S(8.0f))))) {
-                        ImPlot::SetupAxes("SNR (dB)", "BLER");
-                        ImPlot::SetupAxisLimits(ImAxis_Y1, -0.05, 1.05);
-                        ImPlot::PlotLine("浮点参考 (Float64)", g_fxp_sweep.snr_db, g_fxp_sweep.bler_float, NR_SWEEP_PTS);
-                        ImPlot::PlotLine("芯片定点 (ADC+RAWCE+LLR)", g_fxp_sweep.snr_db, g_fxp_sweep.bler_fixed, NR_SWEEP_PTS);
-                        ImPlot::EndPlot();
-                    }
-                }
-                ImGui::EndTabItem();
-            }
             ImGui::EndTabBar();
         }
     }
@@ -1591,5 +1620,137 @@ static void draw_edu_course_lab(void) {
     if (s_grade_msg[0]) { ImGui::SameLine(); ImGui::TextUnformatted(s_grade_msg); }
     ImGui::TextDisabled("学员插槽: 用 em3d_cli edu grade --slot-lib 或 Python 绑定注册 student_<slot> 后评分");
 }
+
+
+/* ==================== ④ 系统级网规仿真 (SLS 宽屏主舞台) ==================== */
+static void draw_sls_workspace() {
+    ImGui::BeginChild("##SlsWorkspace", ImVec2(-1, -1), true);
+    ImGui::TextColored(ImVec4(0.28f, 0.92f, 0.96f, 1.0f), "[SLS] 5G NR 系统级多小区网规仿真 (7/19 站 Wrap-Around / 38.901 / RR·PF·Max-C/I / 电下倾闭环)");
+    ImGui::Separator();
+    draw_sls_lab();
+    ImGui::Separator();
+    draw_anim_module_section("M13");
+    ImGui::EndChild();
+}
+
+/* ==================== ⑤ 数字IC与RTL工作台 — 定点/PPA/RTL 统一标签页 ==================== */
+static void draw_ic_fxp_tab_body() {
+
+                ImGui::Checkbox("随主仿真自动同步对比", &g_fx_auto_sync);
+                ImGui::SameLine();
+                if (ImGui::Button("立即重算浮点 vs 定点差分") || (g_fx_auto_sync && g_nr_ok && g_fx_sync_gen != g_nr_gen && !g_nr_busy)) {
+                    run_float_vs_fixed_diff();
+                }
+                if (g_has_fx_diff) {
+                    if (ImGui::BeginTable("##FxDiffTbl", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+                        ImGui::TableSetupColumn("指标"); ImGui::TableSetupColumn("浮点基准");
+                        ImGui::TableSetupColumn("硬件定点 (Q6+S8.3)"); ImGui::TableSetupColumn("实现损耗 Δ");
+                        ImGui::TableHeadersRow();
+                        auto row = [](const char *k, const char *a, const char *b, const char *d) {
+                            ImGui::TableNextRow();
+                            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(k);
+                            ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(a);
+                            ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(b);
+                            ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted(d);
+                        };
+                        char b1[32], b2[32], b3[32];
+                        snprintf(b1, 32, "%.2f dB", g_fx_ref_float.post_sinr_db);
+                        snprintf(b2, 32, "%.2f dB", g_fx_ref_fixed.post_sinr_db);
+                        snprintf(b3, 32, "%+.2f dB", g_fx_ref_fixed.post_sinr_db - g_fx_ref_float.post_sinr_db);
+                        row("后均衡 SINR", b1, b2, b3);
+                        snprintf(b1, 32, "%.2f%%", g_fx_ref_float.evm_pct);
+                        snprintf(b2, 32, "%.2f%%", g_fx_ref_fixed.evm_pct);
+                        snprintf(b3, 32, "%+.2f%%", g_fx_ref_fixed.evm_pct - g_fx_ref_float.evm_pct);
+                        row("星座 EVM", b1, b2, b3);
+                        snprintf(b1, 32, "%.2f%%", g_fx_ref_float.llr_clip_pct);
+                        snprintf(b2, 32, "%.2f%%", g_fx_ref_fixed.llr_clip_pct);
+                        snprintf(b3, 32, "%+.2f%%", g_fx_ref_fixed.llr_clip_pct - g_fx_ref_float.llr_clip_pct);
+                        row("LLR 截断率", b1, b2, b3);
+                        snprintf(b1, 32, "%.2f", g_fx_ref_float.bler);
+                        snprintf(b2, 32, "%.2f", g_fx_ref_fixed.bler);
+                        snprintf(b3, 32, "%+.2f", g_fx_ref_fixed.bler - g_fx_ref_float.bler);
+                        row("BLER", b1, b2, b3);
+                        ImGui::EndTable();
+                    }
+                }
+                ImGui::Separator();
+                ImGui::TextColored(ImVec4(0.4f, 0.9f, 1.0f, 1.0f), "#13 CTP-MIMO 逐 RB 块浮点指数追踪 (shift_r 偶数右移 & n_exp_hw)");
+                int nrb = std::min(24, std::max(1, g_nr.n_rb_vis));
+                float rbx[24], shf[24], exph[24];
+                for (int i = 0; i < nrb; i++) { rbx[i] = (float)i; shf[i] = (float)g_nr.ctp_rb_shift_r[i]; exph[i] = (float)g_nr.ctp_rb_exp_hw[i]; }
+                if (ImPlot::BeginPlot("##CtpExp", ImVec2(-1, std::max(S(150.0f), ImGui::GetContentRegionAvail().y * 0.38f)))) {
+                    ImPlot::SetupAxes("PRB 索引", "位移/指数");
+                    ImPlot::PlotStairs("shift_r (偶数右移)", rbx, shf, nrb);
+                    ImPlot::PlotStairs("n_exp_hw (公共指数)", rbx, exph, nrb);
+                    ImPlot::EndPlot();
+                }
+                ImGui::Separator();
+                int mac_ce = (g_nrcfg.ce_mode == NR_CE_LMMSE) ? 48 : ((g_nrcfg.ce_mode == NR_CE_DFT) ? 18 : 4);
+                int mac_eq = (g_nrcfg.eq_mode == MIMO_ALG_RML) ? 96 : ((g_nrcfg.mrc_en) ? 12 : 36);
+                int sram_kb = (g_nrcfg.ldpc_q_bits > 0 ? g_nrcfg.ldpc_q_bits : 16) * 12;
+                ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.35f, 1.0f),
+                                   "#16 硬件帕累托估算: 算力 ≈ %d MAC/RE (CE:%d + EQ:%d) | HARQ SRAM ≈ %d KB | 实测吞吐 = %.2f Mbps (BLER=%.2f)",
+                                   mac_ce + mac_eq, mac_ce, mac_eq, sram_kb, g_nr.throughput_mbps, g_nr.bler);
+                draw_fx_budget_section();
+                    ImGui::Separator();
+    draw_anim_module_section("M12");
+}
+
+static void draw_ic_ppa_rtl_tab_body() {
+
+                NrHwPpa ppa;
+                nr_estimate_hw_ppa(&g_nrcfg, &g_nr, &ppa);
+                ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f), "[芯片] 实时基带 ASIC PPA 硬件开销评估:");
+                ImGui::TextWrapped("%s", ppa.summary);
+                ImGui::TextDisabled("每时隙 MAC=%lld | 比较器=%lld | SRAM明细: HARQ=%.1f KB, 译码=%.1f KB, FFT/CE=%.1f KB",
+                                    ppa.mac_per_slot, ppa.cmp_per_slot,
+                                    ppa.sram_kb_harq, ppa.sram_kb_dec, ppa.sram_kb_fft_ce);
+                static const char *mod_lbl[5] = { "FFT", "CE", "NE+Chol", "MIMO", "Decoder" };
+                double mod_gops[5] = { ppa.gops_fft, ppa.gops_ce, ppa.gops_ne_chol, ppa.gops_mimo, ppa.gops_dec };
+                if (ImPlot::BeginPlot("##PpaGops", ImVec2(-1, S(130.0f)), ImPlotFlags_NoLegend)) {
+                    ImPlot::SetupAxes("硬件模块", "算力 (GOPS)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+                    ImPlot::SetupAxisTicks(ImAxis_X1, 0, 4, 5, mod_lbl);
+                    ImPlot::PlotBars("GOPS", mod_gops, 5, 0.55);
+                    ImPlot::EndPlot();
+                }
+                draw_chart_note(
+                    "按当前制式、MIMO 维度与检测/译码算法拆解 5 大基带硬件核的实时算力需求（十亿次运算/秒 GOPS）。",
+                    "4x4 高阶 QAM 下，MIMO 树搜索 (RML/MLD) 与 LDPC/Turbo 多轮迭代译码占据绝大部分算力与片上 SRAM；商用芯片正是通过分层 OMS、固定宽度 K-Best 与 RB 级共享 Cholesky 压低功耗。"
+                );
+                ImGui::Separator();
+                ImGui::SetNextItemWidth(S(110.0f));
+                ImGui::SliderInt("ADC位宽##fxp", &g_fxp_adc_b, 4, 12);
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(S(110.0f));
+                ImGui::SliderInt("LLR位宽##fxp", &g_fxp_llr_b, 4, 8);
+                ImGui::SameLine();
+                if (ImGui::Button("运行浮点 vs 定点实现损失扫频")) {
+                    nr_sweep_fxp_loss(&g_nrcfg, g_has_probe ? &g_probe : nullptr, g_fxp_adc_b, g_fxp_llr_b, &g_fxp_sweep);
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("导出 Verilog/SV 测试向量 (.hex)")) {
+                    if (nr_export_rtl_vectors(&g_nrcfg, &g_nr, ".") == 0)
+                        snprintf(g_rtl_msg, sizeof(g_rtl_msg), "✓ 已导出 rtl_adc_in.hex / rtl_dmrs_est.hex / rtl_llr_out.hex / rtl_manifest.txt");
+                    else
+                        snprintf(g_rtl_msg, sizeof(g_rtl_msg), "✗ 导出失败");
+                }
+                if (g_rtl_msg[0]) ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.72f, 1.0f), "%s", g_rtl_msg);
+                if (g_fxp_sweep.valid) {
+                    ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.30f, 1.0f),
+                        "实测定点实现损失 (Implementation Loss @ BLER=0.1, ADC %db / LLR %db): %.2f dB",
+                        g_fxp_sweep.adc_bits, g_fxp_sweep.llr_bits, g_fxp_sweep.impl_loss_db);
+                    if (ImPlot::BeginPlot("##FxpLossPlot", ImVec2(-1, std::max(S(165.0f), ImGui::GetContentRegionAvail().y - S(8.0f))))) {
+                        ImPlot::SetupAxes("SNR (dB)", "BLER");
+                        ImPlot::SetupAxisLimits(ImAxis_Y1, -0.05, 1.05);
+                        ImPlot::PlotLine("浮点参考 (Float64)", g_fxp_sweep.snr_db, g_fxp_sweep.bler_float, NR_SWEEP_PTS);
+                        ImPlot::PlotLine("芯片定点 (ADC+RAWCE+LLR)", g_fxp_sweep.snr_db, g_fxp_sweep.bler_fixed, NR_SWEEP_PTS);
+                        ImPlot::EndPlot();
+                    }
+                    draw_chart_note(
+                        "对比 64 位浮点黄金基准与指定 ADC/LLR 定点位宽的 BLER 曲线，两线在 BLER=0.1 处的水平间距即为芯片实现损失 (Implementation Loss)。",
+                        "位宽过窄会同时引入 ADC 量化底噪（每少 1 bit 损失 6.02 dB SQNR）与 LLR 饱和截断误差，导致译码器误判；工程目标通常是将实现损失控制在 0.2~0.5 dB 内同时最小化 SRAM 面积。"
+                    );
+                }
+                }
 
 #endif /* EM3D_TEACHING_PANELS_HPP */

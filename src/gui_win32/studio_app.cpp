@@ -1248,10 +1248,10 @@ static void draw_studio_ui() {
         ImGui::BeginChild("##TopBar", ImVec2(-1, ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f + S(6.0f)), true, ImGuiWindowFlags_HorizontalScrollbar);
         const char *ws_lbl[5] = {
             "① 3D工作台",
-            "② 10关推导",
-            "③ 实验扫频",
-            "④ 子载波审计",
-            "⑤ 地图编辑"
+            "② 原理与动画",
+            "③ 射频与链路",
+            "④ 系统级网规",
+            "⑤ 数字IC/RTL"
         };
         for (int w = 0; w < 5; w++) {
             bool act = (g_active_workspace == w);
@@ -1310,7 +1310,7 @@ static void draw_studio_ui() {
         }
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, (g_gpu_accel_en && g_gpu.available) ? ImVec4(0.08f, 0.64f, 0.36f, 1.0f) : ImVec4(0.24f, 0.28f, 0.36f, 1.0f));
-        if (ImGui::Button(g_gpu_accel_en ? (g_gpu.available ? "⚡GPU:开" : "⚡GPU:不可用") : "⚡GPU:关", ImVec2(0, 0))) {
+        if (ImGui::Button(g_gpu_accel_en ? (g_gpu.available ? "GPU:开" : "GPU:不可用") : "GPU:关", ImVec2(0, 0))) {
             g_gpu_accel_en = !g_gpu_accel_en;
             start_sim();
         }
@@ -1408,10 +1408,10 @@ static void draw_studio_ui() {
         ImGui::BeginChild("##DiagBar", ImVec2(-1, ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f + S(2.0f)), true, ImGuiWindowFlags_HorizontalScrollbar);
         draw_auto_diagnosis_inline();
         ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine();
-        if (ImGui::SmallButton(g_ue_anim_play ? "⏸ 暂停UE轨迹##ue" : "▶ 漫游UE轨迹##ue")) g_ue_anim_play = !g_ue_anim_play;
+        if (ImGui::SmallButton(g_ue_anim_play ? "|| 暂停UE轨迹##ue" : "▶ 漫游UE轨迹##ue")) g_ue_anim_play = !g_ue_anim_play;
         ImGui::SameLine();
         static const char *fault_items[] = {
-            "⚡ 故障演练...", "1. 关闭定时同步 (相位卷绕)", "2. ADC 4-bit 严重削波",
+            " 故障演练...", "1. 关闭定时同步 (相位卷绕)", "2. ADC 4-bit 严重削波",
             "3. 关闭 IRC (色噪雪崩)", "4. 高速 250km/h 无 CFO 补偿",
             "5. 功放低 IBO 2dB 非线性", "6. 强本振相噪 (-75 dBc/Hz)"
         };
@@ -1427,7 +1427,7 @@ static void draw_studio_ui() {
             start_nr();
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("↺ 恢复正常")) {
+        if (ImGui::SmallButton("恢复正常")) {
             g_fault_preset_idx = 0;
             g_nrcfg.remove_tau0 = 1; g_nrcfg.adc_bits = 12; g_nrcfg.mrc_en = 0; g_nrcfg.cfo_comp_en = 1;
             g_nrcfg.ue_speed_kmh = 30.0; g_nrcfg.pa_ibo_db = 0.0; g_nrcfg.phase_noise_dbc = 0.0;
@@ -1441,8 +1441,33 @@ static void draw_studio_ui() {
     } else if (g_active_workspace == 2) {
         draw_teaching_lab_workspace();
     } else if (g_active_workspace == 3) {
-        draw_sc_probe_workspace();
+        draw_sls_workspace();
     } else if (g_active_workspace == 4) {
+        ImGui::BeginChild("##IcRtlRoot", ImVec2(-1, -1), true);
+        if (ImGui::BeginTabBar("##IcRtlTabs")) {
+            if (ImGui::BeginTabItem("单子载波全链路矩阵审计")) {
+                draw_sc_probe_workspace();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("bit-true 定点位宽 & 硬件预算")) {
+                ImGui::BeginChild("##IcFxpBody", ImVec2(-1, -1), false);
+                draw_ic_fxp_tab_body();
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("ASIC PPA 评估 / 定点损失 / RTL 向量")) {
+                ImGui::BeginChild("##IcPpaBody", ImVec2(-1, -1), false);
+                draw_ic_ppa_rtl_tab_body();
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+        ImGui::EndChild();
+    } else if (g_active_workspace == 5) {
+        if (ImGui::SmallButton("← 返回 ① 3D工作台")) g_active_workspace = 0;
+        ImGui::SameLine();
+        ImGui::TextDisabled("3D 建筑 / 曲面几何体编辑器");
         draw_map_editor_workspace();
     } else {
         /* ---------- 2. 三栏一体化主舞台: 左控制栏 | 中 3D+信道 | 右 6 大基带算法环节 ---------- */
@@ -1457,6 +1482,7 @@ static void draw_studio_ui() {
         bool busy = (g_busy != 0 || g_ib != 0);
 
         if (ImGui::CollapsingHeader("1. 场景地图与任意几何体", ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (ImGui::SmallButton("[地图] 打开 3D 地图编辑器 →")) g_active_workspace = 5;
             const char *modes[] = { "CBD 都市", "随机建筑", "室内户型", "智慧校园", "曲面场景" };
             int m = (int)g_sc.mode;
             if (ImGui::Combo("模板", &m, modes, 5) && !busy) { g_sc.mode = (SceneMode)m; regen_scene(false); }
@@ -1658,12 +1684,9 @@ static void draw_studio_ui() {
             if (rt_chg) run_probe_at(g_rb);
             else if (rf_chg) start_nr();
             ImGui::Separator();
-            draw_rf_frontend_lab();
-            ImGui::Separator();
-            draw_sls_lab();
-        }
-        if (ImGui::CollapsingHeader("5. 课程模块 / 排障题 / 自动评分")) {
-            draw_edu_course_lab();
+            if (ImGui::SmallButton("打开 ③ 完整射频 DFE 实验室 →")) g_active_workspace = 2;
+            if (ImGui::SmallButton("打开 ④ 系统级多站网规 (SLS) →")) g_active_workspace = 3;
+            if (ImGui::SmallButton("打开 ⑤ 数字IC / RTL 工作台 →")) g_active_workspace = 4;
         }
         ImGui::EndChild();
 
@@ -2478,7 +2501,7 @@ static void draw_studio_ui() {
     /* 多帧轨迹动态演进监控窗 (开启「▶ 漫游UE轨迹」时自动弹出) */
     if (g_ue_anim_play && g_traj_n >= 2) {
         ImGui::SetNextWindowSize(ImVec2(S(520.0f), S(270.0f)), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("📈 多帧沿轨迹动态演进 (多普勒 / PMI / CQI / 吞吐)##TrajEvo", &g_ue_anim_play)) {
+        if (ImGui::Begin("多帧沿轨迹动态演进 (多普勒 / PMI / CQI / 吞吐)##TrajEvo", &g_ue_anim_play)) {
             ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f),
                 "UE=(%.1f, %.1f)m | 多普勒=%.0fHz | RI=%d PMI=%d CQI=%d | HARQ=%d次 | 吞吐=%.2f Mbps",
                 g_rb.x, g_rb.y, g_nr.doppler_hz, g_nr.csi_ri, g_nr.csi_pmi, g_nr.csi_cqi, g_nr.tx_used, g_nr.throughput_mbps);
@@ -2590,7 +2613,9 @@ static void studio_init_imgui_fonts() {
         0x2070, 0x209F, /* Superscripts & Subscripts */
         0x2100, 0x214F, /* Letterlike Symbols (ℂ ℝ ℤ) */
         0x2190, 0x22FF, /* Arrows & Mathematical Operators (→ ← ⇒ ∑ ∏ √ ∞ ∠ ≈ ≠ ≤ ≥ ∈ ⊕) */
-        0x25A0, 0x25CF, /* Geometric Markers (● ■) */
+        0x2460, 0x2473, /* Circled numbers (①..⑤) */
+        0x25A0, 0x25CF, /* Geometric Markers (● ■ ▶) */
+        0x2713, 0x2717, /* Check/Cross (✓ ✗) */
         0
     };
     builder.AddRanges(math_ranges);

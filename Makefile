@@ -75,7 +75,7 @@ $(CORE_LIB): $(CORE_OBJS)
 $(CLI_BIN): src/cli/main.c $(CORE_LIB)
 	$(CC) $(CFLAGS) src/cli/main.c $(CORE_LIB) -o $@ $(LDFLAGS)
 
-$(BUILD_DIR)/test_%: tests/test_%.c $(CORE_LIB)
+$(BUILD_DIR)/test_%: tests/test_%.c tests/test_harness.h $(CORE_LIB)
 	$(CC) $(CFLAGS) $< $(CORE_LIB) -o $@ $(LDFLAGS)
 
 $(BENCH_BIN): bench/em3d_bench.c $(CORE_LIB)

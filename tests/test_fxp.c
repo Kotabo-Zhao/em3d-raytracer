@@ -8,6 +8,16 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <process.h>
+#define MKDIR_ONE(p) _mkdir(p)
+#define getpid _getpid
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define MKDIR_ONE(p) mkdir((p), 0755)
+#endif
 
 #define PI 3.14159265358979323846
 
@@ -198,8 +208,11 @@ static void test_tables_vectors(void) {
     CHECK("budget: utilisation > 1 flags the CNU array as needing parallelism at 500 MHz", b[1].util > 1.0 && b[0].util < 1.0);
     CHECK("budget: rejects bad args / small cap", fxb_budget(0, 30, 1, 8, 500, b, 8) < 0 && fxb_budget(10, 30, 1, 8, 500, b, 4) < 0);
     char d[512], p[600];
-    test_tmp_path(d, sizeof(d), "");
-    size_t L = strlen(d); if (L && (d[L - 1] == '/' || d[L - 1] == '\\')) d[L - 1] = 0;
+    {   /* 每进程独立子目录: 不污染仓库根目录, test/tsan/asan 并行跑也互不覆盖 */
+        char sub[64]; snprintf(sub, sizeof(sub), "em3d_fxp_%ld", (long)getpid());
+        test_tmp_path(d, sizeof(d), sub);
+        MKDIR_ONE(d);
+    }
     snprintf(p, sizeof(p), "%s/fxp_rt.vec", d);
     const int64_t data[6] = { -1, 32767, -32768, 0, 5, -5 };
     FxFmt f = fx_fmt(16, 15, 1, FX_CONV, FX_SAT), rf;

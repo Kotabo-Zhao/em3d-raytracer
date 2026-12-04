@@ -105,7 +105,7 @@ static int64_t mul_shift(int64_t a, int64_t b, int s, FxRnd rnd) {
     if (s <= 0) return (int64_t)p;
     __int128 q = p >> s;   /* gcc/clang: 算术右移 = floor */
     if (rnd == FX_TRUNC) return (int64_t)q;
-    __int128 rem = p - (q << s), half = (__int128)1 << (s - 1);
+    __int128 rem = p - q * ((__int128)1 << s), half = (__int128)1 << (s - 1);
     if (rem > half || (rem == half && (rnd == FX_ROUND || (q & 1)))) q += 1;
     return (int64_t)q;
 #else
@@ -191,7 +191,7 @@ int fxb_cordic_nco(uint32_t phase0, uint32_t inc, int n, int iters, int out_bits
     uint32_t ph = phase0;
     for (int s = 0; s < n; s++, ph += inc) {
         const uint32_t q = (ph + 0x20000000u) >> 30;          /* 最近的 π/2 倍数 */
-        int64_t z = (int64_t)(int32_t)(ph - (q << 30));       /* 残差 [-π/4, π/4) */
+        int64_t z = (int64_t)(int32_t)(ph - (uint32_t)((uint32_t)q << 30));       /* 残差 [-π/4, π/4) */
         int64_t x = x0, y = 0;
         for (int i = 0; i < iters; i++) {
             int64_t xs = floor_shr(x, i), ys = floor_shr(y, i);

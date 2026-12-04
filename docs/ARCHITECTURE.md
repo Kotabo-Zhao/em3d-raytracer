@@ -43,8 +43,8 @@
 | 目标 | 内容 |
 |---|---|
 | `make all` | `build/libem3d_core.a` + `build/em3d_cli` |
-| `make test` | 14 个测试程序（`tests/test_*.c`，共 307 个用例）+ `tests/test_cli_repro.sh`（35 项 CLI 可复现性），任一失败即非零退出 |
-| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置）+ `test_chan38901_ref.py`（TR 38.901）+ `test_nr_rx_ref.py`（接收机）+ `test_nr_rf_ref.py`（射频前端），需 numpy |
+| `make test` | 15 个测试程序（`tests/test_*.c`，共 346 个用例）+ `tests/test_cli_repro.sh`（40 项 CLI 可复现性），任一失败即非零退出 |
+| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置）+ `test_chan38901_ref.py`（TR 38.901）+ `test_nr_rx_ref.py`（接收机）+ `test_nr_rf_ref.py`（射频前端）+ `test_fxp_ref.py`（bit-true 模块），需 numpy |
 | `make tsan` / `make asan` | 同一套测试在 ThreadSanitizer / ASan+UBSan 下运行（独立构建目录） |
 | `make bench` / `make bench-quick` | `bench/em3d_bench.c` 固定种子基准；校验和不一致时退出码 2 |
 | `make glsl-check` | `tools/extract_gpu_shader.py` 抽取 compute shader，`glslangValidator` 离线编译 |
@@ -95,6 +95,15 @@
 - SFO：三次 Lagrange 插值重采样；估计为逐子载波相位差 arg(H_l H_0*) 对子载波下标的加权 LS 斜率，再对符号间隔过原点拟合，±200 ppm 内误差 < 0.1%（大带宽、大 SFO 时相位卷绕）；补偿后 20 ppm 的 EVM 4.3% → 0.3%。
 - 指标：逐子载波 ZF 后 EVM（空 RE 不计）、Welch PSD（Hann、50%）、ACLR（同带宽相邻信道，间隔 = 占用带宽 / 0.9）。
 - 未做：CFR、闭环 DPD 自适应跟踪、GMP 等更高阶模型、接收端 IQ 盲校正；方案中“对 MATLAB / 实测 PA 标定”不可做，PA 系数取自文献，PSD/ACLR/EVM/DPD 由 `test_nr_rf_ref.py` 的独立 numpy 实现交叉验证。
+
+## 定点与实现 (`fxp.h`)
+
+- 定点类型库：`FxFmt`（位宽、小数位、有/无符号、截断/四舍五入/收敛舍入、回绕/饱和），`fx_shift` / `fx_fit` / `fx_requant` / `fx_from_double`，格式串 `s16.15:sat:conv`；负数右移按 floor 显式实现，不依赖编译器。
+- bit-true 模块（P9 参考 RTL 的黄金模型）：基 2 DIF FFT（每级 >>1 收敛舍入、16 位旋转因子 ROM）、offset min-sum CNU、CORDIC NCO（32 位相位、象限折叠、4 位保护位）、QPSK/16QAM 分段 max-log LLR（对称饱和）、2×2 MMSE（一次倒数 + 128 位乘积）、Hogenauer CIC（模 2^B 回绕）；CRC24A 与 Gold 加扰沿用 `nr_crc24a` / `gold_generate`。`test_fxp_ref.py` 用独立的 Python 大整数实现逐比特复算全部 8 个模块。
+- 位宽表与预算：`fxb_module_info`（每个模块输入/内部/输出格式、位宽理由、时延结构假设）+ `fxb_budget`（按 PRB、SCS、层数、LDPC 迭代估每时隙调用次数、乘加次数、存储、单次时延与给定时钟下的占用率）；CLI `fx-table`、GUI 数字 IC 定点页。
+- 测试向量：`.vec` 文本，`//` 头（模块、行列数、格式、参数）+ 每行若干补码十六进制字，可直接 `$readmemh`；CLI `fx-vectors`，Python `em3d.read_vec`。
+- 全链路实现损耗：CLI `fx-loss` 在相同 TB 种子下对比浮点与定点档（ADC 10 位 + RAWCE 定点 + LLR S(8,3) + LDPC 信道 LLR 6.2 位），TDL-C 300 ns 静态快照、MCS 14：BLER 0.1 处损耗 0.01 dB（38.901 TDL-C 100 ns：−0.01 dB），满足 ≤ 0.2 dB；6 位 ADC + 4 位 LLR 档损耗 1.1 dB。
+- 偏差：链路中的“定点档”是现有各定点开关的组合，而不是把 `nr_phy` 每个模块都换成 bit-true 模型（FFT、MMSE 等 bit-true 模块独立存在，供向量导出和 RTL 对拍）；复杂度/时延表是结构假设下的估算，不是综合结果（综合与时序在 P9）。
 
 ## 线程与 GPU 约定
 

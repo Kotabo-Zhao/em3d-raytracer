@@ -33,6 +33,7 @@ extern "C" {
 #include "em3d/phy_legacy.h"
 #include "em3d/nr_phy.h"
 #include "em3d/nr_rf.h"
+#include "em3d/nr_sls.h"
 #include "em3d/fxp.h"
 #include "em3d/math3.h"
 #include "em3d/nr_ic_audit.h"
@@ -1650,6 +1651,8 @@ static void draw_studio_ui() {
             else if (rf_chg) start_nr();
             ImGui::Separator();
             draw_rf_frontend_lab();
+            ImGui::Separator();
+            draw_sls_lab();
         }
         ImGui::EndChild();
 

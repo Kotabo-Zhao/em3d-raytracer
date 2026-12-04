@@ -20,6 +20,7 @@
 #include "em3d/nr_rx.h"
 #include "em3d/nr_rf.h"
 #include "em3d/fxp.h"
+#include "em3d/nr_sls.h"
 #include "em3d/npy.h"
 #include "em3d/platform.h"
 #include <stdint.h>
@@ -63,6 +64,11 @@ static void usage(void) {
         "                    bit-true 激励/期望输出 (.vec, Verilog $readmemh 可读)\n"
         "  em3d_cli fx-loss [--chan ...] [--snr 6:0.5:12] [--ntb 30] [--adc 10] [--qbits 6] [--qfrac 2] [--target 0.1]\n"
         "                    浮点 vs 定点档 (ADC + RAWCE 定点 + LLR S(8,3) + LDPC 定点) BLER 曲线与目标 BLER 处的实现损耗\n"
+        "  em3d_cli sls [--rings 1|2] [--no-wrap] [--isd 500] [--ue 10] [--tilt 12] [--freq 3.5] [--prb 52] [--indoor 0.8]\n"
+        "                    [--sched rr|pf|maxci|all] [--tti 400] [--sb 13] [--speed 3] [--cqi-delay 2] [--no-olla] [--geo] [--per-ue]\n"
+        "                    [--tilt-sweep 0:2:20 --obj edge|mean|geo]\n"
+        "                    系统级: 19/7 站 wrap-around, 38.901 UMa, RSRP 关联, 几何 SINR, RR/PF/MaxCI 子带调度 + EESM/OLLA;\n"
+        "                    输出 SINR/吞吐分位数与 5%% 边缘吞吐; --per-ue 每 UE 一行 (画 CDF); --tilt-sweep 下倾扫描选最优 (网规闭环)\n"
         "  em3d_cli nr-grid [--l0 2|3] [--add-pos 0..3] [--dmrs-type 1|2] [--slot N] [--dump DIR]\n"
         "                    时隙 PDSCH 资源网格 (DM-RS/PT-RS/数据 RE 统计, 每符号 CP); 使用 NrCfg 的 n_prb/scs_khz/n_sym/n_id/ptrs_en;\n"
         "                    --dump 写 DIR/grid_type.npy (u8 [14,12·n_prb]) 与 DIR/tx_slot.npy (c64 时域样点)\n"
@@ -107,6 +113,9 @@ typedef struct {
     double   fx_clk_mhz;          /* fx-table: 时钟 */
     char     fx_module[16];       /* fx-vectors: 模块名或 all */
     int      fx_n;                /* fx-vectors: 向量长度 */
+    int      sls_rings, sls_wrap, sls_ue, sls_prb, sls_sched, sls_tti, sls_sb, sls_cqi_delay, sls_olla, sls_geo, sls_per_ue, sls_obj;
+    double   sls_isd, sls_tilt, sls_indoor, sls_speed;   /* sls: 系统级 (sls_sched: 0 RR / 1 PF / 2 MaxCI / 3 全部) */
+    double   sls_sweep[3];        /* sls --tilt-sweep start:step:end (sweep[1] = 0 表示不扫) */
     char     out[512];
     char     dump[512];
 } RunCfg;
@@ -124,6 +133,8 @@ static const RunField k_run_fields[] = {
     R3(rf_bo), RI_(rf_prb), RI_(rf_osr), RI_(rf_dpd), RI_(rf_dpd_iter), RI_(rf_pn), RD_(rf_iq_gain_db), RD_(rf_iq_phase_deg),
     RD_(rf_dc_re), RD_(rf_dc_im), RD_(rf_sfo_ppm), RI_(rf_comp), RI_(rf_psd),
     RI_(fx_adc_bits), RI_(fx_q_bits), RI_(fx_q_frac), RD_(fx_target), RI_(fx_layers), RI_(fx_iter), RD_(fx_clk_mhz), RS(fx_module, 1), RI_(fx_n),
+    RI_(sls_rings), RI_(sls_wrap), RI_(sls_ue), RI_(sls_prb), RI_(sls_sched), RI_(sls_tti), RI_(sls_sb), RI_(sls_cqi_delay), RI_(sls_olla),
+    RI_(sls_geo), RI_(sls_per_ue), RI_(sls_obj), RD_(sls_isd), RD_(sls_tilt), RD_(sls_indoor), RD_(sls_speed), R3(sls_sweep),
     RS(out, 0), RS(dump, 0),
 };
 #define N_RUN_FIELDS ((int)(sizeof(k_run_fields) / sizeof(k_run_fields[0])))
@@ -146,6 +157,12 @@ static void run_defaults(const char *cmd) {
     g_run.rf_prb = 24; g_run.rf_osr = 4; g_run.rf_dpd = 2; g_run.rf_dpd_iter = 2; g_run.rf_pn = -1;
     g_run.fx_adc_bits = 10; g_run.fx_q_bits = 6; g_run.fx_q_frac = 2; g_run.fx_target = 0.1;
     g_run.fx_layers = 2; g_run.fx_iter = 8; g_run.fx_clk_mhz = 500.0; snprintf(g_run.fx_module, sizeof(g_run.fx_module), "all"); g_run.fx_n = 256;
+    {
+        NrSlsCfg d; nr_sls_default(&d);
+        g_run.sls_rings = d.n_rings; g_run.sls_wrap = d.wrap; g_run.sls_ue = d.ue_per_cell; g_run.sls_prb = d.n_prb;
+        g_run.sls_sched = 3; g_run.sls_tti = d.n_tti; g_run.sls_sb = d.n_sb; g_run.sls_cqi_delay = d.cqi_delay; g_run.sls_olla = d.olla;
+        g_run.sls_isd = d.isd_m; g_run.sls_tilt = d.tilt_deg; g_run.sls_indoor = d.indoor_frac; g_run.sls_speed = d.speed_kmh;
+    }
     if (!strcmp(cmd, "fx-loss")) { g_run.snr[0] = 6.0; g_run.snr[1] = 0.5; g_run.snr[2] = 12.0; }
     if (!strcmp(cmd, "sync-sweep")) { g_run.snr[0] = -12.0; g_run.snr[1] = 3.0; g_run.snr[2] = 9.0; g_run.ntb = 100; }
     if (!strcmp(cmd, "ce-stats")) { g_run.snr[0] = 0.0; g_run.snr[1] = 5.0; g_run.snr[2] = 20.0; g_run.ntb = 20; }
@@ -1128,6 +1145,106 @@ static int cmd_fx_loss(int argc, char **argv) {
     return 0;
 }
 
+/* ---------------- P6 系统级 ---------------- */
+static void sls_cfg_from_run(NrSlsCfg *c) {
+    nr_sls_default(c);
+    c->n_rings = g_run.sls_rings; c->wrap = g_run.sls_wrap; c->ue_per_cell = g_run.sls_ue; c->n_prb = g_run.sls_prb;
+    c->n_tti = g_run.sls_tti; c->n_sb = g_run.sls_sb; c->cqi_delay = g_run.sls_cqi_delay; c->olla = g_run.sls_olla;
+    c->isd_m = g_run.sls_isd; c->tilt_deg = g_run.sls_tilt; c->indoor_frac = g_run.sls_indoor; c->speed_kmh = g_run.sls_speed;
+    c->fc_ghz = g_run.freq_ghz; c->seed = g_nr.seed;
+}
+
+static const char *sls_sched_name(int s) { return s == 0 ? "rr" : s == 1 ? "pf" : "maxci"; }
+
+static int cmd_sls(int argc, char **argv) {
+    if (common_pre(argc, argv, "sls")) return 2;
+    for (int i = 2; i < argc; i++) {
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (c) continue;
+        if (!strcmp(argv[i], "--rings") && i + 1 < argc) g_run.sls_rings = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--no-wrap")) g_run.sls_wrap = 0;
+        else if (!strcmp(argv[i], "--isd") && i + 1 < argc) g_run.sls_isd = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--ue") && i + 1 < argc) g_run.sls_ue = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--tilt") && i + 1 < argc) g_run.sls_tilt = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--freq") && i + 1 < argc) g_run.freq_ghz = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--prb") && i + 1 < argc) g_run.sls_prb = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--indoor") && i + 1 < argc) g_run.sls_indoor = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--tti") && i + 1 < argc) g_run.sls_tti = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--sb") && i + 1 < argc) g_run.sls_sb = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--speed") && i + 1 < argc) g_run.sls_speed = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--cqi-delay") && i + 1 < argc) g_run.sls_cqi_delay = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--no-olla")) g_run.sls_olla = 0;
+        else if (!strcmp(argv[i], "--geo")) g_run.sls_geo = 1;
+        else if (!strcmp(argv[i], "--per-ue")) g_run.sls_per_ue = 1;
+        else if (!strcmp(argv[i], "--sched") && i + 1 < argc) {
+            const char *v = argv[++i];
+            g_run.sls_sched = !strcmp(v, "rr") ? 0 : !strcmp(v, "pf") ? 1 : !strcmp(v, "maxci") ? 2 : !strcmp(v, "all") ? 3 : -1;
+            if (g_run.sls_sched < 0) { fprintf(stderr, "em3d_cli: --sched rr|pf|maxci|all\n"); return 2; }
+        }
+        else if (!strcmp(argv[i], "--tilt-sweep") && i + 1 < argc) {
+            if (sscanf(argv[++i], "%lf:%lf:%lf", &g_run.sls_sweep[0], &g_run.sls_sweep[1], &g_run.sls_sweep[2]) != 3 || !(g_run.sls_sweep[1] > 0)) return bad_option(argv[i - 1]);
+        }
+        else if (!strcmp(argv[i], "--obj") && i + 1 < argc) {
+            const char *v = argv[++i];
+            g_run.sls_obj = !strcmp(v, "edge") ? 0 : !strcmp(v, "mean") ? 1 : !strcmp(v, "geo") ? 2 : -1;
+            if (g_run.sls_obj < 0) { fprintf(stderr, "em3d_cli: --obj edge|mean|geo\n"); return 2; }
+        }
+        else return bad_option(argv[i]);
+    }
+    NrSlsCfg c; sls_cfg_from_run(&c);
+    if (g_run.sls_per_ue && g_run.sls_sched == 3 && !g_run.sls_geo) g_run.sls_sched = 1;   /* 每 UE 输出只取一种调度 */
+    { NrSlsResult t; if (nr_sls_drop(&c, &t)) { fprintf(stderr, "em3d_cli: sls: invalid configuration (rings 1|2, isd > 2·35 m, 1 <= ue <= 200, 1 <= prb <= 275)\n"); return 2; } nr_sls_free(&t); }
+    if (common_post(argc, argv)) return 2;
+    FILE *fp = open_out();
+    if (!fp) return 1;
+    if (g_run.sls_sweep[1] > 0) {
+        double out[3 * 128], best = NAN;
+        if (g_run.sls_sched < 3) c.sched = g_run.sls_sched;
+        int n = nr_sls_tilt_sweep(&c, g_run.sls_sweep[0], g_run.sls_sweep[2], g_run.sls_sweep[1], g_run.sls_obj, out, 128, &best);
+        if (n <= 0) { close_out(fp); return 1; }
+        fprintf(fp, g_run.sls_obj == 2 ? "tilt_deg,sinr_p5_db,sinr_p50_db\n" : "tilt_deg,thr_p5_mbps,cell_thr_mbps\n");
+        for (int k = 0; k < n; k++) fprintf(fp, "%.2f,%.4f,%.4f\n", out[3 * k], out[3 * k + 1], out[3 * k + 2]);
+        fprintf(fp, "# summary obj=%s best_tilt_deg=%.2f\n", g_run.sls_obj == 0 ? "edge" : g_run.sls_obj == 1 ? "mean" : "geo", best);
+        close_out(fp);
+        return 0;
+    }
+    if (g_run.sls_per_ue) {
+        NrSlsResult r;
+        c.sched = g_run.sls_sched < 3 ? g_run.sls_sched : 1;
+        if ((g_run.sls_geo ? nr_sls_drop(&c, &r) : nr_sls_run(&c, &r)) != 0) { close_out(fp); return 1; }
+        fprintf(fp, "ue,x_m,y_m,site,cell,indoor,rsrp_dbm,geo_sinr_db%s\n", g_run.sls_geo ? "" : ",thr_mbps,mean_mcs,bler,sched_frac");
+        for (int u = 0; u < r.n_ue; u++) {
+            fprintf(fp, "%d,%.2f,%.2f,%d,%d,%d,%.3f,%.4f", u, r.ue_xy[2 * u], r.ue_xy[2 * u + 1], r.ue_site[u], r.serving[u], r.ue_indoor[u],
+                    r.rsrp_dbm[u], r.geo_sinr_db[u]);
+            if (!g_run.sls_geo) fprintf(fp, ",%.4f,%.3f,%.4f,%.4f", r.thr_mbps[u], r.mean_mcs[u], r.bler[u], r.sched_frac[u]);
+            fprintf(fp, "\n");
+        }
+        nr_sls_free(&r);
+        close_out(fp);
+        return 0;
+    }
+    fprintf(fp, "sched,cell_thr_mbps,se_cell,thr_p5_mbps,se_edge,thr_p50_mbps,jain,bler,mean_mcs,sinr_p5_db,sinr_p50_db,sinr_p95_db\n");
+    if (g_run.sls_geo) {
+        NrSlsResult r;
+        if (nr_sls_drop(&c, &r)) { close_out(fp); return 1; }
+        fprintf(fp, "geometry,,,,,,,,,%.4f,%.4f,%.4f\n", r.sinr_p5, r.sinr_p50, r.sinr_p95);
+        nr_sls_free(&r);
+    } else {
+        for (int s = 0; s < 3; s++) {
+            if (g_run.sls_sched != 3 && s != g_run.sls_sched) continue;
+            NrSlsResult r;
+            c.sched = s;
+            if (nr_sls_run(&c, &r)) { close_out(fp); return 1; }
+            fprintf(fp, "%s,%.4f,%.4f,%.4f,%.5f,%.4f,%.4f,%.4f,%.3f,%.4f,%.4f,%.4f\n", sls_sched_name(s), r.cell_thr_mbps, r.se_cell,
+                    r.thr_p5_mbps, r.se_edge, r.thr_p50_mbps, r.jain, r.bler_avg, r.mcs_avg, r.sinr_p5, r.sinr_p50, r.sinr_p95);
+            nr_sls_free(&r);
+        }
+    }
+    close_out(fp);
+    return 0;
+}
+
 static int cmd_config_schema(void) {
     NrCfg d; nr_default_cfg(&d);
     char buf[8192];
@@ -1156,6 +1273,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "fx-table"))      return cmd_fx_table(argc, argv);
     if (!strcmp(argv[1], "fx-vectors"))    return cmd_fx_vectors(argc, argv);
     if (!strcmp(argv[1], "fx-loss"))       return cmd_fx_loss(argc, argv);
+    if (!strcmp(argv[1], "sls"))           return cmd_sls(argc, argv);
     if (!strcmp(argv[1], "config-schema")) return cmd_config_schema();
     if (!strcmp(argv[1], "--version") || !strcmp(argv[1], "version")) { printf("em3d %s\n", em3d_git_hash()); return 0; }
     usage();

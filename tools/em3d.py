@@ -72,6 +72,7 @@ def _load():
         "nr_layer_map": (C.c_int, [C.c_int, C.c_void_p, C.c_int, C.c_void_p, C.c_int, C.c_void_p]),
         "nr_lbrm_ncb": (C.c_int, [C.c_int, C.c_int, C.c_int, C.c_int, C.c_int]),
         "nr_lbrm_n_prb": (C.c_int, [C.c_int]),
+        "nr_csirs_map": (C.c_int, [C.c_int] * 8 + [C.c_void_p] * 3),
     }
     for name, (res, args) in sig.items():
         f = getattr(lib, name)
@@ -262,3 +263,14 @@ def layer_map(v, d0, d1=None):
 
 def lbrm_ncb(n, c, max_bwp_prb, max_layers, qm_max):
     return _lib.nr_lbrm_ncb(n, c, _lib.nr_lbrm_n_prb(max_bwp_prb), max_layers, qm_max)
+
+
+def csirs_map(row, density_x2, rb_odd, k0, l0, n_rb, slot, n_id):
+    """-> (k, port, val): CSI-RS RE (Table 7.4.1.5.3-1 第 1..3 行)"""
+    import numpy as np
+    cap = 4 * n_rb + 8
+    k = np.zeros(cap, dtype=np.int32); p = np.zeros(cap, dtype=np.int32); v = np.zeros(cap, dtype=np.complex64)
+    n = _lib.nr_csirs_map(row, density_x2, rb_odd, k0, l0, n_rb, slot, n_id, k.ctypes.data, p.ctypes.data, v.ctypes.data)
+    if n < 0:
+        raise ValueError("invalid CSI-RS configuration")
+    return k[:n], p[:n], v[:n]

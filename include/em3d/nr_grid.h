@@ -68,6 +68,15 @@ int      nr_ptrs_symbols(int l_start, int l_dur, int l_ptrs, const int *dmrs_pos
 /* 频域: 分配 n_rb 个 RB, K_PTRS (2/4), n_rnti -> PT-RS 所在 RB 序号 (相对分配起点), 返回个数 */
 int      nr_ptrs_rbs(int n_rb, int k_ptrs, int n_rnti, int *rb_out);
 
+/* ---------- CSI-RS (§7.4.1.5) ---------- */
+/* c_init = (2^10 (N_symb n_s + l + 1)(2 n_ID + 1) + n_ID) mod 2^31 */
+uint32_t nr_csirs_cinit(int symb_per_slot, int slot, int l, int n_id);
+/* Table 7.4.1.5.3-1 第 1..3 行 (1 端口 TRS ρ=3 / 1 端口 ρ=1,0.5 / 2 端口 FD-CDM2 ρ=1,0.5):
+   density_x2 = 2ρ (6 / 2 / 1), rb_odd: ρ=0.5 时占用奇数 RB; k0 = 频域起点 (row1: 0..3, row2: 0..11, row3: 偶数 0..10),
+   写 k[] (子载波, 相对分配起点), port[] 与交错复数 val[] (含 w_f), 返回 RE 个数; 非法组合返回 -1 */
+int      nr_csirs_map(int row, int density_x2, int rb_odd, int k0, int l0, int n_rb, int slot, int n_id,
+                      int *k, int *port, float *val);
+
 /* ---------- SSB ---------- */
 void     nr_pss(int n_id2, float *d);                    /* 127 点 BPSK, 实数 */
 void     nr_sss(int n_id1, int n_id2, float *d);         /* 127 点 BPSK, 实数 */

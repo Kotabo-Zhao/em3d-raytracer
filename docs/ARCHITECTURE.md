@@ -43,8 +43,8 @@
 | 目标 | 内容 |
 |---|---|
 | `make all` | `build/libem3d_core.a` + `build/em3d_cli` |
-| `make test` | 11 个测试程序（`tests/test_*.c`，共 210 个用例）+ `tests/test_cli_repro.sh`（19 项 CLI 可复现性），任一失败即非零退出 |
-| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（42 组配置），需 numpy |
+| `make test` | 11 个测试程序（`tests/test_*.c`，共 216 个用例）+ `tests/test_cli_repro.sh`（19 项 CLI 可复现性），任一失败即非零退出 |
+| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置），需 numpy |
 | `make tsan` / `make asan` | 同一套测试在 ThreadSanitizer / ASan+UBSan 下运行（独立构建目录） |
 | `make bench` / `make bench-quick` | `bench/em3d_bench.c` 固定种子基准；校验和不一致时退出码 2 |
 | `make glsl-check` | `tools/extract_gpu_shader.py` 抽取 compute shader，`glslangValidator` 离线编译 |
@@ -61,9 +61,9 @@
 
 ## 资源网格与发端构件 (`nr_grid.h`)
 
-- 与 `nr_phy.c` 端到端链路并列的逐条款构件：numerology / CP 长度（§5.3.1，含每 0.5 ms 首符号的 16κ）、任意 2 的幂 FFT 的真实时域 OFDM 调制/解调、38.101-1 N_RB 表、PDSCH DM-RS 序列与 Type 1/2 RE、映射类型 A 符号位置表、CDM 权重、PT-RS 时频位置、PSS/SSS/PBCH DM-RS、1..8 层的层映射、LBRM `N_cb`。
+- 与 `nr_phy.c` 端到端链路并列的逐条款构件：numerology / CP 长度（§5.3.1，含每 0.5 ms 首符号的 16κ）、任意 2 的幂 FFT 的真实时域 OFDM 调制/解调、38.101-1 N_RB 表、PDSCH DM-RS 序列与 Type 1/2 RE、映射类型 A 符号位置表、CDM 权重、PT-RS 时频位置、PSS/SSS/PBCH DM-RS、CSI-RS（第 1..3 行）、1..8 层的层映射、LBRM `N_cb`。
 - `nr_build_pdsch_slot` 把这些组合成整时隙网格（RE 类型 + 符号值），CLI `nr-grid`、GUI 教学实验抽屉的“时隙资源网格”页、Python `tools/em3d.py` 共用同一函数。
-- 验证：`test_nr_grid.c`（条款不变量）+ `test_nr_grid_ref.py`（按条款文字从零写的独立 Python 参考实现，42 组配置逐比特/逐样点）。方案里的“对 MATLAB 5G Toolbox ≥30 组逐比特”在 CI 无授权，先以独立参考实现替代。CSI-RS 尚未实现。
+- 验证：`test_nr_grid.c`（条款不变量）+ `test_nr_grid_ref.py`（按条款文字从零写的独立 Python 参考实现，48 组配置逐比特/逐样点）。方案里的“对 MATLAB 5G Toolbox ≥30 组逐比特”在 CI 无授权，先以独立参考实现替代。CSI-RS 目前只实现 Table 7.4.1.5.3-1 第 1..3 行（TRS 与 1/2 端口）。
 
 ## 线程与 GPU 约定
 

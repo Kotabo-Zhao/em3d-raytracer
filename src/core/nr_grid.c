@@ -236,6 +236,45 @@ int nr_ptrs_rbs(int n_rb, int k_ptrs, int n_rnti, int *rb_out) {
     return n;
 }
 
+/* ---------------- §7.4.1.5 CSI-RS ---------------- */
+uint32_t nr_csirs_cinit(int symb_per_slot, int slot, int l, int n_id) {
+    uint64_t a = (uint64_t)(symb_per_slot * slot + l + 1) * (uint64_t)(2 * n_id + 1);
+    return (uint32_t)(((a << 10) + (uint64_t)n_id) % 2147483648ULL);
+}
+
+int nr_csirs_map(int row, int density_x2, int rb_odd, int k0, int l0, int n_rb, int slot, int n_id,
+                 int *k, int *port, float *val) {
+    if (n_rb <= 0 || l0 < 0 || l0 > 13) return -1;
+    int nk, x;  /* 每 RB 的 k̄ 个数, 端口数 X */
+    if (row == 1) { if (density_x2 != 6 || k0 < 0 || k0 > 3) return -1; nk = 3; x = 1; }
+    else if (row == 2) { if ((density_x2 != 2 && density_x2 != 1) || k0 < 0 || k0 > 11) return -1; nk = 1; x = 1; }
+    else if (row == 3) { if ((density_x2 != 2 && density_x2 != 1) || k0 < 0 || k0 > 10 || (k0 & 1)) return -1; nk = 1; x = 2; }
+    else return -1;
+    const double rho = density_x2 / 2.0, alpha = (x == 1) ? rho : 2.0 * rho;
+    int len = (int)ceil(alpha * n_rb) + 4;
+    float *r = (float *)malloc(sizeof(float) * 2 * (size_t)len);
+    if (!r) return -1;
+    nr_dmrs_seq(nr_csirs_cinit(14, slot, l0, n_id), len, r);   /* 同一 QPSK Gold 映射 (§7.4.1.5.2) */
+    int n = 0;
+    for (int rb = 0; rb < n_rb; rb++) {
+        if (density_x2 == 1 && (rb & 1) != (rb_odd & 1)) continue;
+        for (int i = 0; i < nk; i++) {
+            int kbar = (row == 1) ? k0 + 4 * i : k0;
+            for (int kp = 0; kp < (x == 2 ? 2 : 1); kp++) {
+                int m = (int)floor(rb * alpha) + kp + (int)floor(kbar * rho / 12.0);
+                for (int p = 0; p < x; p++) {
+                    float wf = (p == 1 && kp == 1) ? -1.0f : 1.0f;   /* FD-CDM2: w_f = [1 1] / [1 -1] */
+                    k[n] = 12 * rb + kbar + kp; port[n] = 3000 + p;
+                    val[2 * n] = wf * r[2 * m]; val[2 * n + 1] = wf * r[2 * m + 1];
+                    n++;
+                }
+            }
+        }
+    }
+    free(r);
+    return n;
+}
+
 /* ---------------- §7.4.2 SSB ---------------- */
 void nr_pss(int n_id2, float *d) {
     uint8_t x[127 + 7];

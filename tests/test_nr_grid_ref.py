@@ -3,7 +3,7 @@
 
 参考实现只依据 TS 38.211 / 38.212 / 38.214 条款文字从零写成, 不调用 C 库的任何中间结果:
   Gold 序列 (§5.2.1)、PSS/SSS (§7.4.2.2/7.4.2.3)、PDSCH DM-RS (§7.4.1.1.1)、CP 长度与 OFDM (§5.3.1, numpy.fft)、
-  层映射 (Table 7.3.1.3-1)、LBRM N_cb (38.212 §5.4.2.1 + 38.214 §5.1.3.2 TBS 公式)。
+  层映射 (Table 7.3.1.3-1)、CSI-RS (§7.4.1.5, Table 7.4.1.5.3-1 第 1..3 行)、LBRM N_cb (38.212 §5.4.2.1 + 38.214 §5.1.3.2 TBS 公式)。
 注: 方案要求与 MATLAB 5G Toolbox 逐比特对比; CI 无 MATLAB 授权, 这里先用独立参考实现替代, 黄金向量入库留给后续。
 """
 import math
@@ -162,6 +162,38 @@ for n, c, prb, lay, qm in lb:
     ok = ok and em3d.lbrm_ncb(n, c, prb, lay, qm) == want
 n_cfg += len(lb)
 check(f"LBRM N_cb: {len(lb)}/{len(lb)} configs match 38.212 §5.4.2.1", ok)
+# CSI-RS: 6 组 (row 1..3, 各密度)
+def ref_csirs(row, dx2, rb_odd, k0, l0, nrb, slot, nid):
+    rho = dx2 / 2
+    x = 2 if row == 3 else 1
+    alpha = rho if x == 1 else 2 * rho
+    cinit = ((1 << 10) * (14 * slot + l0 + 1) * (2 * nid + 1) + nid) % (1 << 31)
+    L = math.ceil(alpha * nrb) + 4
+    c = gold(cinit, 2 * L).astype(np.float64)
+    r = ((1 - 2 * c[0::2]) + 1j * (1 - 2 * c[1::2])) / math.sqrt(2)
+    ks, ps, vs = [], [], []
+    for rb in range(nrb):
+        if dx2 == 1 and rb % 2 != rb_odd:
+            continue
+        kbars = [k0, k0 + 4, k0 + 8] if row == 1 else [k0]
+        for kb in kbars:
+            for kp in range(x):
+                m = math.floor(rb * alpha) + kp + math.floor(kb * rho / 12)
+                for p in range(x):
+                    wf = -1 if (p == 1 and kp == 1) else 1
+                    ks.append(12 * rb + kb + kp); ps.append(3000 + p); vs.append(wf * r[m])
+    return np.array(ks), np.array(ps), np.array(vs)
+
+
+cs = [(1, 6, 0, 0, 5, 24, 0, 0), (1, 6, 0, 3, 9, 52, 1, 1007), (2, 2, 0, 7, 12, 20, 3, 55),
+      (2, 1, 1, 11, 4, 33, 0, 300), (3, 2, 0, 10, 6, 16, 1, 501), (3, 1, 0, 2, 13, 25, 2, 9)]
+ok = True
+for cfg in cs:
+    k, p, v = em3d.csirs_map(*cfg)
+    rk, rp, rv = ref_csirs(*cfg)
+    ok = ok and np.array_equal(k, rk) and np.array_equal(p, rp) and np.allclose(v, rv, atol=1e-7)
+n_cfg += len(cs)
+check(f"CSI-RS: {len(cs)}/{len(cs)} configs (rows 1-3, density 3/1/0.5) bit-exact", ok)
 check(f"coverage: {n_cfg} configurations compared (>= 30)", n_cfg >= 30)
 print(f"[test_nr_grid_ref] {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

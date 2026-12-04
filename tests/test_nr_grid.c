@@ -169,6 +169,29 @@ static void test_layers_lbrm(void) {
     CHECK("lbrm: small allocation limits N_cb below N", nr_lbrm_ncb(25344, 3, 32, 1, 6) < 25344);
 }
 
+static void test_csirs(void) {
+    CHECK("csi-rs: c_init = (2^10 (14 n_s + l + 1)(2 n_ID + 1) + n_ID) mod 2^31",
+          nr_csirs_cinit(14, 3, 5, 100) == (uint32_t)((((uint64_t)(14 * 3 + 5 + 1) * 201) << 10) + 100) % 2147483648ULL);
+    int k[600], port[600]; float v[1200];
+    int n = nr_csirs_map(1, 6, 0, 1, 6, 10, 0, 7, k, port, v);
+    int ok = n == 30;
+    for (int i = 0; i < n && ok; i++) ok = (k[i] % 12) == 1 + 4 * (i % 3) && port[i] == 3000;
+    CHECK("csi-rs row 1 (TRS): 3 RE/RB at k0, k0+4, k0+8", ok);
+    float r[2 * 32];
+    nr_dmrs_seq(nr_csirs_cinit(14, 0, 6, 7), 32, r);
+    CHECK("csi-rs row 1: value of RB n, k̄ index i = r(3n + i)", v[2 * 13] == r[2 * 13] && v[2 * 13 + 1] == r[2 * 13 + 1]);
+    n = nr_csirs_map(2, 1, 1, 5, 9, 10, 0, 7, k, port, v);
+    ok = n == 5;
+    for (int i = 0; i < n && ok; i++) ok = (k[i] / 12) % 2 == 1 && k[i] % 12 == 5;
+    CHECK("csi-rs row 2, density 0.5: one RE on every odd RB", ok);
+    n = nr_csirs_map(3, 2, 0, 4, 9, 4, 0, 7, k, port, v);
+    CHECK("csi-rs row 3: 2 ports x 2 RE/RB, FD-CDM2 port 3001 = [+1 -1]",
+          n == 16 && k[0] == 4 && k[2] == 5 && port[3] == 3001 && v[2 * 3] == -v[2 * 2] && v[2 * 1] == v[2 * 0]);
+    CHECK("csi-rs: invalid row / density / k0 rejected",
+          nr_csirs_map(4, 2, 0, 0, 0, 4, 0, 0, k, port, v) < 0 && nr_csirs_map(1, 2, 0, 0, 0, 4, 0, 0, k, port, v) < 0 &&
+          nr_csirs_map(3, 2, 0, 3, 0, 4, 0, 0, k, port, v) < 0);
+}
+
 static void test_slot(void) {
     NrSlotCfg c; nr_slot_cfg_default(&c);
     c.n_prb = 4; c.ptrs_en = 1;
@@ -208,6 +231,7 @@ int main(void) {
     test_ptrs();
     test_ssb();
     test_layers_lbrm();
+    test_csirs();
     test_slot();
     TEST_SUMMARY("test_nr_grid");
 }

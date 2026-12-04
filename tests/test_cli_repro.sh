@@ -4,6 +4,7 @@
 # 验收口径: 同一配置文件可逐字节复现 CLI 输出; 每份输出带 git 哈希与配置哈希; BLER 点带置信区间。
 CLI=${1:-build/em3d_cli}
 case "$CLI" in /*) ;; *) CLI="$(pwd)/$CLI" ;; esac
+SRC_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/em3d_cli_test.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 cd "$T" || exit 1
@@ -148,6 +149,31 @@ check "sls: tilt sweep picks an interior optimum (network-planning loop)" \
 check "sls: 3 rings rejected with exit 2" test $rc -eq 2
 "$CLI" sls --sched bogus --out - >/dev/null 2>&1; rc=$?
 check "sls: unknown scheduler rejected with exit 2" test $rc -eq 2
+
+# P7: 教学平台 (课程模块 / 排障题库 / 学员插槽动态库 / 一键评分)
+"$CLI" edu modules --out em.txt >/dev/null 2>&1
+check "edu: >= 12 course modules listed" awk 'END{ exit !(NR >= 12) }' em.txt
+"$CLI" edu problems --out ep.txt >/dev/null 2>&1
+check "edu: >= 15 troubleshooting problems + root-cause list" sh -c "test \$(grep -c '^F[0-9]' ep.txt) -ge 15 && grep -q '^根因选项: timing_off' ep.txt"
+"$CLI" edu run F02 --ntb 10 --out ef.csv >/dev/null 2>&1
+"$CLI" edu run F02 --ntb 10 --clean --out er.csv >/dev/null 2>&1
+check "edu run: hidden CFO fault raises BLER vs clean reference" \
+    sh -c "f=\$(awk -F, '\$1==\"bler\"{print \$2}' ef.csv); r=\$(awk -F, '\$1==\"bler\"{print \$2}' er.csv); awk -v f=\$f -v r=\$r 'BEGIN{exit !(f > r + 0.5)}'"
+"$CLI" edu run F99 --out - >/dev/null 2>&1; rc=$?
+check "edu run: unknown problem rejected with exit 2" test $rc -eq 2
+"$CLI" edu template --out tpl.json >/dev/null 2>&1
+check "edu template: answers JSON has faults and quiz" sh -c "grep -q '\"F01\": \"\"' tpl.json && grep -q '\"quiz\"' tpl.json"
+if ${CC:-cc} -O2 -shared -fPIC "$SRC_ROOT/labs/edu/student_template.c" -o libok.so 2>/dev/null && \
+   ${CC:-cc} -O2 -shared -fPIC -DEDU_BUG "$SRC_ROOT/labs/edu/student_template.c" -o libbug.so 2>/dev/null; then
+    "$CLI" edu grade --slot-lib ./libok.so --answers tpl.json --ntb 10 --out g1.json >/dev/null 2>&1
+    check "edu grade: correct student CRC/Gold pass L1/L2/L3" \
+        sh -c "grep '\"name\": \"crc24a\"' g1.json | grep -q '\"score\": 10.000' && grep '\"name\": \"gold\"' g1.json | grep -q '\"score\": 10.000'"
+    "$CLI" edu grade --slot-lib ./libbug.so --ntb 10 --out g2.json >/dev/null 2>&1
+    check "edu grade: buggy CRC init reports first mismatch at vector 0 and L3 fail" \
+        sh -c "grep '\"name\": \"crc24a\"' g2.json | grep -q '\"first_mismatch\": {\"vector\": 0' && grep '\"name\": \"crc24a\"' g2.json | grep -q '\"pass\": false}'"
+else
+    check "edu grade: C compiler for student library" false
+fi
 
 echo "[test_cli_repro] $pass passed, $fail failed"
 test "$fail" -eq 0

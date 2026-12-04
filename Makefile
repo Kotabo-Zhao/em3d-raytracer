@@ -9,7 +9,7 @@ LDFLAGS += $(EXTRA_LDFLAGS)
 
 UNAME_S := $(shell uname -s 2>/dev/null || echo Windows)
 ifneq ($(UNAME_S),Windows)
-    LDFLAGS += -lpthread
+    LDFLAGS += -lpthread -ldl
 endif
 
 BUILD_DIR := build

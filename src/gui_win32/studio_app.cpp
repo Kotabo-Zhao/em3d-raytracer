@@ -27,6 +27,7 @@ extern "C" {
 #include "em3d/scene.h"
 #include "em3d/rt3.h"
 #include "em3d/channel.h"
+#include "em3d/chan38901.h"
 #include "em3d/interf.h"
 #include "em3d/models.h"
 #include "em3d/phy_legacy.h"
@@ -71,6 +72,9 @@ static bool g_p_trans = true, g_p_diff = true, g_p_scat = true;
 static int      g_rxmode = 1;     /* 0=路径 1=网格热图 */
 static int      g_res = 72;
 static int      g_model = 1;      /* 3GPP UMa */
+static int      g_pl38_scen = 0;  /* PL 对照图: TR 38.901 场景 (UMa/UMi/RMa/InH) */
+static int      g_chan_src = 0;   /* 链路仿真信道源: 0 = 射线追踪探针, 1..10 = TR 38.901 tdl-a..e / cdl-a..e */
+static float    g_chan_ds_ns = 300.0f;
 static bool     g_model_los = false;
 static PathList g_probe;
 /* 3D 真实邻区干扰基站 (射线追踪物理 AoA -> R_nn 色噪椭圆实时联动) */
@@ -428,7 +432,10 @@ static void start_nr() {
     if (!j) return;
     j->cfg  = g_nrcfg;
     j->n_tb = g_nr_ntb;
-    if (g_has_probe && g_probe.n > 0) j->pl = g_probe;
+    if (g_chan_src > 0) {   /* TR 38.901 统计信道 (与 CLI --chan tdl-x/cdl-x 同一函数) */
+        static const char *const nm[10] = { "tdl-a", "tdl-b", "tdl-c", "tdl-d", "tdl-e", "cdl-a", "cdl-b", "cdl-c", "cdl-d", "cdl-e" };
+        c38_make_pathlist(nm[(g_chan_src - 1) % 10], g_chan_ds_ns, g_cfg.freq_ghz > 0 ? g_cfg.freq_ghz : 3.5, g_nrcfg.seed, &j->pl);
+    } else if (g_has_probe && g_probe.n > 0) j->pl = g_probe;
     g_nr_busy = 1;
     if (g_nr_th) { CloseHandle(g_nr_th); g_nr_th = nullptr; }
     g_nr_th = CreateThread(nullptr, 4 * 1024 * 1024, nr_worker, j, 0, nullptr);
@@ -1593,6 +1600,11 @@ static void draw_studio_ui() {
             const char *adc_it[] = { "Float", "12-bit", "10-bit", "8-bit", "6-bit" };
             int ai = g_nrcfg.adc_bits == 0 ? 0 : g_nrcfg.adc_bits == 12 ? 1 : g_nrcfg.adc_bits == 10 ? 2 : g_nrcfg.adc_bits == 8 ? 3 : 4;
             if (ImGui::Combo("ADC位宽", &ai, adc_it, 5)) { int am[5] = { 0, 12, 10, 8, 6 }; g_nrcfg.adc_bits = am[ai]; nr_chg = true; }
+            const char *src_it[] = { "射线追踪探针", "38.901 TDL-A", "38.901 TDL-B", "38.901 TDL-C", "38.901 TDL-D (LOS)", "38.901 TDL-E (LOS)",
+                                     "38.901 CDL-A", "38.901 CDL-B", "38.901 CDL-C", "38.901 CDL-D (LOS)", "38.901 CDL-E (LOS)" };
+            if (ImGui::Combo("信道源", &g_chan_src, src_it, 11)) nr_chg = true;
+            help_tip("链路仿真使用的信道: 3D 射线追踪探针, 或 TR 38.901 §7.7 TDL/CDL 统计模型 (全表, 一次快照; 同 em3d_cli --chan tdl-x/cdl-x)");
+            if (g_chan_src > 0 && ImGui::SliderFloat("时延扩展 DS", &g_chan_ds_ns, 10.0f, 1000.0f, "%.0f ns")) nr_chg = true;
             ImGui::SliderInt("平均TB数", &g_nr_ntb, 1, 16);
             if (nr_chg) start_nr();
         }
@@ -1953,6 +1965,9 @@ static void draw_studio_ui() {
                     }
                 }
             } else if (g_rf_left_mode == 1) {
+                const char *s38[] = { "UMa", "UMi-SC", "RMa", "InH-Mixed", "InH-Open" };
+                ImGui::SetNextItemWidth(S(110.0f)); ImGui::Combo("TR 38.901 场景##pl38", &g_pl38_scen, s38, 5);
+                ph1 = std::max(S(90.0f), ImGui::GetContentRegionAvail().y);
                 if (ImPlot::BeginPlot("##PL1", ImVec2(-1, ph1), ImPlotFlags_NoMenus | ImPlotFlags_NoTitle)) {
                     ImPlot::SetupAxes("距离(m)", "PL(dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
                     if (g_sim) {
@@ -1970,8 +1985,29 @@ static void draw_studio_ui() {
                         float mx[48], my[48];
                         ModelCtx mc = { g_cfg.freq_ghz, g_cfg.tx.z, g_cfg.rx_h, g_sc.mode };
                         for (int i = 0; i < 48; i++) { mx[i] = 5.0f + g_sc.size * 1.15f * i / 47.0f; my[i] = model_eval((ModelId)g_model, &mc, mx[i], g_model_los ? 1 : 0); }
+                        static const char *const mname[MODEL_COUNT] = { "COST231-Hata", "3GPP UMa", "3GPP UMi", "ITU-R P.1411", "自由空间" };
                         ImPlotSpec sm; sm.LineColor = ImVec4(0.06f, 0.80f, 0.56f, 1.0f); sm.LineWeight = 2.0f;
-                        ImPlot::PlotLine("3GPP UMa", mx, my, 48, sm);
+                        ImPlot::PlotLine(g_model >= 0 && g_model < MODEL_COUNT ? mname[g_model] : "model", mx, my, 48, sm);
+                        /* TR 38.901 Table 7.4.1-1: LOS / NLOS 与按 LOS 概率加权的期望 */
+                        C38Link l38; c38_link_default((C38Scenario)g_pl38_scen, g_cfg.freq_ghz, &l38);
+                        l38.h_bs = g_cfg.tx.z > 1.0f ? g_cfg.tx.z : l38.h_bs; l38.h_ut = g_cfg.rx_h > 0.5f ? g_cfg.rx_h : l38.h_ut;
+                        float yl[48], yn[48], ye[48];
+                        for (int i = 0; i < 48; i++) {
+                            yl[i] = (float)c38_pathloss_db((C38Scenario)g_pl38_scen, &l38, mx[i], 1);
+                            yn[i] = (float)c38_pathloss_db((C38Scenario)g_pl38_scen, &l38, mx[i], 0);
+                            double pl = c38_los_prob((C38Scenario)g_pl38_scen, mx[i], l38.h_ut);
+                            ye[i] = (float)(-10.0 * log10(pl * pow(10.0, -yl[i] / 10.0) + (1.0 - pl) * pow(10.0, -yn[i] / 10.0)));
+                        }
+                        char lb[3][64];
+                        snprintf(lb[0], 64, "38.901 %s LOS", c38_scenario_name((C38Scenario)g_pl38_scen));
+                        snprintf(lb[1], 64, "38.901 %s NLOS", c38_scenario_name((C38Scenario)g_pl38_scen));
+                        snprintf(lb[2], 64, "38.901 %s E[PL] (P_LOS 加权)", c38_scenario_name((C38Scenario)g_pl38_scen));
+                        ImPlotSpec s1; s1.LineColor = ImVec4(0.95f, 0.75f, 0.25f, 1.0f); s1.LineWeight = 1.5f;
+                        ImPlot::PlotLine(lb[0], mx, yl, 48, s1);
+                        ImPlotSpec s2; s2.LineColor = ImVec4(0.95f, 0.40f, 0.35f, 1.0f); s2.LineWeight = 1.5f;
+                        ImPlot::PlotLine(lb[1], mx, yn, 48, s2);
+                        ImPlotSpec s3; s3.LineColor = ImVec4(0.75f, 0.55f, 0.95f, 1.0f); s3.LineWeight = 2.0f;
+                        ImPlot::PlotLine(lb[2], mx, ye, 48, s3);
                     }
                     ImPlot::EndPlot();
                 }

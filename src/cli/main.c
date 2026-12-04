@@ -16,6 +16,7 @@
 #include "em3d/nr_phy.h"
 #include "em3d/json.h"
 #include "em3d/nr_grid.h"
+#include "em3d/chan38901.h"
 #include "em3d/npy.h"
 #include "em3d/platform.h"
 #include <stdint.h>
@@ -32,8 +33,8 @@ static void usage(void) {
     printf(
         "em3d_cli — 3D 电磁射线追踪 + 融合基带 5G NR 物理层算法实验平台 (git %s)\n"
         "用法:\n"
-        "  em3d_cli probe [--scene city|indoor|curved|tdl_a|tdl_c] [--freq 3.5] [--rx x,y,z] [--out file.csv]\n"
-        "  em3d_cli nr-sweep [--chan awgn|two_ray|tdl_a|tdl_c|city] [--mcs 14] [--prb 12]\n"
+        "  em3d_cli probe [--scene city|indoor|curved|tdl_a|tdl_c|tdl-a..e|cdl-a..e] [--ds 300] [--freq 3.5] [--rx x,y,z] [--out file.csv]\n"
+        "  em3d_cli nr-sweep [--chan awgn|two_ray|tdl_a|tdl_c|city|tdl-a..e|cdl-a..e] [--ds 300] [--mcs 14] [--prb 12]\n"
         "                    [--ce ideal|ls|dft|lmmse] [--ne ideal|diff|nr_bb]\n"
         "                    [--eq zf|mmse|rml] [--nrx 1|2] [--nlay 1|2] [--mrc 0|1]\n"
         "                    [--harq none|cc|ir] [--retx 1..4] [--qbits 0|4|6|8]\n"
@@ -46,6 +47,8 @@ static void usage(void) {
         "  em3d_cli ldpc-quant [--ntb 40] [--out file.csv]\n"
         "  em3d_cli mimo-compare [--ntb 30] [--out file.csv]\n"
         "  em3d_cli pdcch-demo\n"
+        "  em3d_cli chan-model [--chan tdl-a..e|cdl-a..e] [--ds 300] [--fd 100]   TR 38.901 抽头/簇/射线表 + 时变衰落自相关 vs J0\n"
+        "  em3d_cli pathloss [--scen uma|umi|rma|inh_mixed|inh_open] [--freq 3.5]  TR 38.901 路损/LOS 概率/阴影/O2I 随距离\n"
         "  em3d_cli nr-grid [--l0 2|3] [--add-pos 0..3] [--dmrs-type 1|2] [--slot N] [--dump DIR]\n"
         "                    时隙 PDSCH 资源网格 (DM-RS/PT-RS/数据 RE 统计, 每符号 CP); 使用 NrCfg 的 n_prb/scs_khz/n_sym/n_id/ptrs_en;\n"
         "                    --dump 写 DIR/grid_type.npy (u8 [14,12·n_prb]) 与 DIR/tx_slot.npy (c64 时域样点)\n"
@@ -76,6 +79,8 @@ typedef struct {
     int      min_err;         /* 0 = 关闭停止规则 */
     int      max_tb;
     int      grid_l0, grid_add_pos, grid_dmrs_type, grid_slot;   /* nr-grid: DM-RS 映射类型 A 参数与时隙号 */
+    double   ds_ns;           /* TR 38.901 TDL/CDL 时延扩展 (--chan tdl-x / cdl-x) */
+    double   fd_hz;           /* chan-model: 最大多普勒频移 */
     char     out[512];
     char     dump[512];
 } RunCfg;
@@ -88,7 +93,7 @@ typedef struct { const char *name; char kind; size_t off; size_t cap; int hashed
 static const RunField k_run_fields[] = {
     RS(chan, 1), RD_(freq_ghz), R3(rx), RI_(chan_seed), RI_(scene_seed),
     R3(snr), RI_(ntb), RI_(min_err), RI_(max_tb),
-    RI_(grid_l0), RI_(grid_add_pos), RI_(grid_dmrs_type), RI_(grid_slot), RS(out, 0), RS(dump, 0),
+    RI_(grid_l0), RI_(grid_add_pos), RI_(grid_dmrs_type), RI_(grid_slot), RD_(ds_ns), RD_(fd_hz), RS(out, 0), RS(dump, 0),
 };
 #define N_RUN_FIELDS ((int)(sizeof(k_run_fields) / sizeof(k_run_fields[0])))
 
@@ -104,6 +109,9 @@ static void run_defaults(const char *cmd) {
     g_run.chan_seed = 42;
     g_run.scene_seed = 1001;
     g_run.snr[0] = 0.0; g_run.snr[1] = 2.0; g_run.snr[2] = 14.0;
+    g_run.ds_ns = 300.0; g_run.fd_hz = 100.0;
+    if (!strcmp(cmd, "pathloss")) snprintf(g_run.chan, sizeof(g_run.chan), "uma");
+    if (!strcmp(cmd, "chan-model")) snprintf(g_run.chan, sizeof(g_run.chan), "tdl-c");
     g_run.grid_l0 = 2; g_run.grid_add_pos = 1; g_run.grid_dmrs_type = 1; g_run.grid_slot = 0;
     g_run.ntb = !strcmp(cmd, "harq-compare") || !strcmp(cmd, "ldpc-quant") ? 40 : 30;
     nr_default_cfg(&g_nr);
@@ -289,6 +297,7 @@ static void build_channel(const char *chan_name, double freq_ghz, V3 rx_pos, Pat
     if (!strcmp(chan_name, "two_ray")) { chan_make_preset(CHAN_PRESET_TWO_RAY, freq_ghz, 1, pl); return; }
     if (!strcmp(chan_name, "tdl_a")) { chan_make_preset(CHAN_PRESET_TDL_A_100NS, freq_ghz, cs, pl); return; }
     if (!strcmp(chan_name, "tdl_c")) { chan_make_preset(CHAN_PRESET_TDL_C_300NS, freq_ghz, cs, pl); return; }
+    if (c38_known_model(chan_name)) { c38_make_pathlist(chan_name, g_run.ds_ns, freq_ghz, (uint64_t)cs, pl); return; }
     Scene sc;
     scene_init(&sc, 200.0f);
     SceneMode mode = SC_CITY;
@@ -310,7 +319,7 @@ static void build_channel(const char *chan_name, double freq_ghz, V3 rx_pos, Pat
 static int known_chan(const char *c) {
     static const char *const k[] = { "awgn", "two_ray", "tdl_a", "tdl_c", "city", "indoor", "curved" };
     for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) if (!strcmp(c, k[i])) return 1;
-    return 0;
+    return c38_known_model(c);
 }
 
 static V3 run_rx(void) { return v3((float)g_run.rx[0], (float)g_run.rx[1], (float)g_run.rx[2]); }
@@ -323,6 +332,7 @@ static int cmd_probe(int argc, char **argv) {
         if (c) continue;
         if (!strcmp(argv[i], "--scene") && i + 1 < argc) snprintf(g_run.chan, sizeof(g_run.chan), "%s", argv[++i]);
         else if (!strcmp(argv[i], "--freq") && i + 1 < argc) g_run.freq_ghz = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--ds") && i + 1 < argc) g_run.ds_ns = atof(argv[++i]);
         else if (!strcmp(argv[i], "--rx") && i + 1 < argc) {
             double x, y, z;
             if (sscanf(argv[++i], "%lf,%lf,%lf", &x, &y, &z) == 3) { g_run.rx[0] = x; g_run.rx[1] = y; g_run.rx[2] = z; }
@@ -367,6 +377,7 @@ static int cmd_nr_sweep(int argc, char **argv) {
         if (c) continue;
         int bad = 0;
         if (!strcmp(argv[i], "--chan") && i + 1 < argc) snprintf(g_run.chan, sizeof(g_run.chan), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--ds") && i + 1 < argc) g_run.ds_ns = atof(argv[++i]);
         else if (!strcmp(argv[i], "--mcs") && i + 1 < argc) g_nr.mcs = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--prb") && i + 1 < argc) g_nr.n_prb = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--ce") && i + 1 < argc) bad = set_enum("ce_mode", argv[++i]);
@@ -643,6 +654,105 @@ static int cmd_nr_grid(int argc, char **argv) {
     return rc;
 }
 
+/* TR 38.901 TDL/CDL: 抽头/簇表 + 时变衰落自相关与 J0 对比 */
+static double cli_j0(double x) { double s = 0, t = 1, q = x * x / 4.0; for (int k = 0; k < 120; k++) { s += t; t *= -q / ((k + 1.0) * (k + 1.0)); } return s; }
+static int cmd_chan_model(int argc, char **argv) {
+    if (common_pre(argc, argv, "chan-model")) return 2;
+    for (int i = 2; i < argc; i++) {
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (c) continue;
+        if (!strcmp(argv[i], "--chan") && i + 1 < argc) snprintf(g_run.chan, sizeof(g_run.chan), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--ds") && i + 1 < argc) g_run.ds_ns = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--fd") && i + 1 < argc) g_run.fd_hz = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--freq") && i + 1 < argc) g_run.freq_ghz = atof(argv[++i]);
+        else return bad_option(argv[i]);
+    }
+    if (!c38_known_model(g_run.chan)) { fprintf(stderr, "em3d_cli: chan-model needs --chan tdl-a..tdl-e | cdl-a..cdl-e\n"); return 2; }
+    if (!(g_run.ds_ns >= 0) || !(g_run.fd_hz >= 0)) { fprintf(stderr, "em3d_cli: need ds >= 0 and fd >= 0\n"); return 2; }
+    if (common_post(argc, argv)) return 2;
+    FILE *fp = open_out();
+    if (!fp) return 1;
+    int mi = g_run.chan[4] - 'a';
+    fprintf(fp, "kind,i,a,b,c\n");
+    if (g_run.chan[0] == 't') {
+        double tau[24], pw[24]; int los[24];
+        int n = c38_tdl_taps((C38TdlModel)mi, g_run.ds_ns, NAN, tau, pw, los);
+        for (int i = 0; i < n; i++) fprintf(fp, "tap,%d,%.4f,%.4f,%d\n", i, tau[i], 10.0 * log10(pw[i]), los[i]);
+        /* 时变衰落: 第一个 Rayleigh 径的集合平均自相关 (200 次实现) */
+        C38TdlFading *f = (C38TdlFading *)malloc(sizeof(C38TdlFading));
+        if (!f) { close_out(fp); return 1; }
+        enum { NL = 33 };
+        double acc[NL] = { 0 }, p0 = 0, dt = 0.4 / (g_run.fd_hz > 0 ? g_run.fd_hz : 1.0) / 8.0;
+        for (int r = 0; r < 200; r++) {
+            c38_tdl_fading_init(f, (C38TdlModel)mi, g_run.ds_ns, NAN, g_run.fd_hz, 32, 0.0, g_nr.seed + (uint64_t)r);
+            int k = los[0] ? 1 : 0;
+            double g0r[24], g0i[24], gr[24], gi[24];
+            for (int t0 = 0; t0 < 32; t0++) {   /* 集合 + 时间平均 */
+                double ts = t0 * 30.0 * dt;
+                c38_tdl_fading_eval(f, ts, g0r, g0i);
+                p0 += g0r[k] * g0r[k] + g0i[k] * g0i[k];
+                for (int l = 0; l < NL; l++) {
+                    c38_tdl_fading_eval(f, ts + l * dt, gr, gi);
+                    acc[l] += g0r[k] * gr[k] + g0i[k] * gi[k];
+                }
+            }
+        }
+        for (int l = 0; l < NL; l++)
+            fprintf(fp, "acf,%d,%.5f,%.4f,%.4f\n", l, l * dt * 1e3, acc[l] / p0, cli_j0(2.0 * PI3 * g_run.fd_hz * l * dt));
+        free(f);
+    } else {
+        C38Cdl *c = (C38Cdl *)malloc(sizeof(C38Cdl));
+        if (!c || c38_cdl_init(c, (C38CdlModel)mi, g_run.ds_ns, NAN, g_run.freq_ghz, 0, 0, NULL, NULL, g_nr.seed)) { free(c); close_out(fp); return 1; }
+        double pc[24] = { 0 }, tc[24] = { 0 };
+        for (int r = 0; r < c->n_rays; r++) { pc[c->ray[r].cluster] += c->ray[r].pw; tc[c->ray[r].cluster] = c->ray[r].tau_ns; }
+        int lo = c->ray[0].los;
+        if (lo) fprintf(fp, "los,0,%.4f,%.4f,%.2f\n", c->ray[0].tau_ns, 10.0 * log10(c->ray[0].pw), c->ray[0].aoa);
+        for (int n = lo ? 1 : 0; n < c->n_clusters; n++) {
+            double p = pc[n] - (lo && n == 0 ? c->ray[0].pw : 0);
+            fprintf(fp, "cluster,%d,%.4f,%.4f,%d\n", n, tc[n], 10.0 * log10(p), C38_CDL_RAYS);
+        }
+        for (int r = 0; r < c->n_rays; r++)
+            fprintf(fp, "ray,%d,%.3f,%.3f,%.3f\n", r, c->ray[r].aoa, c->ray[r].zoa, c->ray[r].aod);
+        free(c);
+    }
+    close_out(fp);
+    return 0;
+}
+
+/* TR 38.901 §7.4: 路径损耗 / LOS 概率 / 阴影标准差 / O2I 随距离的表 */
+static int cmd_pathloss(int argc, char **argv) {
+    if (common_pre(argc, argv, "pathloss")) return 2;
+    for (int i = 2; i < argc; i++) {
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (c) continue;
+        if (!strcmp(argv[i], "--scen") && i + 1 < argc) snprintf(g_run.chan, sizeof(g_run.chan), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--freq") && i + 1 < argc) g_run.freq_ghz = atof(argv[++i]);
+        else return bad_option(argv[i]);
+    }
+    static const char *const sn[C38_SCEN_COUNT] = { "uma", "umi", "rma", "inh_mixed", "inh_open" };
+    int sc = -1;
+    for (int k = 0; k < C38_SCEN_COUNT; k++) if (!strcmp(g_run.chan, sn[k])) sc = k;
+    if (sc < 0) { fprintf(stderr, "em3d_cli: pathloss --scen uma|umi|rma|inh_mixed|inh_open\n"); return 2; }
+    if (common_post(argc, argv)) return 2;
+    C38Link l;
+    c38_link_default((C38Scenario)sc, g_run.freq_ghz, &l);
+    FILE *fp = open_out();
+    if (!fp) return 1;
+    fprintf(fp, "d2d_m,pl_los_db,pl_nlos_db,p_los,sf_los_db,sf_nlos_db,o2i_low_db,o2i_high_db\n");
+    double dmax = sc >= C38_INH_MIXED ? 150.0 : 5000.0, dmin = sc >= C38_INH_MIXED ? 1.0 : 10.0;
+    for (int i = 0; i <= 40; i++) {
+        double d = dmin * pow(dmax / dmin, i / 40.0);
+        fprintf(fp, "%.2f,%.3f,%.3f,%.4f,%.2f,%.2f,%.3f,%.3f\n", d, c38_pathloss_db((C38Scenario)sc, &l, d, 1),
+                c38_pathloss_db((C38Scenario)sc, &l, d, 0), c38_los_prob((C38Scenario)sc, d, l.h_ut),
+                c38_shadow_std_db((C38Scenario)sc, 1), c38_shadow_std_db((C38Scenario)sc, 0),
+                c38_o2i_loss_db(0, g_run.freq_ghz, 0, NULL), c38_o2i_loss_db(1, g_run.freq_ghz, 0, NULL));
+    }
+    close_out(fp);
+    return 0;
+}
+
 static int cmd_config_schema(void) {
     NrCfg d; nr_default_cfg(&d);
     char buf[8192];
@@ -662,6 +772,8 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "mimo-compare"))  return cmd_mimo_compare(argc, argv);
     if (!strcmp(argv[1], "pdcch-demo"))    return cmd_pdcch_demo(argc, argv);
     if (!strcmp(argv[1], "nr-grid"))       return cmd_nr_grid(argc, argv);
+    if (!strcmp(argv[1], "chan-model"))    return cmd_chan_model(argc, argv);
+    if (!strcmp(argv[1], "pathloss"))      return cmd_pathloss(argc, argv);
     if (!strcmp(argv[1], "config-schema")) return cmd_config_schema();
     if (!strcmp(argv[1], "--version") || !strcmp(argv[1], "version")) { printf("em3d %s\n", em3d_git_hash()); return 0; }
     usage();

@@ -172,6 +172,7 @@ quickstart-test:
 # 依赖: iverilog, yosys, opensta(sta), python3 -m pip install cocotb
 # rtl-rom: 从 em3d 导出的 ROM 向量重新生成 hw/rtl/*.svh (CI 用 git diff 检查同源)
 rtl-rom: $(CLI_BIN)
+	mkdir -p $(BUILD_DIR)/rtl/rom
 	$(CLI_BIN) fx-vectors --dir $(BUILD_DIR)/rtl/rom --n 64 --out - > /dev/null
 	python3 hw/gen_rom.py $(BUILD_DIR)/rtl/rom
 rtl-sim: $(CLI_BIN)

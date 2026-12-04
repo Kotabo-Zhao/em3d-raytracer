@@ -18,30 +18,30 @@ module llr_demod16 #(
     output logic                       out_valid,
     output logic [4*LLR_BITS-1:0]      llr          // llr[k*LLR_BITS +: LLR_BITS] = b_k: {sign I, sign Q, amp I, amp Q} (38.211 比特序)
 );
-    localparam logic signed [47:0] A48  = 48'(A);
+    localparam logic signed [47:0] A48  = A;
     localparam logic signed [47:0] MAXL = (48'sd1 <<< (LLR_BITS - 1)) - 48'sd1;
     logic signed [47:0] m_sign [2], m_amp [2];
     logic v1;
 
     function automatic logic signed [47:0] metric_sign(input logic signed [15:0] y);
         logic signed [47:0] v, av;
-        v  = 48'(y);
+        v  = {{32{y[15]}}, y};
         av = (v < 0) ? -v : v;
         if (av <= 2 * A48) return 4 * A48 * v;
         else               return 8 * A48 * (v - ((v < 0) ? -A48 : A48));
     endfunction
     function automatic logic signed [47:0] metric_amp(input logic signed [15:0] y);
         logic signed [47:0] v, av;
-        v  = 48'(y);
+        v  = {{32{y[15]}}, y};
         av = (v < 0) ? -v : v;
         return 4 * A48 * (2 * A48 - av);
     endfunction
     function automatic logic signed [LLR_BITS-1:0] scale_sat(input logic signed [47:0] m);
         logic signed [47:0] t;
         t = (m * GAIN + (48'sd1 <<< (SHIFT - 1))) >>> SHIFT;
-        if (t > MAXL)       return LLR_BITS'(MAXL);
-        else if (t < -MAXL) return LLR_BITS'(-MAXL);
-        else                return LLR_BITS'(t);
+        if (t > MAXL)       t = MAXL;
+        else if (t < -MAXL) t = -MAXL;
+        return t[LLR_BITS-1:0];
     endfunction
 
     always_ff @(posedge clk or negedge rst_n) begin

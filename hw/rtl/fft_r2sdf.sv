@@ -80,21 +80,23 @@ module r2sdf_stage #(
     logic signed [15:0] o_re, o_im;
     logic signed [16:0] push_re, push_im;
     always_comb begin
-        logic signed [40:0] a_r, a_i, b_r, b_i, cr, ci, pr, pi;
-        a_r = 41'(hr); a_i = 41'(hi); b_r = 41'(in_re); b_i = 41'(in_im);
+        logic signed [40:0] a_r, a_i, b_r, b_i, cr, ci, pr, pi, t1, t2;
+        logic signed [15:0] tr, ti;
+        a_r = {{24{hr[16]}}, hr}; a_i = {{24{hi[16]}}, hi}; b_r = {{25{in_re[15]}}, in_re}; b_i = {{25{in_im[15]}}, in_im};
         if (!second) begin
             // 输出上一帧后半的差 × W[j·STEP], 存入本帧前半的 x[i0]
-            cr = 41'(tw_re(int'(j) * STEP)); ci = 41'(tw_im(int'(j) * STEP));
+            tr = tw_re(j * STEP); ti = tw_im(j * STEP);
+            cr = {{25{tr[15]}}, tr}; ci = {{25{ti[15]}}, ti};
             pr = a_r * cr - a_i * ci;
             pi = a_r * ci + a_i * cr;
             o_re = sat16(shr_conv(pr, 15));
             o_im = sat16(shr_conv(pi, 15));
-            push_re = 17'(in_re); push_im = 17'(in_im);
+            push_re = {in_re[15], in_re}; push_im = {in_im[15], in_im};
         end else begin
             o_re = sat16(shr_conv(a_r + b_r, 1));
             o_im = sat16(shr_conv(a_i + b_i, 1));
-            push_re = 17'(shr_conv(a_r - b_r, 1));
-            push_im = 17'(shr_conv(a_i - b_i, 1));
+            t1 = shr_conv(a_r - b_r, 1); t2 = shr_conv(a_i - b_i, 1);
+            push_re = t1[16:0]; push_im = t2[16:0];
         end
     end
     always_ff @(posedge clk or negedge rst_n) begin

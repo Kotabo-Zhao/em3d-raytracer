@@ -26,12 +26,12 @@ hdr, tw = read_vec(os.path.join(vec, "fft_tw.vec"))
 n = 2 * len(tw)
 L = [f"// fft_tw_rom.svh — 由 hw/gen_rom.py 从 em3d_cli fx-vectors 导出的 fft_tw.vec 生成 (N = {n}, s16.15, W_N^k = e^(-j2πk/N)), 不要手改",
      f"localparam int FFT_TW_N = {n};",
-     "function automatic logic signed [15:0] tw_re(input int k);", "    case (k)"]
-L += [f"        {k}: return 16'sd{v[0]};" if v[0] >= 0 else f"        {k}: return -16'sd{-v[0]};" for k, v in enumerate(tw)]
-L += ["        default: return 16'sd0;", "    endcase", "endfunction",
-      "function automatic logic signed [15:0] tw_im(input int k);", "    case (k)"]
-L += [f"        {k}: return 16'sd{v[1]};" if v[1] >= 0 else f"        {k}: return -16'sd{-v[1]};" for k, v in enumerate(tw)]
-L += ["        default: return 16'sd0;", "    endcase", "endfunction", ""]
+     "function automatic signed [15:0] tw_re(input integer k);", "    begin", "    case (k)"]
+L += [f"        {k}: tw_re = 16'sd{v[0]};" if v[0] >= 0 else f"        {k}: tw_re = -16'sd{-v[0]};" for k, v in enumerate(tw)]
+L += ["        default: tw_re = 16'sd0;", "    endcase", "    end", "endfunction",
+      "function automatic signed [15:0] tw_im(input integer k);", "    begin", "    case (k)"]
+L += [f"        {k}: tw_im = 16'sd{v[1]};" if v[1] >= 0 else f"        {k}: tw_im = -16'sd{-v[1]};" for k, v in enumerate(tw)]
+L += ["        default: tw_im = 16'sd0;", "    endcase", "    end", "endfunction", ""]
 open(os.path.join(out, "fft_tw_rom.svh"), "w").write("\n".join(L))
 hdr, rom = read_vec(os.path.join(vec, "cordic_rom.vec"))
 x0, at = rom[0][0], [r[0] for r in rom[1:]]
@@ -39,8 +39,8 @@ L = ["// cordic_rom.svh — 由 hw/gen_rom.py 从 em3d_cli fx-vectors 导出的 
      "// x0 = round(2^(out_bits-2+G)/K), atan[i] = round(atan(2^-i)/(2π)·2^32)",
      f"localparam int CORDIC_ITERS = {len(at)};",
      f"localparam logic signed [23:0] CORDIC_X0 = 24'sd{x0};",
-     "function automatic logic signed [32:0] cordic_atan(input int i);", "    case (i)"]
-L += [f"        {i}: return 33'sd{a};" for i, a in enumerate(at)]
-L += ["        default: return 33'sd0;", "    endcase", "endfunction", ""]
+     "function automatic signed [32:0] cordic_atan(input integer i);", "    begin", "    case (i)"]
+L += [f"        {i}: cordic_atan = 33'sd{a};" for i, a in enumerate(at)]
+L += ["        default: cordic_atan = 33'sd0;", "    endcase", "    end", "endfunction", ""]
 open(os.path.join(out, "cordic_rom.svh"), "w").write("\n".join(L))
 print(f"[gen_rom] fft_tw_rom.svh (N={n}), cordic_rom.svh ({len(at)} iters)")

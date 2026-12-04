@@ -9,6 +9,8 @@
 
 ## 快速开始
 
+> 新手请直接看 [docs/QUICKSTART.md](docs/QUICKSTART.md)：30 分钟内跑通 L1 第一个实验（CI 原样执行其中的命令）。文档站：`mkdocs build`（`mkdocs.yml`，课程页 `docs/COURSE.md` 由 `tools/gen_course_docs.py` 从代码生成）。
+
 ```bash
 # 1. 编译纯 C11 核心静态库与无头 CLI 引擎（零第三方依赖）
 make all
@@ -35,6 +37,12 @@ make glsl-check
 #    或直接走 make 目标：
 make win64
 #    产物：build/em3d_studio.exe（约 9.8 MB，静态链接 libstdc++）
+#    Linux / macOS 原生 GUI（同一份 studio_app.cpp，窗口与输入用 GLFW；Ubuntu: apt install libglfw3-dev，macOS: brew install glfw）：
+make gui            # 产物 build/em3d_studio
+make gui-smoke      # 无显示器时自动套 Xvfb，渲染 30 帧并截图检查（CI 使用）
+
+# 3b. 安装包：Linux tar.gz + .deb / macOS tar.gz（make package），Windows zip（make win64 && make package-win），产物在 build/packages/
+make package
 
 # 4. 或一键运行全部 5 组命令行物理层对照实验并生成 CSV + 图表
 python3 labs/run_all_labs.py

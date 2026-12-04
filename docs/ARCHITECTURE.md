@@ -125,6 +125,15 @@
 - 入口：CLI `em3d_cli edu modules|problems|run|slots|template|grade`；GUI 左栏“5. 课程模块 / 排障题 / 自动评分”（模块六段与自测作答、排障题“测量症状（故障 vs 参考）”对比表与根因提交、一键评分写 `edu_grade.json`）。
 - 未做：L2/L3 的 Python 回调插槽评分示例、按模块的学习进度持久化、题库随机化（同一场景换种子/参数出变体）。
 
+## 跨平台 GUI 与打包
+
+- GUI 一份代码三个平台：`src/gui_win32/studio_app.cpp` 的界面、状态和工作线程与平台无关，启动 / 每帧 / 退出拆成 `studio_init_imgui_fonts`、`studio_init_state`、`studio_frame_body`、`studio_shutdown_common`，工作线程完成消息统一走 `on_app_message`。Windows 入口仍是 Win32 + WGL；Linux / macOS 入口 `main_glfw.inc`（GLFW + OpenGL 3.3 core，macOS 前向兼容上下文、GLSL `#version 150`）。
+- `gui_port.h`：非 Windows 平台上实现 GUI 用到的那一小组 Win32 接口——`CreateThread`/`WaitForSingleObject`/`CloseHandle`（pthread）、`PostMessageW`（互斥队列，主循环每帧取出）、`GetOpenFileNameA`/`GetSaveFileNameA`（zenity / osascript，缺失时按取消处理）、`GetFileAttributesA`、`CreateDirectoryA`、`Sleep`。GL 函数取址在非 Windows 平台由 `gl_set_loader(glfwGetProcAddress)` 提供。字体按 Windows → macOS（PingFang/STHeiti）→ Linux（Noto CJK/文泉驿/Droid）顺序找。
+- 验证：`make gui-smoke` 在 Xvfb + Mesa 下渲染 30 帧，读回帧缓冲写 PPM，非背景像素占比 > 2% 才算通过（本地 1680×980 约 40%）；macOS CI 只构建 GUI 并运行 `--version`（托管机器没有可用的 GL 显示）。
+- 打包：`tools/package.sh` 生成 `bin/`（CLI、GUI）、`lib/libem3d.so`、`include/em3d`、`share/em3d/{python,labs,docs}` 布局的 tar.gz，Linux 另出 `.deb`（依赖 libglfw3、libgl1），Windows 出 zip；`tools/em3d.py` 在安装包布局下自动找 `lib/libem3d.so`。CI 安装 .deb 后运行 `em3d_cli`。
+- 文档站：`mkdocs.yml`（`docs/` 为源，输出 `build/site`），课程页 `docs/COURSE.md` 由 `tools/gen_course_docs.py` 调用 `em3d_cli edu` 生成，CI 重新生成后 `git diff --exit-code`，再 `mkdocs build --strict`；`docs/QUICKSTART.md` 中标记的命令由 `tests/test_quickstart.sh` 原样执行并计时。
+- 未做：macOS 上的 GPU compute 加速（GL 4.3 不可用）、macOS .app/.dmg 与 Windows 安装程序（目前是压缩包）、代码签名、文档站自动发布（只上传构建产物）。
+
 ## 线程与 GPU 约定
 
 - `rt3_run` 按输入规模划分 chunk，chunk 内与 chunk 间累加顺序固定，结果与线程数无关（`bench` 会校验）。线程数优先级：`rt3_set_threads`（仅测试/基准使用，不在 `rt3.h` 导出）> 环境变量 `EM3D_THREADS` > CPU 核数。

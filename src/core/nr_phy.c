@@ -495,7 +495,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             nr_fft128_radix2(fft_re, fft_im, 1);
             double inv_norm = 1.0 / sqrt((double)(nuse > 1 ? nuse : 1));
             double pa_re[128] = {0}, pa_im[128] = {0};
-            double pa_sat = (cfg->pa_ibo_db > 0.05) ? pow(10.0, cfg->pa_ibo_db / 20.0) : 0.0;
+            double pa_sat = (cfg->pa_ibo_db > 0.05) ? pow(10.0, (cfg->pa_ibo_db + (cfg->dpd_en ? 5.5 : 0.0)) / 20.0) : 0.0;
             for (int n = 0; n < nfft_vis; n++) {
                 double re = fft_re[n] * inv_norm;
                 double im = fft_im[n] * inv_norm;
@@ -1372,7 +1372,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     /* PA Rapp 非线性失真噪声 (低 IBO 时引入显著带内非线性底噪, CFR 可缓解) */
                     double pa_dist_var = 0.0;
                     if (cfg->pa_ibo_db > 0.05) {
-                        double eff_ibo = cfg->pa_ibo_db + (cfg->cfr_en ? 1.8 : 0.0);
+                        double eff_ibo = cfg->pa_ibo_db + (cfg->cfr_en ? 1.8 : 0.0) + (cfg->dpd_en ? 5.5 : 0.0);
                         pa_dist_var = 0.35 * pow(10.0, -eff_ibo / 5.0);
                     }
 
@@ -1735,7 +1735,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                         + pow(h_est_all[idx0].im - (double)hTrueQ[idx0], 2.0);
             int rb = sc / 12;
             double rb_n = (rb < nrb_v) ? pow(10.0, (double)out->ne_rb_var[rb] / 10.0) : n0_lin;
-            double pa_regrow = (cfg->pa_ibo_db > 0.05) ? (0.18 * pow(10.0, -(cfg->pa_ibo_db + (cfg->cfr_en ? 1.8 : 0.0)) / 5.0)) : 0.0;
+            double pa_regrow = (cfg->pa_ibo_db > 0.05) ? (0.18 * pow(10.0, -(cfg->pa_ibo_db + (cfg->cfr_en ? 1.8 : 0.0) + (cfg->dpd_en ? 5.5 : 0.0)) / 5.0)) : 0.0;
             double iq_img = 0.0;
             if (fabs(cfg->iq_gain_imb_db) > 1e-4 || fabs(cfg->iq_phase_imb_deg) > 1e-4) {
                 int msc = (nvis - 1) - sc;
@@ -1769,7 +1769,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             double psd_acc[256] = {0};
             const int n_welch = 4;
             Em3dRng sp_rng = { (seed ? seed : 0x517CC1B7ULL) ^ 0xA5A5F0F0ULL };
-            double pa_sat_s = (cfg->pa_ibo_db > 0.05) ? pow(10.0, cfg->pa_ibo_db / 20.0) : 0.0;
+            double pa_sat_s = (cfg->pa_ibo_db > 0.05) ? pow(10.0, (cfg->pa_ibo_db + (cfg->dpd_en ? 5.5 : 0.0)) / 20.0) : 0.0;
             double iq_g_s = (fabs(cfg->iq_gain_imb_db) > 1e-4) ? pow(10.0, cfg->iq_gain_imb_db / 20.0) : 1.0;
             double iq_p_s = cfg->iq_phase_imb_deg * PI3 / 180.0;
             int has_iq_s  = (fabs(cfg->iq_gain_imb_db) > 1e-4 || fabs(cfg->iq_phase_imb_deg) > 1e-4);

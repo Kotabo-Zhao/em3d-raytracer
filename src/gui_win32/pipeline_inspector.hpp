@@ -29,7 +29,7 @@ static void pi_draw_pulse(ImDrawList *dl, ImVec2 a, ImVec2 b, float u, ImU32 col
 static float g_psd_peak_hold[256] = {0};
 static bool  g_psd_peak_init = false;
 
-static void draw_rx_spectrum_widget(float h_px = 0.0f) {
+static void draw_rx_spectrum_widget(float h_px) {
     ImGui::BeginChild("##RxSpectrumBox", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     bool is_lte = (g_nr.rat_mode == 1 || g_nrcfg.rat_mode == 1);
     float scs_khz = is_lte ? 15.0f : (float)g_nrcfg.scs_khz;

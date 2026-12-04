@@ -10,7 +10,6 @@
 #include <string.h>
 #include <algorithm>
 
-static int   g_active_workspace = 0;    /* 0=3D工作台, 1=10关教学精讲, 2=实验室与扫频, 3=单子载波审计 */
 static bool  g_show_flow_strip  = true; /* 在教学区顶部显示紧凑型正交数据流向图 */
 static int   g_quest_idx       = 0;     /* 0..9 对应全链路第 1~10 关 */
 static int   g_deriv_step[10]  = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
@@ -651,63 +650,9 @@ static const char *g_eng_simplify_lte[10] = {
 };
 
 
-static int g_edu_submode = 0; /* 0 = 10关交互推导(含步进动画), 1 = 14模块课程/排障/自动评分 */
-
-static void draw_beginner_classroom_view() {
-    {
-        ImGui::PushStyleColor(ImGuiCol_Button, g_edu_submode == 0 ? ImVec4(0.08f, 0.56f, 0.78f, 1.0f) : ImVec4(0.16f, 0.22f, 0.34f, 1.0f));
-        if (ImGui::SmallButton("A. 10关交互精讲 + 本关步进动画##ed0")) g_edu_submode = 0;
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Button, g_edu_submode == 1 ? ImVec4(0.08f, 0.56f, 0.78f, 1.0f) : ImVec4(0.16f, 0.22f, 0.34f, 1.0f));
-        if (ImGui::SmallButton("B. 14模块体系课程 / 排障实战 / 自动评分##ed1")) g_edu_submode = 1;
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        ImGui::TextDisabled("（已融合 10 关推导 + 14 模块课程 + 27 个引擎/源码步进动画）");
-    }
-    if (g_edu_submode == 1) {
-        ImGui::BeginChild("##EduCourseFull", ImVec2(-1, -1), true);
-        draw_edu_course_lab();
-        ImGui::EndChild();
-        return;
-    }
+static void draw_quest_body_embedded(int q) {
+    g_quest_idx = std::max(0, std::min(9, q));
     float avail_w = ImGui::GetContentRegionAvail().x;
-
-    /* 1. 顶部 10 关两行导航栏 */
-    {
-        float qbar_h = ImGui::GetFrameHeightWithSpacing() * 2.0f + ImGui::GetStyle().WindowPadding.y * 2.0f + S(6.0f);
-        ImGui::BeginChild("##QuestBar10", ImVec2(-1, qbar_h), true, ImGuiWindowFlags_NoScrollbar);
-        bool is_lte_cls = (g_nrcfg.rat_mode == 1);
-        static const char *qnames_nr[10] = {
-            "1.发射与OFDM/ADC", "2.多径与双极化信道", "3.两级CFO/STO同步", "4.RAWCE与CDM2/4解扩", "5.2D Wiener信道估计",
-            "6.Fused NE与Cholesky", "7.MIMO检测全过程", "8.折叠LLR与LDPC", "9.HARQ与PDCCH Polar", "10.闭环CSI/SVD/PMI"
-        };
-        static const char *qnames_lte[10] = {
-            "1.LTE帧与Turbo分段", "2.3D多径与LTE信道", "3.ZC-PSS/SSS与CP同步", "4.LTE CRS菱形打孔", "5.CRS 4符号2D插值",
-            "6.CRS-IC与IRC白化", "7.TM2/TM3/TM4 MIMO", "8.Turbo双BCJR与QPP", "9.PDCCH TBCC维特比", "10.LTE码本PMI与CQI"
-        };
-        const char **qnames = is_lte_cls ? qnames_lte : qnames_nr;
-        float gap = S(20.0f);
-        float bw = (avail_w - S(26.0f) - 4.0f * gap) / 5.0f;
-        ImDrawList *qdl = ImGui::GetWindowDrawList();
-        for (int i = 0; i < 10; i++) {
-            bool sel = (g_quest_idx == i);
-            ImVec4 col = sel ? ImVec4(0.08f, 0.56f, 0.78f, 1.0f)
-                             : (i == 6 ? ImVec4(0.32f, 0.22f, 0.52f, 1.0f) : ImVec4(0.15f, 0.22f, 0.34f, 1.0f));
-            ImGui::PushStyleColor(ImGuiCol_Button, col);
-            if (ImGui::Button(qnames[i], ImVec2(bw, ImGui::GetFrameHeight()))) g_quest_idx = i;
-            ImGui::PopStyleColor();
-            if (i % 5 != 4) {
-                ImVec2 rmax = ImGui::GetItemRectMax(), rmin = ImGui::GetItemRectMin();
-                float ym = 0.5f * (rmin.y + rmax.y);
-                qdl->AddLine(ImVec2(rmax.x + S(2), ym), ImVec2(rmax.x + gap - S(4), ym), IM_COL32(72, 200, 240, 220), 2.0f);
-                qdl->AddTriangleFilled(ImVec2(rmax.x + gap - S(2), ym), ImVec2(rmax.x + gap - S(8), ym - S(4)), ImVec2(rmax.x + gap - S(8), ym + S(4)), IM_COL32(72, 200, 240, 235));
-                ImGui::SameLine(0.0f, gap);
-            }
-        }
-        ImGui::EndChild();
-    }
-
     float bit_bar_h = ImGui::GetTextLineHeightWithSpacing() * 3.1f + ImGui::GetStyle().WindowPadding.y * 2.0f + S(12.0f);
     float body_h = std::max(S(260.0f), ImGui::GetContentRegionAvail().y - bit_bar_h - ImGui::GetStyle().ItemSpacing.y);
     float left_w = clampf(avail_w * 0.45f, S(300.0f), avail_w - S(340.0f));
@@ -1009,7 +954,7 @@ static void draw_beginner_classroom_view() {
                     "d_u(n) = e^{-j\\frac{\\pi u n(n+1)}{63}}\\; (n\\le 30),\\quad e^{-j\\frac{\\pi u (n+1)(n+2)}{63}}\\; (31\\le n\\le 61)",
                     lb1, "ZC 序列具备 CAZAC 恒包络零自相关特性；但大频偏下会产生定时-频偏耦合伪峰，因此 5G NR 改用 127 点 m-序列。");
                 if (st >= 2) draw_deriv_step_card(2, "双 31 点 m-序列辅同步信号 SSS 与 504 PCI (TS 36.211 §6.11.2.1)",
-                    "LTE SSS 紧挨 PSS 位于 l=5，由 s̃(i)、c̃(i)、z̃(i) 三条 31 阶 m-序列交织加扰构成，唯一编码 N_ID^(1) ∈ [0, 167] 并区分 SF0 与 SF5 半帧边界。",
+                    "LTE SSS 紧挨 PSS 位于 l=5，由 s_tilde(i)、c_tilde(i)、z_tilde(i) 三条 31 阶 m-序列交织加扰构成，唯一编码 N_ID^(1) ∈ [0, 167] 并区分 SF0 与 SF5 半帧边界。",
                     "d(2n)=s_0^{(m_0)}(n)c_0(n),\\quad d(2n+1)=s_1^{(m_1)}(n)c_1(n)z_1^{(m_0)}(n),\\quad N_{ID}^{cell}=3N_{ID}^{(1)}+N_{ID}^{(2)}",
                     lb2, "FDD 下 SSS(l=5) 与 PSS(l=6) 相邻，接收机可直接复用 PSS 信道估计对 SSS 做相干解调！");
                 if (st >= 3) draw_deriv_step_card(3, "van de Beek Normal CP 盲粗同步 (4.69 μs 保护间隔)",
@@ -1655,7 +1600,7 @@ static void draw_beginner_classroom_view() {
                            (g_nrcfg.rat_mode == 1) ? "4G LTE Turbo" : "5G NR LDPC",
                            g_nrcfg.n_rx, g_nrcfg.n_layers, sp.sc, sp.rb);
         ImGui::SameLine();
-        if (ImGui::SmallButton("进入 ⑤ 数字IC · 单子载波矩阵审计 →")) g_active_workspace = 4;
+        if (ImGui::SmallButton("进入 ④ 数字IC · 单子载波矩阵审计 →")) { g_ic_rtl_tab_req = 0; g_active_workspace = 3; }
         if (sp.valid) {
             char b0[64], b1[64], b2[64], b3[64], b4[64], b5[64], b6[64];
             snprintf(b0, sizeof(b0), "1.编码比特\nb0=%d (扰%d)", sp.tx_coded_bits[0], sp.scram_bits[0]);

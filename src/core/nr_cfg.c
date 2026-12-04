@@ -77,6 +77,7 @@ static const NrCfgField k_fields[] = {
     FI(lte_crs_ic_en, 0, 1, "1 = LTE CRS-IC"),
     FD(pa_ibo_db, 0, 40, "PA 输入回退 dB (0 = 理想)"),
     FI(cfr_en, 0, 1, "1 = CFR 削峰"),
+    FI(dpd_en, 0, 1, "1 = DPD 数字预失真线性化功放"),
     FD(phase_noise_dbc, -200, 0, "相噪 dBc/Hz (0 = 无)"),
     FD(iq_gain_imb_db, -10, 10, "I/Q 幅度失配 dB"),
     FD(iq_phase_imb_deg, -45, 45, "I/Q 相位失配 deg"),

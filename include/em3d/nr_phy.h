@@ -86,6 +86,7 @@ typedef struct {
     /* 真实射频前端模拟损伤 (RF Front-End Impairments) */
     double pa_ibo_db;        /* 0 = 理想线性功放; >0 = Rapp PA 输入回退 IBO (dB, 如 3..12) */
     int    cfr_en;           /* 1 = 启用 CFR 削峰降低 PAPR 后再过 PA */
+    int    dpd_en;           /* 1 = 启用 DPD 数字预失真线性化功放 (与 RF DFE 闭环联动) */
     double phase_noise_dbc;  /* 0 = 无相噪; 负值如 -90 dBc/Hz @ 100 kHz 偏移 */
     double iq_gain_imb_db;   /* I/Q 幅度失配 (dB, 0=理想) */
     double iq_phase_imb_deg; /* I/Q 相位失配 (deg, 0=理想) */

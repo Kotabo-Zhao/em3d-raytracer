@@ -133,5 +133,21 @@ check "fx-loss: default fixed-point profile loses <= 0.2 dB at BLER 0.1" \
 check "fx-loss: 4-bit LLR + 6-bit ADC profile shows a visible loss (> 0.5 dB)" \
     awk '/^# summary/{ split($0, a, "loss_db="); if (a[2] + 0 > 0.5) ok = 1 } END{ exit !ok }' fl4.csv
 
+# P6: 系统级
+"$CLI" sls --rings 1 --ue 4 --tti 120 --save-config sls.json --out s1.csv >/dev/null 2>&1
+"$CLI" sls --config sls.json --out s2.csv >/dev/null 2>&1
+check "sls: config reproduces output; rr/pf/maxci rows; PF beats RR on mean and 5% edge" \
+    sh -c "cmp -s s1.csv s2.csv && awk -F, '\$1==\"rr\"{r=\$2; re=\$4} \$1==\"pf\"{p=\$2; pe=\$4} \$1==\"maxci\"{m=\$2} END{exit !(p>r && pe>re && m>p)}' s1.csv"
+"$CLI" sls --geo --per-ue --out su.csv >/dev/null 2>&1
+check "sls: --geo --per-ue writes 570 UE rows (19 sites x 3 x 10) with cells 0..56" \
+    awk -F, 'NR>2{ n++; if ($5 < 0 || $5 > 56) bad = 1 } END{ exit !(n == 570 && !bad) }' su.csv
+"$CLI" sls --geo --tilt-sweep 0:4:20 --obj geo --out st.csv >/dev/null 2>&1
+check "sls: tilt sweep picks an interior optimum (network-planning loop)" \
+    awk '/^# summary/{ split($0, a, "best_tilt_deg="); v = a[2] + 0; if (v > 0 && v < 20) ok = 1 } END{ exit !ok }' st.csv
+"$CLI" sls --rings 3 --out - >/dev/null 2>&1; rc=$?
+check "sls: 3 rings rejected with exit 2" test $rc -eq 2
+"$CLI" sls --sched bogus --out - >/dev/null 2>&1; rc=$?
+check "sls: unknown scheduler rejected with exit 2" test $rc -eq 2
+
 echo "[test_cli_repro] $pass passed, $fail failed"
 test "$fail" -eq 0

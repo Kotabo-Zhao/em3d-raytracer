@@ -24,7 +24,6 @@ typedef struct {
 
 void chan_stats(const PathList *pl, ChanStats *out);
 int  chan_cir_bins(const PathList *pl, float bin_ns, float *tau, float *pdb, int maxbin);
-int  chan_pas_bins(const PathList *pl, float *ang, float *pdb, int maxbin);
 
 /* 统一宽带频域响应 H(f_k) 生成器 (供 phy_legacy 与 nr_phy 共用):
  *  - remove_tau0 != 0 时减去首径到达时延 tau0 (模拟基带定时同步, 消除线性相位卷绕)

@@ -35,9 +35,6 @@ float model_itu_p1411(const ModelCtx *c, float d_m, int los);
 float model_free_space(const ModelCtx *c, float d_m);
 float model_eval(ModelId id, const ModelCtx *c, float d_m, int flag);
 float model_3gpp_dbp(const ModelCtx *c);
-const char *const *model_names(void);
-const char *const *model_domains(void);
-int model_count(void);
 
 #ifdef __cplusplus
 }

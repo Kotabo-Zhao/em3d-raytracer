@@ -99,28 +99,6 @@ int chan_cir_bins(const PathList *pl, float bin_ns, float *tau, float *pdb, int 
     return nb;
 }
 
-int chan_pas_bins(const PathList *pl, float *ang, float *pdb, int maxbin) {
-    if (!pl || pl->n <= 0 || !ang || !pdb || maxbin <= 0) return 0;
-    int nb = maxbin > 72 ? 72 : maxbin;
-    double step = 360.0 / (double)nb;
-    for (int i = 0; i < nb; i++) {
-        ang[i] = (float)((i + 0.5) * step);
-        pdb[i] = 0.0f;
-    }
-    for (int i = 0; i < pl->n; i++) {
-        double deg = (double)pl->p[i].aoa_az * 180.0 / PI3;
-        while (deg < 0.0) deg += 360.0;
-        while (deg >= 360.0) deg -= 360.0;
-        int b = (int)floor(deg / step);
-        if (b >= nb) b = nb - 1;
-        pdb[b] += (float)pow(10.0, pl->p[i].amp_db / 10.0);
-    }
-    for (int i = 0; i < nb; i++) {
-        pdb[i] = (pdb[i] > 1e-30f) ? (float)(pl->tx_dbm + 10.0 * log10((double)pdb[i])) : -200.0f;
-    }
-    return nb;
-}
-
 void chan_cfr(const PathList *pl, int n_sc, double scs_hz,
               int remove_tau0, int normalize_power,
               float *hI, float *hQ) {

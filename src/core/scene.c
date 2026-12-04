@@ -1004,16 +1004,6 @@ int scene_occluded(const Scene *s, V3 o, V3 d, float tmax, int skip) {
     return 0;
 }
 
-int scene_inside(const Scene *s, V3 p) {
-    if (!s) return 0;
-    for (int i = 0; i < s->nbld; i++) {
-        const Bld3 *b = &s->bld[i];
-        if (p.x >= b->x0 && p.x <= b->x1 && p.y >= b->y0 && p.y <= b->y1 &&
-            p.z >= 0.0f && p.z < b->h) return 1;
-    }
-    return 0;
-}
-
 /* ---------- 生命周期 ---------- */
 void scene_init(Scene *s, float size) {
     memset(s, 0, sizeof(*s));

@@ -117,9 +117,6 @@ static int pick_threads(void) {
     return n;
 }
 
-/* 实际生效线程数, 供测试查询 (不在 rt3.h 中导出) */
-int rt3_get_threads(void) { return pick_threads(); }
-
 /* chunk 划分只依赖输入规模, 与线程数无关。每 chunk 内部按 k 递增顺序累加,
    chunk 之间按索引递增左折叠 => 任意线程数下浮点加法顺序完全一致。 */
 static int plan_chunks(int nr, int nrx, int *chunk) {

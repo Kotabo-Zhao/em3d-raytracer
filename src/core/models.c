@@ -8,28 +8,6 @@
 #define C_LIGHT  299792458.0   /* 精确光速, 与 rt3 (C0) 一致: 自由空间 / P.1411 */
 #define C_3GPP   3.0e8         /* TR 38.901 断点公式约定光速 */
 
-/* ---------------- UI 名称 / 适用域 ---------------- */
-static const char *const g_names[MODEL_COUNT] = {
-    "COST231-Hata",
-    "3GPP UMa",
-    "3GPP UMi",
-    "ITU-R P.1411",
-    "自由空间"
-};
-
-static const char *const g_domains[MODEL_COUNT] = {
-    "COST231-Hata: 1500-2000 MHz (超域钳制), 基站高 30-200 m, 终端高 1-10 m, "
-    "距离 1-20 km, 城市宏站/郊区; 大都市 +3 dB",
-    "3GPP TR 38.901 UMa: 0.5-100 GHz, 3D 距离 10 m-5 km, 城市宏站, LOS/NLOS",
-    "3GPP TR 38.901 UMi 街道峡谷: 0.5-100 GHz, 3D 距离 10 m-5 km, 城市微站, LOS/NLOS",
-    "ITU-R P.1411: 300 MHz-100 GHz, 距离 < 1 km, 短距离室外街道峡谷 LOS (双射线下界)",
-    "自由空间 (Friis): 全频段, 任意距离, 理想无反射/绕射"
-};
-
-const char *const *model_names(void)   { return g_names; }
-const char *const *model_domains(void) { return g_domains; }
-int model_count(void) { return MODEL_COUNT; }
-
 /* ---------------- 输入校验 ---------------- */
 static int pos_finite(float x) { return isfinite(x) && x > 0.0f; }
 

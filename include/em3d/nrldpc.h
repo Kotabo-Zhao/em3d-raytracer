@@ -59,18 +59,12 @@ void nrldpc_syndrome(NrLdpc *g, const unsigned char *x, unsigned char *synd);
  * out: 长度 nb*Zc 的硬判决输出, 可为 NULL。
  * max_iter: 迭代轮数 (分层调度下每轮遍历全部校验行)。
  * offset: 归一化偏移 (典型 0.5)。
- * 返回 1 表示本次输出满足全部校验方程。 */
-int nrldpc_decode(NrLdpc *g, const float *llr, int max_iter, float offset,
-                  unsigned char *out);
-
-/* 同上, 额外输出实际迭代轮数和每轮结束时的伴随式重量 (供收敛图)。
-   iters_out / synd_hist 可为 NULL; synd_cap 为 synd_hist 可写长度。 */
+ * 返回 1 表示本次输出满足全部校验方程。
+ * 额外输出实际迭代轮数和每轮结束时的伴随式重量 (供收敛图);
+ * iters_out / synd_hist 可为 NULL; synd_cap 为 synd_hist 可写长度。 */
 int nrldpc_decode_ex(NrLdpc *g, const float *llr, int max_iter, float offset,
                      unsigned char *out, int *iters_out,
                      int *synd_hist, int synd_cap);
-
-/* 该码字中第 j 个传输比特 (0..n-1) 对应的变量节点序号。 */
-int nrldpc_tx_index(const NrLdpc *g, int j);
 
 
 /* 定点化 (Bit-True IC 教学模式) 分层 OMS 译码:

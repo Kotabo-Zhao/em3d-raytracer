@@ -20,8 +20,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 glslang-tools
 
-      - name: Build Linux CLI & Run Unit Tests
+      - name: Build Linux CLI & Run Unit Tests (+ CLI reproducibility)
         run: make -j$(nproc) all test
+
+      - name: Python binding tests (ctypes, make test-py)
+        run: |
+          python3 -m pip install --quiet numpy
+          make -j$(nproc) test-py
 
       - name: Benchmark smoke run (fixed seed; checksums must be stable, timings informational only)
         run: make bench-quick

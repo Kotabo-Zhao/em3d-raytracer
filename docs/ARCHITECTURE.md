@@ -43,12 +43,21 @@
 | 目标 | 内容 |
 |---|---|
 | `make all` | `build/libem3d_core.a` + `build/em3d_cli` |
-| `make test` | 9 个测试程序（`tests/test_*.c`，共 141 个用例），任一失败即非零退出 |
+| `make test` | 10 个测试程序（`tests/test_*.c`，共 177 个用例）+ `tests/test_cli_repro.sh`（15 项 CLI 可复现性），任一失败即非零退出 |
+| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项，需 numpy） |
 | `make tsan` / `make asan` | 同一套测试在 ThreadSanitizer / ASan+UBSan 下运行（独立构建目录） |
 | `make bench` / `make bench-quick` | `bench/em3d_bench.c` 固定种子基准；校验和不一致时退出码 2 |
 | `make glsl-check` | `tools/extract_gpu_shader.py` 抽取 compute shader，`glslangValidator` 离线编译 |
 | `make win64` | MinGW-w64 交叉编译 `build/em3d_studio.exe` |
 | CMake | `em3d_core` / `em3d_cli` / 测试 / `em3d_bench`，`ctest` 运行全部测试 |
+
+## 配置、元数据与探针
+
+- **字段表**：`src/core/nr_cfg.c` 为 `NrCfg` 每个字段登记类型、范围、枚举名与说明；JSON 配置（CLI `--config` 的 `"nr"` 对象、GUI 保存的实验 JSON）、`--set key=value`、Python 绑定、配置哈希都从这张表派生。`test_run_meta` 按 C 对齐规则推算偏移，保证表覆盖结构体全部字段（给 `NrCfg` 加字段忘了登记会直接测试失败）。
+- **配置文件**：`{"em3d_config": 1, "command": "...", "run": {...}, "nr": {...}}`。未知字段、越界、类型错误一律报错（带 行:列），不静默忽略。`--save-config` 写出的规范化配置再 `--config` 回来是不动点。
+- **元数据**：每份 CSV 首行 `# em3d git=... command=... cfg_hash=... seed=... config={...}`；`cfg_hash` 是 command + run（不含输出路径）+ nr 规范化文本的 FNV-1a 64。`em3d_git_hash()` 由构建系统注入 `git describe --always --dirty`。
+- **确定性**：`nr_run_avg` 每个 TB 的种子 = `seed + i·φ`，统计量按 TB 序号归约，与线程数无关。`nr_run_until` 是停止规则版本（至少 n 个 TB，之后错误数 ≥ min_err 或 TB 数 ≥ max_tb 即停），TB 序列与 `nr_run_avg` 相同。每个 BLER 点给出 95% Wilson 区间（`nr_wilson_ci`）。
+- **探针**：`nr_run_probe` 在首传的各级输出处回调 `NrProbeSink`（`ce.h_true`/`ce.h_est`/`eq.x_tx`/`eq.s_hat`/`llr.raw`/`llr.descr`/`llr.tx_bits`），sink 为空时零开销、开探针不改变结果；`nr_run_dump_npy` 写 `.npy` + `meta.json`。CLI `nr-sweep --dump`、GUI 子载波追踪工作区的“探针导出与回放”、Python `em3d.probe()` 共用这条路径。
 
 ## 线程与 GPU 约定
 

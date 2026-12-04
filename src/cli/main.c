@@ -17,6 +17,7 @@
 #include "em3d/json.h"
 #include "em3d/nr_grid.h"
 #include "em3d/chan38901.h"
+#include "em3d/nr_rx.h"
 #include "em3d/npy.h"
 #include "em3d/platform.h"
 #include <stdint.h>
@@ -49,6 +50,9 @@ static void usage(void) {
         "  em3d_cli pdcch-demo\n"
         "  em3d_cli chan-model [--chan tdl-a..e|cdl-a..e] [--ds 300] [--fd 100]   TR 38.901 抽头/簇/射线表 + 时变衰落自相关 vs J0\n"
         "  em3d_cli pathloss [--scen uma|umi|rma|inh_mixed|inh_open] [--freq 3.5]  TR 38.901 路损/LOS 概率/阴影/O2I 随距离\n"
+        "  em3d_cli sync-sweep [--chan awgn|tdl-a..e] [--snr -12:3:9] [--trials 100] [--cfo-max 5000]  冷启动小区搜索捕获率-SNR\n"
+        "  em3d_cli ce-stats [--chan ...] [--snr 0:5:20] [--ntb 20]    LS/DFT/LMMSE 信道估计 NMSE 均值/标准差/分位数\n"
+        "  em3d_cli olla [--chan ...] [--target 0.1] [--step 0.5] [--bias 3] [--ntb 300]  外环链路自适应逐 TB 轨迹\n"
         "  em3d_cli nr-grid [--l0 2|3] [--add-pos 0..3] [--dmrs-type 1|2] [--slot N] [--dump DIR]\n"
         "                    时隙 PDSCH 资源网格 (DM-RS/PT-RS/数据 RE 统计, 每符号 CP); 使用 NrCfg 的 n_prb/scs_khz/n_sym/n_id/ptrs_en;\n"
         "                    --dump 写 DIR/grid_type.npy (u8 [14,12·n_prb]) 与 DIR/tx_slot.npy (c64 时域样点)\n"
@@ -81,6 +85,8 @@ typedef struct {
     int      grid_l0, grid_add_pos, grid_dmrs_type, grid_slot;   /* nr-grid: DM-RS 映射类型 A 参数与时隙号 */
     double   ds_ns;           /* TR 38.901 TDL/CDL 时延扩展 (--chan tdl-x / cdl-x) */
     double   fd_hz;           /* chan-model: 最大多普勒频移 */
+    double   cfo_max_hz;      /* sync-sweep: 随机 CFO 范围 ±cfo_max_hz */
+    double   olla_target, olla_step_db, olla_bias_db;   /* olla: 目标 BLER, 步长, SINR 估计偏置 */
     char     out[512];
     char     dump[512];
 } RunCfg;
@@ -93,7 +99,8 @@ typedef struct { const char *name; char kind; size_t off; size_t cap; int hashed
 static const RunField k_run_fields[] = {
     RS(chan, 1), RD_(freq_ghz), R3(rx), RI_(chan_seed), RI_(scene_seed),
     R3(snr), RI_(ntb), RI_(min_err), RI_(max_tb),
-    RI_(grid_l0), RI_(grid_add_pos), RI_(grid_dmrs_type), RI_(grid_slot), RD_(ds_ns), RD_(fd_hz), RS(out, 0), RS(dump, 0),
+    RI_(grid_l0), RI_(grid_add_pos), RI_(grid_dmrs_type), RI_(grid_slot), RD_(ds_ns), RD_(fd_hz), RD_(cfo_max_hz),
+    RD_(olla_target), RD_(olla_step_db), RD_(olla_bias_db), RS(out, 0), RS(dump, 0),
 };
 #define N_RUN_FIELDS ((int)(sizeof(k_run_fields) / sizeof(k_run_fields[0])))
 
@@ -109,7 +116,11 @@ static void run_defaults(const char *cmd) {
     g_run.chan_seed = 42;
     g_run.scene_seed = 1001;
     g_run.snr[0] = 0.0; g_run.snr[1] = 2.0; g_run.snr[2] = 14.0;
-    g_run.ds_ns = 300.0; g_run.fd_hz = 100.0;
+    g_run.ds_ns = 300.0; g_run.fd_hz = 100.0; g_run.cfo_max_hz = 5000.0;
+    g_run.olla_target = 0.1; g_run.olla_step_db = 0.5; g_run.olla_bias_db = 3.0;
+    if (!strcmp(cmd, "sync-sweep")) { g_run.snr[0] = -12.0; g_run.snr[1] = 3.0; g_run.snr[2] = 9.0; g_run.ntb = 100; }
+    if (!strcmp(cmd, "ce-stats")) { g_run.snr[0] = 0.0; g_run.snr[1] = 5.0; g_run.snr[2] = 20.0; g_run.ntb = 20; }
+    if (!strcmp(cmd, "olla")) { g_run.ntb = 300; }
     if (!strcmp(cmd, "pathloss")) snprintf(g_run.chan, sizeof(g_run.chan), "uma");
     if (!strcmp(cmd, "chan-model")) snprintf(g_run.chan, sizeof(g_run.chan), "tdl-c");
     g_run.grid_l0 = 2; g_run.grid_add_pos = 1; g_run.grid_dmrs_type = 1; g_run.grid_slot = 0;
@@ -753,6 +764,122 @@ static int cmd_pathloss(int argc, char **argv) {
     return 0;
 }
 
+/* 冷启动小区搜索: 捕获率 (含 Wilson 区间) 随 SNR */
+static int chan_model_index(const char *c) {   /* awgn -> -1, tdl-a..e -> 0..4, 其他 -> -2 */
+    if (!strcmp(c, "awgn")) return -1;
+    if (c38_known_model(c) && c[0] == 't') return c[4] - 'a';
+    return -2;
+}
+static int cmd_sync_sweep(int argc, char **argv) {
+    if (common_pre(argc, argv, "sync-sweep")) return 2;
+    snprintf(g_run.chan, sizeof(g_run.chan), "tdl-c");
+    for (int i = 2; i < argc; i++) {
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (c) continue;
+        if (!strcmp(argv[i], "--chan") && i + 1 < argc) snprintf(g_run.chan, sizeof(g_run.chan), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--ds") && i + 1 < argc) g_run.ds_ns = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--cfo-max") && i + 1 < argc) g_run.cfo_max_hz = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--trials") && i + 1 < argc) g_run.ntb = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--snr") && i + 1 < argc) {
+            if (sscanf(argv[++i], "%lf:%lf:%lf", &g_run.snr[0], &g_run.snr[1], &g_run.snr[2]) != 3) return 2;
+        }
+        else return bad_option(argv[i]);
+    }
+    int m = chan_model_index(g_run.chan);
+    if (m < -1) { fprintf(stderr, "em3d_cli: sync-sweep --chan awgn|tdl-a..tdl-e\n"); return 2; }
+    if (g_run.snr[1] <= 0 || g_run.ntb <= 0) { fprintf(stderr, "em3d_cli: need snr step > 0 and trials > 0\n"); return 2; }
+    if (common_post(argc, argv)) return 2;
+    NrSsbFmt f; nr_ssb_fmt_default(&f, 256, 15e3);
+    FILE *fp = open_out();
+    if (!fp) return 1;
+    fprintf(fp, "snr_db,trials,captured,capture_rate,ci_lo,ci_hi,timing_rms_samp,cfo_rms_hz\n");
+    for (double s = g_run.snr[0]; s <= g_run.snr[2] + 1e-9; s += g_run.snr[1]) {
+        NrCaptureStat st;
+        nr_capture_rate(&f, m, g_run.ds_ns, g_run.cfo_max_hz, s, g_run.ntb, g_nr.seed, &st);
+        fprintf(fp, "%.2f,%d,%d,%.4f,%.4f,%.4f,%.3f,%.1f\n", s, st.trials, st.captured, (double)st.captured / st.trials,
+                st.ci_lo, st.ci_hi, st.timing_rms, st.cfo_rms_hz);
+    }
+    close_out(fp);
+    return 0;
+}
+
+/* 信道估计 NMSE 统计 (逐 TB) */
+static int cmd_ce_stats(int argc, char **argv) {
+    if (common_pre(argc, argv, "ce-stats")) return 2;
+    for (int i = 2; i < argc; i++) {
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (c) continue;
+        if (!strcmp(argv[i], "--chan") && i + 1 < argc) snprintf(g_run.chan, sizeof(g_run.chan), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--ds") && i + 1 < argc) g_run.ds_ns = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--snr") && i + 1 < argc) {
+            if (sscanf(argv[++i], "%lf:%lf:%lf", &g_run.snr[0], &g_run.snr[1], &g_run.snr[2]) != 3) return 2;
+        }
+        else return bad_option(argv[i]);
+    }
+    if (!known_chan(g_run.chan)) { fprintf(stderr, "em3d_cli: unknown channel '%s'\n", g_run.chan); return 2; }
+    if (g_run.snr[1] <= 0 || g_run.ntb <= 0) { fprintf(stderr, "em3d_cli: need snr step > 0 and ntb > 0\n"); return 2; }
+    if (common_post(argc, argv)) return 2;
+    PathList pl;
+    build_channel(g_run.chan, g_run.freq_ghz, run_rx(), &pl);
+    FILE *fp = open_out();
+    if (!fp) return 1;
+    fprintf(fp, "snr_db,ce,n,mean_db,std_db,p10_db,p50_db,p90_db\n");
+    static const char *const cn[4] = { "ideal", "ls", "dft", "lmmse" };
+    static const int cm[3] = { NR_CE_LS_LINEAR, NR_CE_DFT, NR_CE_LMMSE };
+    for (double s = g_run.snr[0]; s <= g_run.snr[2] + 1e-9; s += g_run.snr[1])
+        for (int k = 0; k < 3; k++) {
+            NrCfg c = g_nr; c.snr_db = s; c.ce_mode = cm[k];
+            NrCeStat st;
+            if (nr_ce_stats(&c, &pl, g_run.ntb, &st)) { close_out(fp); return 1; }
+            fprintf(fp, "%.2f,%s,%d,%.3f,%.3f,%.3f,%.3f,%.3f\n", s, cn[cm[k] & 3], st.n, st.mean_db, st.std_db, st.p10_db, st.p50_db, st.p90_db);
+        }
+    close_out(fp);
+    return 0;
+}
+
+/* OLLA: 真实链路逐 TB 外环 */
+static int cmd_olla(int argc, char **argv) {
+    if (common_pre(argc, argv, "olla")) return 2;
+    for (int i = 2; i < argc; i++) {
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (c) continue;
+        if (!strcmp(argv[i], "--chan") && i + 1 < argc) snprintf(g_run.chan, sizeof(g_run.chan), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--ds") && i + 1 < argc) g_run.ds_ns = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--target") && i + 1 < argc) g_run.olla_target = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--step") && i + 1 < argc) g_run.olla_step_db = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--bias") && i + 1 < argc) g_run.olla_bias_db = atof(argv[++i]);
+        else return bad_option(argv[i]);
+    }
+    if (!known_chan(g_run.chan)) { fprintf(stderr, "em3d_cli: unknown channel '%s'\n", g_run.chan); return 2; }
+    if (!(g_run.olla_target > 0 && g_run.olla_target < 1) || !(g_run.olla_step_db > 0) || g_run.ntb <= 0) {
+        fprintf(stderr, "em3d_cli: need 0 < target < 1, step > 0, ntb > 0\n"); return 2;
+    }
+    if (common_post(argc, argv)) return 2;
+    PathList pl;
+    build_channel(g_run.chan, g_run.freq_ghz, run_rx(), &pl);
+    double *tr = (double *)malloc(sizeof(double) * 3 * (size_t)g_run.ntb);
+    if (!tr) return 1;
+    NrOlla o; nr_olla_init(&o, g_run.olla_target, g_run.olla_step_db);
+    NrOllaStat st;
+    if (nr_olla_run_link(&o, &g_nr, &pl, g_run.olla_bias_db, g_run.ntb, &st, tr)) { free(tr); return 1; }
+    FILE *fp = open_out();
+    if (!fp) { free(tr); return 1; }
+    fprintf(fp, "tb,mcs,offset_db,ack,running_bler\n");
+    int nack = 0;
+    for (int i = 0; i < g_run.ntb; i++) {
+        nack += tr[3 * i + 2] == 0;
+        fprintf(fp, "%d,%d,%.4f,%d,%.4f\n", i, (int)tr[3 * i], tr[3 * i + 1], (int)tr[3 * i + 2], (double)nack / (i + 1));
+    }
+    fprintf(fp, "# summary bler=%.4f bler_second_half=%.4f mean_mcs=%.3f final_offset_db=%.4f\n",
+            st.bler, st.bler_last_half, st.mean_mcs, st.final_offset_db);
+    close_out(fp);
+    free(tr);
+    return 0;
+}
+
 static int cmd_config_schema(void) {
     NrCfg d; nr_default_cfg(&d);
     char buf[8192];
@@ -774,6 +901,9 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "nr-grid"))       return cmd_nr_grid(argc, argv);
     if (!strcmp(argv[1], "chan-model"))    return cmd_chan_model(argc, argv);
     if (!strcmp(argv[1], "pathloss"))      return cmd_pathloss(argc, argv);
+    if (!strcmp(argv[1], "sync-sweep"))    return cmd_sync_sweep(argc, argv);
+    if (!strcmp(argv[1], "ce-stats"))      return cmd_ce_stats(argc, argv);
+    if (!strcmp(argv[1], "olla"))          return cmd_olla(argc, argv);
     if (!strcmp(argv[1], "config-schema")) return cmd_config_schema();
     if (!strcmp(argv[1], "--version") || !strcmp(argv[1], "version")) { printf("em3d %s\n", em3d_git_hash()); return 0; }
     usage();

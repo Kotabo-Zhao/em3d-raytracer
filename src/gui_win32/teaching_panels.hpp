@@ -9,6 +9,7 @@
 #include <vector>
 #include "em3d/npy.h"
 #include "em3d/nr_grid.h"
+#include "em3d/nr_rx.h"
 
 /* 教学全局状态 */
 static int           g_sel_path_idx    = -1;     /* #1: 3D射线 <-> CIR抽头双向高亮 */
@@ -528,6 +529,41 @@ static void draw_teaching_lab_workspace() {
                     ImPlot::EndPlot();
                 }
                 ImGui::Columns(1);
+                if (ImGui::CollapsingHeader("外环链路自适应 OLLA (逐 TB 真实链路)")) {
+                    static std::vector<float> s_ol_x, s_ol_off, s_ol_mcs, s_ol_bler;
+                    static float s_bias = 3.0f, s_tgt = 0.1f;
+                    ImGui::SetNextItemWidth(S(110.0f)); ImGui::SliderFloat("SINR 估计偏置##ol", &s_bias, -6.0f, 6.0f, "%+.1f dB"); ImGui::SameLine();
+                    ImGui::SetNextItemWidth(S(110.0f)); ImGui::SliderFloat("目标 BLER##ol", &s_tgt, 0.01f, 0.5f, "%.2f"); ImGui::SameLine();
+                    if (ImGui::Button("运行 120 TB##ol")) {
+                        PathList *pl = (PathList *)malloc(sizeof(PathList));
+                        if (pl) {
+                            if (g_has_probe && g_probe.n > 0) *pl = g_probe; else chan_make_preset(CHAN_PRESET_TDL_C_300NS, 3.5, 42, pl);
+                            std::vector<double> tr(3 * 120);
+                            NrOlla o; nr_olla_init(&o, s_tgt, 0.5);
+                            NrOllaStat st;
+                            if (nr_olla_run_link(&o, &g_nrcfg, pl, s_bias, 120, &st, tr.data()) == 0) {
+                                s_ol_x.clear(); s_ol_off.clear(); s_ol_mcs.clear(); s_ol_bler.clear();
+                                int nack = 0;
+                                for (int i = 0; i < 120; i++) {
+                                    nack += tr[3 * i + 2] == 0;
+                                    s_ol_x.push_back((float)i); s_ol_mcs.push_back((float)tr[3 * i]);
+                                    s_ol_off.push_back((float)tr[3 * i + 1]); s_ol_bler.push_back((float)nack / (i + 1));
+                                }
+                            }
+                            free(pl);
+                        }
+                    }
+                    help_tip("ACK: offset -= Δ·T/(1-T), NACK: offset += Δ (Δ = 0.5 dB); MCS = 满足 thr10[m] <= SINR_est - offset 的最大 m。长期 BLER 收敛到目标 T。同 em3d_cli olla");
+                    if (!s_ol_x.empty() && ImPlot::BeginPlot("OLLA 轨迹", ImVec2(-1, S(170.0f)))) {
+                        ImPlot::SetupAxes("TB", "MCS / offset (dB)");
+                        ImPlot::SetupAxis(ImAxis_Y2, "累计 BLER", ImPlotAxisFlags_AuxDefault);
+                        ImPlot::PlotStairs("MCS", s_ol_x.data(), s_ol_mcs.data(), (int)s_ol_x.size());
+                        ImPlot::PlotLine("offset", s_ol_x.data(), s_ol_off.data(), (int)s_ol_x.size());
+                        ImPlot::SetAxes(ImAxis_X1, ImAxis_Y2);
+                        ImPlot::PlotLine("累计 BLER", s_ol_x.data(), s_ol_bler.data(), (int)s_ol_x.size());
+                        ImPlot::EndPlot();
+                    }
+                }
                 ImGui::EndTabItem();
             }
 
@@ -711,6 +747,33 @@ static void draw_teaching_lab_workspace() {
                         }
                         ImGui::EndTable();
                     }
+                }
+                if (ImGui::CollapsingHeader("冷启动小区搜索 (PSS/SSS) 捕获率-SNR")) {
+                    static float s_cap_x[10], s_cap_y[10], s_cap_lo[10], s_cap_hi[10], s_cfo_rms[10];
+                    static int s_cap_n = 0, s_cap_ch = 3;
+                    const char *chs[] = { "AWGN", "TDL-A", "TDL-B", "TDL-C", "TDL-D", "TDL-E" };
+                    ImGui::SetNextItemWidth(S(110.0f)); ImGui::Combo("信道##cs", &s_cap_ch, chs, 6); ImGui::SameLine();
+                    if (ImGui::Button("运行 40 次/点 扫描##cs")) {
+                        NrSsbFmt f; nr_ssb_fmt_default(&f, 256, 15e3);
+                        s_cap_n = 0;
+                        for (double sn = -12.0; sn <= 9.0 + 1e-9; sn += 3.0) {
+                            NrCaptureStat st;
+                            nr_capture_rate(&f, s_cap_ch - 1, 300.0, 5000.0, sn, 40, g_nrcfg.seed, &st);
+                            s_cap_x[s_cap_n] = (float)sn; s_cap_y[s_cap_n] = (float)st.captured / st.trials;
+                            s_cap_lo[s_cap_n] = s_cap_y[s_cap_n] - (float)st.ci_lo; s_cap_hi[s_cap_n] = (float)st.ci_hi - s_cap_y[s_cap_n];
+                            s_cfo_rms[s_cap_n] = (float)st.cfo_rms_hz;
+                            s_cap_n++;
+                        }
+                    }
+                    help_tip("随机 cell ID (0..1007)、随机起点、±5 kHz CFO: PSS 分两段相关 (N_ID2 + 定时 + 粗 CFO) → 频域 SSS 相干检测 (N_ID1) → PSS/SSS 相位差细 CFO。判据: cell ID 正确且定时误差 ≤ CP。同 em3d_cli sync-sweep");
+                    if (s_cap_n > 0 && ImPlot::BeginPlot("捕获率 vs SNR (95% Wilson)", ImVec2(-1, S(170.0f)))) {
+                        ImPlot::SetupAxes("每 RE SNR (dB)", "捕获率");
+                        ImPlot::SetupAxisLimits(ImAxis_Y1, 0, 1.05, ImPlotCond_Always);
+                        ImPlot::PlotErrorBars("##capci", s_cap_x, s_cap_y, s_cap_lo, s_cap_hi, s_cap_n);
+                        ImPlot::PlotLine("捕获率", s_cap_x, s_cap_y, s_cap_n);
+                        ImPlot::EndPlot();
+                    }
+                    if (s_cap_n > 0) ImGui::TextDisabled("CFO 残差 RMS: %.0f Hz @ %.0f dB, %.0f Hz @ %.0f dB", s_cfo_rms[s_cap_n - 1], s_cap_x[s_cap_n - 1], s_cfo_rms[s_cap_n / 2], s_cap_x[s_cap_n / 2]);
                 }
                 ImGui::EndTabItem();
             }

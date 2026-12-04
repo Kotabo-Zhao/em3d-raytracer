@@ -85,5 +85,20 @@ check "nr-sweep: runs on TR 38.901 cdl-c (meta records ds_ns)" sh -c "grep -q '\
 "$CLI" nr-sweep --chan tdl-f --out - >/dev/null 2>&1; rc=$?
 check "nr-sweep: unknown 38.901 model rejected with exit 2" test $rc -eq 2
 
+# P3: 接收机全链路
+"$CLI" sync-sweep --chan tdl-c --snr -9:9:9 --trials 30 --save-config ss.json --out ss1.csv >/dev/null 2>&1
+"$CLI" sync-sweep --config ss.json --out ss2.csv >/dev/null 2>&1
+check "sync-sweep: config reproduces output byte-for-byte" cmp ss1.csv ss2.csv
+check "sync-sweep: capture rate rises with SNR, 9 dB -> 100%, CI brackets rate" \
+    awk -F, 'NR>2{ if ($4 < prev || $5 > $4 || $6 < $4) bad=1; prev=$4; last=$4; n++ } END{ exit !(n==3 && last==1 && !bad) }' ss1.csv
+"$CLI" ce-stats --snr 0:20:20 --ntb 4 --set n_prb=6 --out ce.csv >/dev/null 2>&1
+check "ce-stats: 3 estimators x 2 SNR, LMMSE < LS NMSE at every SNR" \
+    awk -F, 'NR>2{ m[$1","$2]=$4; n++ } END{ exit !(n==6 && m["0.00,lmmse"] < m["0.00,ls"] && m["20.00,lmmse"] < m["20.00,ls"]) }' ce.csv
+"$CLI" olla --ntb 60 --set n_prb=6 --set snr_db=14 --bias 3 --out ol.csv >/dev/null 2>&1
+check "olla: offset turns positive under a +3 dB optimistic SINR estimate" \
+    awk -F, '/^# summary/{ split($0, a, "final_offset_db="); if (a[2] + 0 > 0) ok=1 } END{ exit !ok }' ol.csv
+"$CLI" olla --target 1.5 --out - >/dev/null 2>&1; rc=$?
+check "olla: invalid target rejected with exit 2" test $rc -eq 2
+
 echo "[test_cli_repro] $pass passed, $fail failed"
 test "$fail" -eq 0

@@ -43,8 +43,8 @@
 | 目标 | 内容 |
 |---|---|
 | `make all` | `build/libem3d_core.a` + `build/em3d_cli` |
-| `make test` | 10 个测试程序（`tests/test_*.c`，共 177 个用例）+ `tests/test_cli_repro.sh`（15 项 CLI 可复现性），任一失败即非零退出 |
-| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项，需 numpy） |
+| `make test` | 11 个测试程序（`tests/test_*.c`，共 216 个用例）+ `tests/test_cli_repro.sh`（19 项 CLI 可复现性），任一失败即非零退出 |
+| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置），需 numpy |
 | `make tsan` / `make asan` | 同一套测试在 ThreadSanitizer / ASan+UBSan 下运行（独立构建目录） |
 | `make bench` / `make bench-quick` | `bench/em3d_bench.c` 固定种子基准；校验和不一致时退出码 2 |
 | `make glsl-check` | `tools/extract_gpu_shader.py` 抽取 compute shader，`glslangValidator` 离线编译 |
@@ -58,6 +58,12 @@
 - **元数据**：每份 CSV 首行 `# em3d git=... command=... cfg_hash=... seed=... config={...}`；`cfg_hash` 是 command + run（不含输出路径）+ nr 规范化文本的 FNV-1a 64。`em3d_git_hash()` 由构建系统注入 `git describe --always --dirty`。
 - **确定性**：`nr_run_avg` 每个 TB 的种子 = `seed + i·φ`，统计量按 TB 序号归约，与线程数无关。`nr_run_until` 是停止规则版本（至少 n 个 TB，之后错误数 ≥ min_err 或 TB 数 ≥ max_tb 即停），TB 序列与 `nr_run_avg` 相同。每个 BLER 点给出 95% Wilson 区间（`nr_wilson_ci`）。
 - **探针**：`nr_run_probe` 在首传的各级输出处回调 `NrProbeSink`（`ce.h_true`/`ce.h_est`/`eq.x_tx`/`eq.s_hat`/`llr.raw`/`llr.descr`/`llr.tx_bits`），sink 为空时零开销、开探针不改变结果；`nr_run_dump_npy` 写 `.npy` + `meta.json`。CLI `nr-sweep --dump`、GUI 子载波追踪工作区的“探针导出与回放”、Python `em3d.probe()` 共用这条路径。
+
+## 资源网格与发端构件 (`nr_grid.h`)
+
+- 与 `nr_phy.c` 端到端链路并列的逐条款构件：numerology / CP 长度（§5.3.1，含每 0.5 ms 首符号的 16κ）、任意 2 的幂 FFT 的真实时域 OFDM 调制/解调、38.101-1 N_RB 表、PDSCH DM-RS 序列与 Type 1/2 RE、映射类型 A 符号位置表、CDM 权重、PT-RS 时频位置、PSS/SSS/PBCH DM-RS、CSI-RS（第 1..3 行）、1..8 层的层映射、LBRM `N_cb`。
+- `nr_build_pdsch_slot` 把这些组合成整时隙网格（RE 类型 + 符号值），CLI `nr-grid`、GUI 教学实验抽屉的“时隙资源网格”页、Python `tools/em3d.py` 共用同一函数。
+- 验证：`test_nr_grid.c`（条款不变量）+ `test_nr_grid_ref.py`（按条款文字从零写的独立 Python 参考实现，48 组配置逐比特/逐样点）。方案里的“对 MATLAB 5G Toolbox ≥30 组逐比特”在 CI 无授权，先以独立参考实现替代。CSI-RS 目前只实现 Table 7.4.1.5.3-1 第 1..3 行（TRS 与 1/2 端口）。
 
 ## 线程与 GPU 约定
 

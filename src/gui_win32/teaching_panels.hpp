@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <vector>
 #include "em3d/npy.h"
+#include "em3d/nr_grid.h"
 
 /* 教学全局状态 */
 static int           g_sel_path_idx    = -1;     /* #1: 3D射线 <-> CIR抽头双向高亮 */
@@ -587,6 +588,44 @@ static void draw_teaching_lab_workspace() {
                 ImGui::TextColored(ImVec4(0.95f, 0.8f, 0.35f, 1.0f),
                                    "#16 硬件帕累托估算: 算力 ≈ %d MAC/RE (CE:%d + EQ:%d) | HARQ SRAM ≈ %d KB | 实测吞吐 = %.2f Mbps (BLER=%.2f)",
                                    mac_ce + mac_eq, mac_ce, mac_eq, sram_kb, g_nr.throughput_mbps, g_nr.bler);
+                ImGui::EndTabItem();
+            }
+
+            /* Tab: 时隙资源网格 (nr_grid.h, 与 CLI nr-grid 同一函数) */
+            if (ImGui::BeginTabItem("时隙资源网格 (DM-RS/PT-RS)")) {
+                static int s_l0 = 2, s_add = 1, s_type = 1, s_slot = 0;
+                ImGui::SetNextItemWidth(90); ImGui::SliderInt("l0##rg", &s_l0, 2, 3); ImGui::SameLine();
+                ImGui::SetNextItemWidth(90); ImGui::SliderInt("AddPos##rg", &s_add, 0, 3); ImGui::SameLine();
+                ImGui::SetNextItemWidth(90); ImGui::SliderInt("DMRS Type##rg", &s_type, 1, 2); ImGui::SameLine();
+                ImGui::SetNextItemWidth(90); ImGui::SliderInt("Slot##rg", &s_slot, 0, 7);
+                NrSlotCfg sc; nr_slot_cfg_default(&sc);
+                int mu = 0; while (mu < 4 && 15.0 * (1 << mu) < g_nrcfg.scs_khz - 1e-9) mu++;
+                sc.mu = mu; sc.n_prb = g_nrcfg.n_prb; sc.n_id = g_nrcfg.n_id; sc.ptrs_en = g_nrcfg.ptrs_en;
+                sc.l0 = s_l0; sc.add_pos = s_add; sc.dmrs_type = s_type; sc.slot = s_slot % (1 << mu);
+                sc.ld = g_nrcfg.n_sym + s_l0 > 14 ? 14 : g_nrcfg.n_sym + s_l0;
+                const int n_sc = 12 * sc.n_prb;
+                std::vector<uint8_t> rt((size_t)14 * n_sc);
+                if (nr_build_pdsch_slot(&sc, rt.data(), NULL) != 0) {
+                    ImGui::TextColored(ImVec4(1, 0.4f, 0.3f, 1), "当前配置不构成合法的映射类型 A PDSCH (ld=%d)", sc.ld);
+                } else {
+                    int cnt[5] = { 0 };
+                    for (uint8_t v : rt) cnt[v]++;
+                    ImGui::Text("μ=%d  %d PRB  ld=%d | 数据 RE %d  DM-RS %d  PT-RS %d  控制区 %d  空(CDM) %d  —— 同 em3d_cli nr-grid",
+                                mu, sc.n_prb, sc.ld, cnt[1], cnt[2], cnt[3], cnt[4], cnt[0]);
+                    const ImU32 col[5] = { IM_COL32(40, 40, 48, 255), IM_COL32(60, 120, 200, 255), IM_COL32(240, 80, 70, 255),
+                                           IM_COL32(250, 210, 60, 255), IM_COL32(120, 120, 130, 255) };
+                    ImVec2 o = ImGui::GetCursorScreenPos();
+                    float avail = ImGui::GetContentRegionAvail().x - 40.0f;
+                    float cw = std::max(2.0f, std::min(24.0f, avail / 14.0f)), ch = std::max(1.0f, std::min(6.0f, 360.0f / (float)n_sc));
+                    ImDrawList *dl = ImGui::GetWindowDrawList();
+                    for (int l = 0; l < 14; l++)
+                        for (int k = 0; k < n_sc; k++) {
+                            ImVec2 a(o.x + l * cw, o.y + (n_sc - 1 - k) * ch);
+                            dl->AddRectFilled(a, ImVec2(a.x + cw - 1, a.y + ch), col[rt[(size_t)l * n_sc + k]]);
+                        }
+                    ImGui::Dummy(ImVec2(14 * cw, n_sc * ch + 4));
+                    ImGui::TextDisabled("横轴: OFDM 符号 0..13, 纵轴: 子载波 0..%d | 蓝=数据 红=DM-RS 黄=PT-RS 灰=控制区 深=空 (CDM 组不承载数据)", n_sc - 1);
+                }
                 ImGui::EndTabItem();
             }
 

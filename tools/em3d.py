@@ -60,6 +60,19 @@ def _load():
         "nr_run_until": (C.c_int, [C.c_void_p, C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_void_p]),
         "nr_run_probe": (C.c_int, [C.c_void_p, C.c_void_p, C.POINTER(_ProbeSink), C.c_void_p]),
         "nr_wilson_ci": (None, [C.c_int, C.c_int, C.c_double, C.POINTER(C.c_double), C.POINTER(C.c_double)]),
+        # P1 资源网格构件 (include/em3d/nr_grid.h)
+        "nr_numerology": (C.c_int, [C.c_int, C.c_int, C.c_void_p]),
+        "nr_cp_len": (C.c_int, [C.c_void_p, C.c_int, C.c_int, C.c_int]),
+        "nr_slot_samples": (C.c_int, [C.c_void_p, C.c_int, C.c_int]),
+        "nr_ofdm_modulate": (C.c_int, [C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_void_p, C.c_void_p]),
+        "nr_dmrs_cinit": (C.c_uint32, [C.c_int, C.c_int, C.c_int, C.c_int, C.c_int]),
+        "nr_dmrs_seq": (None, [C.c_uint32, C.c_int, C.c_void_p]),
+        "nr_pss": (None, [C.c_int, C.c_void_p]),
+        "nr_sss": (None, [C.c_int, C.c_int, C.c_void_p]),
+        "nr_layer_map": (C.c_int, [C.c_int, C.c_void_p, C.c_int, C.c_void_p, C.c_int, C.c_void_p]),
+        "nr_lbrm_ncb": (C.c_int, [C.c_int, C.c_int, C.c_int, C.c_int, C.c_int]),
+        "nr_lbrm_n_prb": (C.c_int, [C.c_int]),
+        "nr_csirs_map": (C.c_int, [C.c_int] * 8 + [C.c_void_p] * 3),
     }
     for name, (res, args) in sig.items():
         f = getattr(lib, name)
@@ -185,3 +198,79 @@ def wilson(k, n, z=1.96):
     lo, hi = C.c_double(), C.c_double()
     _lib.nr_wilson_ci(k, n, z, C.byref(lo), C.byref(hi))
     return lo.value, hi.value
+
+
+# ---------------- P1: 资源网格构件 (TS 38.211 / 38.212) ----------------
+class _Numerology(C.Structure):
+    _fields_ = [("mu", C.c_int), ("ext_cp", C.c_int), ("scs_hz", C.c_double), ("symb_per_slot", C.c_int),
+                ("slots_per_subframe", C.c_int), ("slot_s", C.c_double)]
+
+
+def _nm(mu, ext_cp=False):
+    nm = _Numerology()
+    if _lib.nr_numerology(mu, int(ext_cp), C.byref(nm)) != 0:
+        raise ValueError("invalid numerology")
+    return nm
+
+
+def cp_lengths(mu, n_fft, slot=0, ext_cp=False):
+    nm = _nm(mu, ext_cp)
+    return [_lib.nr_cp_len(C.byref(nm), n_fft, slot, l) for l in range(nm.symb_per_slot)]
+
+
+def ofdm_modulate(grid, mu, n_fft, slot=0, ext_cp=False):
+    """grid: complex [symb, n_sc] -> complex 时域样点 (一个时隙)"""
+    import numpy as np
+    nm = _nm(mu, ext_cp)
+    g = np.ascontiguousarray(grid, dtype=np.complex64)
+    out = np.zeros(_lib.nr_slot_samples(C.byref(nm), n_fft, slot), dtype=np.complex64)
+    if _lib.nr_ofdm_modulate(C.byref(nm), n_fft, slot, g.shape[1], g.ctypes.data, out.ctypes.data) != 0:
+        raise ValueError("ofdm_modulate failed")
+    return out
+
+
+def dmrs_seq(symb_per_slot, slot, l, n_id, n_scid, length):
+    import numpy as np
+    r = np.zeros(length, dtype=np.complex64)
+    _lib.nr_dmrs_seq(_lib.nr_dmrs_cinit(symb_per_slot, slot, l, n_id, n_scid), length, r.ctypes.data)
+    return r
+
+
+def pss(n_id2):
+    import numpy as np
+    d = np.zeros(127, dtype=np.float32)
+    _lib.nr_pss(n_id2, d.ctypes.data)
+    return d
+
+
+def sss(n_id1, n_id2):
+    import numpy as np
+    d = np.zeros(127, dtype=np.float32)
+    _lib.nr_sss(n_id1, n_id2, d.ctypes.data)
+    return d
+
+
+def layer_map(v, d0, d1=None):
+    import numpy as np
+    d0 = np.ascontiguousarray(d0, dtype=np.complex64)
+    d1a = np.ascontiguousarray(d1 if d1 is not None else np.zeros(0), dtype=np.complex64)
+    x = np.zeros(len(d0) + len(d1a), dtype=np.complex64)
+    m = _lib.nr_layer_map(v, d0.ctypes.data, len(d0), d1a.ctypes.data if d1 is not None else None, len(d1a), x.ctypes.data)
+    if m < 0:
+        raise ValueError("layer_map: length mismatch")
+    return x[: v * m].reshape(v, m)
+
+
+def lbrm_ncb(n, c, max_bwp_prb, max_layers, qm_max):
+    return _lib.nr_lbrm_ncb(n, c, _lib.nr_lbrm_n_prb(max_bwp_prb), max_layers, qm_max)
+
+
+def csirs_map(row, density_x2, rb_odd, k0, l0, n_rb, slot, n_id):
+    """-> (k, port, val): CSI-RS RE (Table 7.4.1.5.3-1 第 1..3 行)"""
+    import numpy as np
+    cap = 4 * n_rb + 8
+    k = np.zeros(cap, dtype=np.int32); p = np.zeros(cap, dtype=np.int32); v = np.zeros(cap, dtype=np.complex64)
+    n = _lib.nr_csirs_map(row, density_x2, rb_odd, k0, l0, n_rb, slot, n_id, k.ctypes.data, p.ctypes.data, v.ctypes.data)
+    if n < 0:
+        raise ValueError("invalid CSI-RS configuration")
+    return k[:n], p[:n], v[:n]

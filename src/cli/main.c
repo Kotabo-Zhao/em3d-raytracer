@@ -15,6 +15,8 @@
 #include "em3d/pdcch_rx.h"
 #include "em3d/nr_phy.h"
 #include "em3d/json.h"
+#include "em3d/nr_grid.h"
+#include "em3d/npy.h"
 #include "em3d/platform.h"
 #include <stdint.h>
 #include <errno.h>
@@ -44,6 +46,9 @@ static void usage(void) {
         "  em3d_cli ldpc-quant [--ntb 40] [--out file.csv]\n"
         "  em3d_cli mimo-compare [--ntb 30] [--out file.csv]\n"
         "  em3d_cli pdcch-demo\n"
+        "  em3d_cli nr-grid [--l0 2|3] [--add-pos 0..3] [--dmrs-type 1|2] [--slot N] [--dump DIR]\n"
+        "                    时隙 PDSCH 资源网格 (DM-RS/PT-RS/数据 RE 统计, 每符号 CP); 使用 NrCfg 的 n_prb/scs_khz/n_sym/n_id/ptrs_en;\n"
+        "                    --dump 写 DIR/grid_type.npy (u8 [14,12·n_prb]) 与 DIR/tx_slot.npy (c64 时域样点)\n"
         "  em3d_cli config-schema                       列出 NrCfg 全部字段与默认值 (JSON)\n"
         "通用选项 (所有命令):\n"
         "  --config run.json      从配置文件读取命令参数 (\"run\") 与 NrCfg 字段 (\"nr\"); 之后的命令行选项覆盖文件\n"
@@ -70,6 +75,7 @@ typedef struct {
     int      ntb;
     int      min_err;         /* 0 = 关闭停止规则 */
     int      max_tb;
+    int      grid_l0, grid_add_pos, grid_dmrs_type, grid_slot;   /* nr-grid: DM-RS 映射类型 A 参数与时隙号 */
     char     out[512];
     char     dump[512];
 } RunCfg;
@@ -81,7 +87,8 @@ typedef struct { const char *name; char kind; size_t off; size_t cap; int hashed
 #define R3(n)    { #n, '3', offsetof(RunCfg, n), 0, 1 }
 static const RunField k_run_fields[] = {
     RS(chan, 1), RD_(freq_ghz), R3(rx), RI_(chan_seed), RI_(scene_seed),
-    R3(snr), RI_(ntb), RI_(min_err), RI_(max_tb), RS(out, 0), RS(dump, 0),
+    R3(snr), RI_(ntb), RI_(min_err), RI_(max_tb),
+    RI_(grid_l0), RI_(grid_add_pos), RI_(grid_dmrs_type), RI_(grid_slot), RS(out, 0), RS(dump, 0),
 };
 #define N_RUN_FIELDS ((int)(sizeof(k_run_fields) / sizeof(k_run_fields[0])))
 
@@ -97,6 +104,7 @@ static void run_defaults(const char *cmd) {
     g_run.chan_seed = 42;
     g_run.scene_seed = 1001;
     g_run.snr[0] = 0.0; g_run.snr[1] = 2.0; g_run.snr[2] = 14.0;
+    g_run.grid_l0 = 2; g_run.grid_add_pos = 1; g_run.grid_dmrs_type = 1; g_run.grid_slot = 0;
     g_run.ntb = !strcmp(cmd, "harq-compare") || !strcmp(cmd, "ldpc-quant") ? 40 : 30;
     nr_default_cfg(&g_nr);
 }
@@ -571,6 +579,70 @@ static int cmd_pdcch_demo(int argc, char **argv) {
     return 0;
 }
 
+static int cmd_nr_grid(int argc, char **argv) {
+    if (common_pre(argc, argv, "nr-grid")) return 2;
+    NrSlotCfg sc; nr_slot_cfg_default(&sc);
+    for (int i = 2; i < argc; i++) {
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (c) continue;
+        if (!strcmp(argv[i], "--l0") && i + 1 < argc) g_run.grid_l0 = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--add-pos") && i + 1 < argc) g_run.grid_add_pos = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--dmrs-type") && i + 1 < argc) g_run.grid_dmrs_type = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--slot") && i + 1 < argc) g_run.grid_slot = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--dump") && i + 1 < argc) snprintf(g_run.dump, sizeof(g_run.dump), "%s", argv[++i]);
+        else return bad_option(argv[i]);
+    }
+    if (common_post(argc, argv)) return 2;
+    sc.l0 = g_run.grid_l0; sc.add_pos = g_run.grid_add_pos; sc.dmrs_type = g_run.grid_dmrs_type; sc.slot = g_run.grid_slot;
+    int mu = 0;
+    while (mu < 4 && 15.0 * (1 << mu) < g_nr.scs_khz - 1e-9) mu++;
+    sc.mu = mu; sc.n_prb = g_nr.n_prb; sc.n_id = g_nr.n_id; sc.ptrs_en = g_nr.ptrs_en; sc.seed = g_nr.seed;
+    sc.ld = g_nr.n_sym + sc.l0 > 14 ? 14 : g_nr.n_sym + sc.l0;
+    if (sc.ld < 3) sc.ld = 3;
+    const int n_sc = 12 * sc.n_prb;
+    uint8_t *type = (uint8_t *)malloc((size_t)14 * n_sc);
+    float *grid = (float *)malloc(sizeof(float) * 2 * 14 * n_sc);
+    if (!type || !grid || nr_build_pdsch_slot(&sc, type, grid) != 0) {
+        fprintf(stderr, "em3d_cli: invalid nr-grid configuration\n"); free(type); free(grid); return 2;
+    }
+    NrNumerology nm; nr_numerology(sc.mu, 0, &nm);
+    int n_fft = 128; while (n_fft < n_sc) n_fft <<= 1;
+    FILE *fp = open_out();
+    if (!fp) { free(type); free(grid); return 1; }
+    fprintf(fp, "sym,cp_len,ctrl_re,data_re,dmrs_re,ptrs_re,empty_re\n");
+    int tot[5] = { 0 };
+    for (int l = 0; l < 14; l++) {
+        int cnt[5] = { 0 };
+        for (int k = 0; k < n_sc; k++) cnt[type[l * n_sc + k]]++;
+        for (int t = 0; t < 5; t++) tot[t] += cnt[t];
+        fprintf(fp, "%d,%d,%d,%d,%d,%d,%d\n", l, nr_cp_len(&nm, n_fft, sc.slot, l), cnt[NR_RE_CTRL], cnt[NR_RE_DATA],
+                cnt[NR_RE_DMRS], cnt[NR_RE_PTRS], cnt[NR_RE_EMPTY]);
+    }
+    fprintf(fp, "total,%d,%d,%d,%d,%d,%d\n", nr_slot_samples(&nm, n_fft, sc.slot), tot[NR_RE_CTRL], tot[NR_RE_DATA],
+            tot[NR_RE_DMRS], tot[NR_RE_PTRS], tot[NR_RE_EMPTY]);
+    close_out(fp);
+    int rc = 0;
+    if (g_run.dump[0]) {
+        if (em3d_mkdir(g_run.dump) != 0 && errno != EEXIST) { fprintf(stderr, "em3d_cli: cannot create %s\n", g_run.dump); rc = 1; }
+        else {
+            char path[700];
+            int shp[2] = { 14, n_sc };
+            snprintf(path, sizeof(path), "%s/grid_type.npy", g_run.dump);
+            rc |= em3d_npy_write(path, EM3D_NPY_U8, 2, shp, type) != 0;
+            int ns = nr_slot_samples(&nm, n_fft, sc.slot);
+            float *td = (float *)malloc(sizeof(float) * 2 * (size_t)ns);
+            if (td && nr_ofdm_modulate(&nm, n_fft, sc.slot, n_sc, grid, td) == 0) {
+                snprintf(path, sizeof(path), "%s/tx_slot.npy", g_run.dump);
+                rc |= em3d_npy_write(path, EM3D_NPY_C64, 1, &ns, td) != 0;
+            } else rc = 1;
+            free(td);
+        }
+    }
+    free(type); free(grid);
+    return rc;
+}
+
 static int cmd_config_schema(void) {
     NrCfg d; nr_default_cfg(&d);
     char buf[8192];
@@ -589,6 +661,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "ldpc-quant"))    return cmd_ldpc_quant(argc, argv);
     if (!strcmp(argv[1], "mimo-compare"))  return cmd_mimo_compare(argc, argv);
     if (!strcmp(argv[1], "pdcch-demo"))    return cmd_pdcch_demo(argc, argv);
+    if (!strcmp(argv[1], "nr-grid"))       return cmd_nr_grid(argc, argv);
     if (!strcmp(argv[1], "config-schema")) return cmd_config_schema();
     if (!strcmp(argv[1], "--version") || !strcmp(argv[1], "version")) { printf("em3d %s\n", em3d_git_hash()); return 0; }
     usage();

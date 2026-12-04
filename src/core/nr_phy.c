@@ -15,6 +15,7 @@
 /* 3GPP TS 38.214 Table 5.1.3.1-1 (64QAM, MCS 0..28) */
 #include "nr_phy_internal.h"
 #include "em3d/npy.h"
+#include "em3d/edu.h"
 
 /* 探针回调辅助: sink 为空时零开销 */
 static void nr_probe_emit(const NrProbeSink *pb, const char *name, int dtype, int ndim,
@@ -125,6 +126,12 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                            NrLdpc *ldpc_cached, uint64_t seed, NrResult *out,
                            const NrProbeSink *probe) {
     memset(out, 0, sizeof(*out));
+    NrCfg fault_cfg;
+    if (cfg->fault > 0) {   /* P7 教学故障注入: "配置类" 故障直接改本地配置副本, "代码类" 故障在下面各处按 cfg->fault 分支 */
+        fault_cfg = *cfg;
+        nr_fault_apply_cfg(&fault_cfg);
+        cfg = &fault_cfg;
+    }
     int qm = 2; double rate = 0.5;
     if (nr_mcs_lookup(cfg->mcs_table, cfg->mcs, &qm, &rate) != 0) return -1;
 
@@ -413,6 +420,8 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         tx_cnt = tx + 1;
         int rv_cur = (cfg->harq_mode == NR_HARQ_IR) ? rv_ir[tx & 3]
                    : ((cfg->harq_mode == NR_HARQ_CC) ? 0 : cfg->rv);
+        static const int rv_ir_bad[4] = { 0, 3, 2, 1 };   /* 故障: 接收端 RV 顺序表写错 */
+        const int rv_rx = (cfg->fault == NR_FAULT_RV_ORDER && cfg->harq_mode == NR_HARQ_IR) ? rv_ir_bad[tx & 3] : rv_cur;
 
         int probe_sc = cfg->probe_sc;
         if (probe_sc < 0) probe_sc = 0;
@@ -547,6 +556,15 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             if (d_true < 4) d_true = 4;
             if (d_true > 56) d_true = 56;
             double fs_sync = 128.0 * scs_hz;
+            /* van de Beek ML 粗同步: CP 自相关在整个时隙 14 个 OFDM 符号上累加.
+             * 单符号 (16 个 CP 样点) 在低 SNR 下的相位估计方差过大, 粗 CFO 误差会超过
+             * DM-RS 细估计的无模糊范围 (±1/(2*9*Tsym) ≈ ±1.56 kHz@30k), 产生 ±3 kHz 级整周跳变 (误块地板).
+             * 第 0 个符号沿用主 RNG (保持其余噪声序列不变), 其余符号用派生 RNG 生成独立噪声. */
+            const int n_sync_sym = 14;
+            double acc_gr[64] = {0}, acc_gi[64] = {0}, acc_pw[64] = {0};
+            Em3dRng rng_sync = { (seed ? seed : 0xCAFEBABEULL) ^ 0x5C0FFEE5A11CE5ULL ^ (uint64_t)(tx + 1) };
+            for (int sym = 0; sym < n_sync_sym; sym++) {
+            Em3dRng *rg = (sym == 0) ? &rng : &rng_sync;
             for (int n = 0; n < stream_len; n++) {
                 double sr, si;
                 if (n >= d_true && n < d_true + cp_len) {
@@ -556,12 +574,12 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     int src_i = n - (d_true + cp_len);
                     sr = (double)out->td_i[src_i]; si = (double)out->td_q[src_i];
                 } else {
-                    double g0, g1; em3d_rng_gauss2(&rng, &g0, &g1);
+                    double g0, g1; em3d_rng_gauss2(rg, &g0, &g1);
                     sr = g0 * sig_rms * 0.70710678; si = g1 * sig_rms * 0.70710678;
                 }
-                double ph = 2.0 * PI3 * cfo_tot_tx * (double)n / fs_sync;
+                double ph = 2.0 * PI3 * cfo_tot_tx * (double)(n + sym * (128 + cp_len)) / fs_sync;
                 double cph = cos(ph), sph = sin(ph);
-                double n0, n1; em3d_rng_gauss2(&rng, &n0, &n1);
+                double n0, n1; em3d_rng_gauss2(rg, &n0, &n1);
                 double xr = (sr * cph - si * sph) + n_sig * n0;
                 double xi = (sr * sph + si * cph) + n_sig * n1;
                 if (q_step_rf > 0.0) {
@@ -570,8 +588,6 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                 }
                 rx_re[n] = xr; rx_im[n] = xi;
             }
-            int best_d = 28;
-            double best_lam = -1.0, best_gr = 1.0, best_gi = 0.0;
             for (int d = 0; d < 64; d++) {
                 double gr = 0.0, gi = 0.0, pwr = 0.0;
                 for (int m = 0; m < cp_len; m++) {
@@ -581,6 +597,13 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     gi += ai * br - ar * bi;
                     pwr += 0.5 * (ar * ar + ai * ai + br * br + bi * bi);
                 }
+                acc_gr[d] += gr; acc_gi[d] += gi; acc_pw[d] += pwr;
+            }
+            }
+            int best_d = 28;
+            double best_lam = -1.0, best_gr = 1.0, best_gi = 0.0;
+            for (int d = 0; d < 64; d++) {
+                double gr = acc_gr[d] / n_sync_sym, gi = acc_gi[d] / n_sync_sym, pwr = acc_pw[d] / n_sync_sym;
                 double gmag = hypot(gr, gi);
                 double lam = (pwr > 1e-12) ? (gmag / pwr) : 0.0;
                 out->cp_gamma[d] = (float)gmag;
@@ -1062,6 +1085,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             nvar_blind = (cnt > 0 && diff_sum > 1e-9) ? (diff_sum / (double)cnt) : 0.05;
             if (n_lay >= 2) nvar_blind *= 2.0;
         }
+        if (cfg->fault == NR_FAULT_NVAR_3DB) nvar_blind *= 2.0;   /* 故障: 噪声方差估计偏大 3 dB */
 
         /* 5d. 2D 信道估计: 频域插值 (l0 & l1) + 时域 14 符号 Jakes-Wiener 插值系数 (真实馈入 MIMO 均衡!) */
         double tau_rms_norm = 0.012;
@@ -1391,6 +1415,12 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                             double g0, g1; em3d_rng_gauss2(&rng, &g0, &g1);
                             xr += lte_crs_coll_std * g0; xi += lte_crs_coll_std * g1;
                         }
+                        if (cfg->fault == NR_FAULT_IQ_SWAP) { double t = xr; xr = xi; xi = t; }   /* 故障: 数据 RE 的 I/Q 线接反 */
+                        const double agc = cfg->fault == NR_FAULT_ADC_CLIP ? 8.0 : 1.0;           /* 故障: AGC 多给 18 dB, ADC 满幅削波 */
+                        if (agc != 1.0) {
+                            xr = fmax(-3.5, fmin(3.5, xr * agc)) / agc;
+                            xi = fmax(-3.5, fmin(3.5, xi * agc)) / agc;
+                        }
                         if (q_step > 0.0) {
                             double lim = 3.5;
                             xr = fmax(-lim, fmin(lim, round(xr / q_step) * q_step));
@@ -1483,6 +1513,15 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             }
         }
 
+        /* 故障注入 (LLR 级): 在探针 llr.raw 之前, 学员能在转储里看到 */
+        if (cfg->fault == NR_FAULT_LLR_SIGN)
+            for (int i = 0; i < G_total; i++) rx_llr_all[i] = -rx_llr_all[i];
+        else if (cfg->fault == NR_FAULT_LLR_SCALE)
+            for (int i = 0; i < G_total; i++) rx_llr_all[i] *= 8.0f;
+        else if (cfg->fault == NR_FAULT_LAYER_SWAP && n_lay == 2)
+            for (int i = 0; i + 2 * qm <= G_total; i += 2 * qm)
+                for (int b = 0; b < qm; b++) { float t = rx_llr_all[i + b]; rx_llr_all[i + b] = rx_llr_all[i + qm + b]; rx_llr_all[i + qm + b] = t; }
+
         if (pb_shat) {
             float *pb_x = (float *)malloc((size_t)n_data_re * (size_t)n_lay * 2 * sizeof(float));
             if (pb_x) {
@@ -1497,8 +1536,19 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         }
 
         /* 5g. 解扰 + HARQ 软合并 + 浮点/定点 LDPC 译码 + TB 级 CRC 校验 */
-        for (int i = 0; i < G_total; i++) {
-            if (scram_bits[i]) rx_llr_all[i] = -rx_llr_all[i];
+        {
+            /* 接收端解扰序列: 默认与发端相同; 学员插槽 gold 或故障 (c_init 错一位) 时单独生成 */
+            EduGoldFn ug = edu_slot_gold();
+            uint8_t *rx_scr = (ug || cfg->fault == NR_FAULT_DESCR_CINIT) ? (uint8_t *)malloc((size_t)G_total) : NULL;
+            if (rx_scr) {
+                const uint32_t ci = cfg->fault == NR_FAULT_DESCR_CINIT ? (c_init_data ^ 0x8000u) : c_init_data;
+                if (ug) ug(ci, G_total, rx_scr); else gold_generate(ci, 1600, G_total, rx_scr);
+            }
+            const uint8_t *scr = rx_scr ? rx_scr : scram_bits;
+            for (int i = 0; i < G_total; i++) {
+                if (scr[i] & 1u) rx_llr_all[i] = -rx_llr_all[i];
+            }
+            free(rx_scr);
         }
         if (probe && tx == 0) {
             nr_probe_emit(probe, "llr.descr", EM3D_NPY_F32, 1, G_total, 0, 0, rx_llr_all);
@@ -1518,15 +1568,17 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             int dec_ok = 1;
             uint8_t *u_hat = (uint8_t *)calloc((size_t)(is_lte ? (lte_K_qpp > Kp ? lte_K_qpp : Kp) : (ldpc->nb * zc)), 1);
             if (is_lte) {
-                lte_turbo_dematch_accum(&rx_llr_all[g_off], E_cb[r], Kp, lte_K_qpp, lte_N_w, rv_cur, cb_llr_buf[r]);
+                if (cfg->fault == NR_FAULT_HARQ_NO_COMBINE && tx > 0) memset(cb_llr_buf[r], 0, sizeof(float) * (size_t)lte_N_w);
+                lte_turbo_dematch_accum(&rx_llr_all[g_off], E_cb[r], Kp, lte_K_qpp, lte_N_w, rv_rx, cb_llr_buf[r]);
                 g_off += E_cb[r];
                 iters = lte_turbo_decode_cb(cb_llr_buf[r], Kp, lte_K_qpp, lte_f1, lte_f2, 6, u_hat);
                 if (r == 0) {
                     for (int ii = 0; ii < iters && ii < 32; ii++) out->conv_wts[ii] = (iters - 1 - ii) * 4;
                 }
             } else {
+                if (cfg->fault == NR_FAULT_HARQ_NO_COMBINE && tx > 0) memset(cb_llr_buf[r], 0, sizeof(float) * (size_t)Ncb);   /* 故障: 软合并缓冲被清零 */
                 nr_rate_dematch_cb_accum(&rx_llr_all[g_off], E_cb[r], qm,
-                                      Ncb, K, Kp, zc, bg, rv_cur, cb_llr_buf[r]);
+                                      Ncb, K, Kp, zc, bg, rv_rx, cb_llr_buf[r]);
                 g_off += E_cb[r];
                 int *sh_ptr = (r == 0) ? out->conv_wts : NULL;
                 int  sh_cap = (r == 0) ? 32 : 0;
@@ -1554,7 +1606,8 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
         }
 
         /* 无论 C==1 还是 C>1，始终执行 TB 级 CRC16/CRC24A 校验! */
-        uint32_t rx_tbcrc_calc = (tb_crc_len == 16) ? nr_crc16(rx_tb_bits, tbs) : nr_crc24a(rx_tb_bits, tbs);
+        EduCrcFn ucrc = edu_slot_crc24a();   /* 学员插槽: 接收端 TB CRC24A */
+        uint32_t rx_tbcrc_calc = (tb_crc_len == 16) ? nr_crc16(rx_tb_bits, tbs) : (ucrc ? ucrc(rx_tb_bits, tbs) : nr_crc24a(rx_tb_bits, tbs));
         uint32_t rx_tbcrc_bits = 0;
         for (int i = 0; i < tb_crc_len; i++) rx_tbcrc_bits = (rx_tbcrc_bits << 1) | (rx_tb_bits[tbs + i] & 1u);
         if (tx < 4) {
@@ -1575,6 +1628,10 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
 
     int berr = 0;
     for (int i = 0; i < tbs; i++) if ((rx_tb_bits[i] ^ tb_bits[i]) & 1u) berr++;
+    /* CRC 通过但比特与发送不一致 = 漏检 (如系统位全部打孔的 RV 首传, 译码器输出全 0, CRC24A(0) = 0);
+       接收机按 CRC 停止重传, 仿真统计按真值记为误块 */
+    out->crc_false_pass = (tb_crc_pass && berr > 0) ? 1 : 0;
+    if (out->crc_false_pass) tb_crc_pass = 0;
 
     double slot_ms = 1.0 / (scs_hz / 15e3); /* 15kHz->1ms, 30kHz->0.5ms, 60kHz->0.25ms */
     out->tbs = tbs;

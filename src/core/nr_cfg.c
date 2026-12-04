@@ -84,6 +84,7 @@ static const NrCfgField k_fields[] = {
     FD(oob_interf_dbm, -200, 30, "带外干扰功率 dBm (0 或 <= -130 关闭)"),
     FD(oob_interf_offset_mhz, -1000, 1000, "带外干扰中心频偏 MHz"),
     FI(probe_sc, 0, 3275, "单子载波追踪的子载波索引"),
+    FI(fault, 0, NR_FAULT_COUNT - 1, "教学故障注入 (0 = 无, 见 em3d_cli fault-list)"),
     { "seed", F_U64, offsetof(NrCfg, seed), sizeof(uint64_t), NULL, 0, 0, "随机种子 (uint64, 全部随机数由此派生)" },
 };
 #define N_FIELDS ((int)(sizeof(k_fields) / sizeof(k_fields[0])))

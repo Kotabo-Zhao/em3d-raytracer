@@ -221,17 +221,17 @@ const EduModule *edu_module(int i) { return i >= 0 && i < N_MODULES ? &k_modules
 /* ================= 排障题库 ================= */
 #define BASE "mcs=9;n_prb=12;snr_db=12"
 static const EduProblem k_problems[] = {
-    { "F01", "射线信道下星座整体旋转、BLER 很高", "L1",
-      "城区射线追踪信道, 高 SNR 下 BLER 接近 1; 均衡前星座沿子载波快速旋转, CE 的 NMSE 很差", "chan=two_ray;" BASE ";ce_mode=1",
+    { "F01", "大传播时延下 64QAM 偶发误块", "L1",
+      "首径时延 4 µs, 64QAM 高 SNR; CE 的 NMSE 比参考差约 10 dB, 均衡前相位沿子载波快速卷绕", "chan=awgn;mcs=27;n_prb=12;snr_db=30;delay_ns=4000;ce_mode=3",
       NR_FAULT_TIMING_OFF, "看 ce.h_ls 探针的相位随子载波是否线性卷绕", "首径定时没有去除 (remove_tau0 = 0), 传播时延在频域变成相位斜坡; 打开首径定时同步" },
     { "F02", "有频偏时 EVM 很大", "L1",
       "配置了 1.5 kHz CFO, 均衡后星座呈弧形拖尾, EVM 比参考高很多", "chan=awgn;" BASE ";cfo_hz=1500;cfo_comp_en=1",
       NR_FAULT_CFO_COMP_OFF, "看 out.cfo_est_hz 是否为 0、星座逐符号旋转", "CFO 估计/补偿模块未使能; 打开 cfo_comp_en" },
     { "F03", "定时偏移下高 SNR 仍有误块", "L1",
-      "STO 3 个样点, 星座沿频率旋转", "chan=awgn;" BASE ";sto_samples=3;sto_comp_en=1;ce_mode=1",
+      "STO 8 个样点, 16QAM 高 SNR 下 BLER = 1, EVM 约 60%, 星座沿频率旋转", "chan=awgn;mcs=20;n_prb=12;snr_db=25;sto_samples=8;sto_comp_en=1;ce_mode=3",
       NR_FAULT_STO_COMP_OFF, "看均衡前星座相位随子载波的斜率", "STO 补偿未使能; 打开 sto_comp_en" },
     { "F04", "相噪下 BLER 地板", "L2",
-      "−80 dBc/Hz 相噪, 星座公共旋转 (CPE) 逐符号变化", "chan=awgn;mcs=16;n_prb=12;snr_db=20;phase_noise_dbc=-80;ptrs_en=1",
+      "−50 dBc/Hz 强相噪, 64QAM 30 dB 下 BLER = 1, 星座公共旋转 (CPE) 逐符号变化", "chan=awgn;mcs=27;n_prb=12;snr_db=30;phase_noise_dbc=-50;ptrs_en=1",
       NR_FAULT_PTRS_OFF, "看 cpe 读数和逐符号星座相位", "PT-RS 相位跟踪被关掉; 打开 ptrs_en" },
     { "F05", "有色干扰下双天线没有增益", "L2",
       "10 dB 定向干扰, 2 根接收天线, BLER 和单天线差不多", "chan=awgn;" BASE ";snr_db=6;n_rx=2;interf_inr_db=10;interf_aoa_rad=0.85;ne_mode=2",
@@ -240,7 +240,7 @@ static const EduProblem k_problems[] = {
       "高 SNR, EVM 很低, CRC 全错, LDPC 每次都跑满迭代", "chan=awgn;" BASE,
       NR_FAULT_LLR_SIGN, "对比 llr.raw 与 llr.tx_bits: 符号是否整体相反", "LLR 符号约定取反 (把 ln P1/P0 当成 ln P0/P1); 统一为 LLR = ln P(0)/P(1)" },
     { "F07", "定点译码比浮点差很多", "L2",
-      "6 位定点 LDPC, 中等 SNR 下 BLER 比浮点差一大截, LLR 截断率很高", "chan=awgn;" BASE ";snr_db=1.5;ldpc_q_bits=6;ldpc_q_frac=2",
+      "6 位定点 LDPC, 中等 SNR 下 BLER 比浮点差一大截, LLR 截断率很高", "chan=awgn;" BASE ";snr_db=5;ldpc_q_bits=6;ldpc_q_frac=2",
       NR_FAULT_LLR_SCALE, "看 llr_clip_pct 与 llr.raw 的动态范围", "进译码器前 LLR 缩放错 8 倍, 6 位定点大量饱和; 按定点格式重新归一化" },
     { "F08", "星座干净、LLR 幅度正常, CRC 全错", "L2",
       "LLR 幅度合理, 但 llr.descr 与发送比特一半一致一半相反", "chan=awgn;" BASE,
@@ -264,10 +264,10 @@ static const EduProblem k_problems[] = {
       "2×2 两层, EVM 正常, CRC 全错; 改成单层就好", "chan=awgn;mcs=9;n_prb=12;snr_db=20;n_rx=2;n_layers=2",
       NR_FAULT_LAYER_SWAP, "看 llr.raw 每个 RE 的前 qm 个和后 qm 个 LLR 与发送比特的对应", "层解映射把层 0 和层 1 接反; 按 38.211 §7.3.1.3 层映射顺序解映射" },
     { "F15", "瀑布区整体右移 2 dB 以上", "L1",
-      "星座和 LLR 都正常, BLER 曲线比参考差很多, 迭代数总是 1", "chan=awgn;" BASE ";snr_db=0.5",
+      "星座和 LLR 都正常, BLER 曲线比参考差很多, 迭代数总是 1", "chan=awgn;" BASE ";snr_db=5",
       NR_FAULT_LDPC_ITER1, "看 avg_iters", "LDPC 最大迭代数被配置成 1; 恢复到 25 左右" },
     { "F16", "多径信道下 LS 估计相位乱跳", "L1",
-      "TDL-C 300 ns, LS 线性插值 CE, NMSE 比参考差且随 SNR 不改善", "chan=tdl_c;" BASE ";snr_db=20;ce_mode=1",
+      "TDL-C 300 ns + 首径时延 4 µs, LS 线性插值 CE, EVM 约 40%, NMSE 比参考差 9 dB", "chan=tdl_c;mcs=20;n_prb=12;snr_db=25;delay_ns=4000;ce_mode=1",
       NR_FAULT_TIMING_OFF, "看 ce.h_ls 的相位是否在 PRB 边界出现跳变", "首径时延没去除, 插值跨越 2π 卷绕; 打开首径定时同步" },
 };
 #define N_PROBLEMS ((int)(sizeof(k_problems) / sizeof(k_problems[0])))

@@ -115,5 +115,23 @@ check "rf-chain: --psd writes 256 bins with both DPD columns, peak in band" \
 "$CLI" rf-chain --pn bogus --out - >/dev/null 2>&1; rc=$?
 check "rf-chain: unknown phase-noise template rejected with exit 2" test $rc -eq 2
 
+# P5: 定点与实现
+"$CLI" fx-table --prb 273 --set scs_khz=30 --save-config fxt.json --out fxt1.csv >/dev/null 2>&1
+"$CLI" fx-table --config fxt.json --out fxt2.csv >/dev/null 2>&1
+check "fx-table: config reproduces output; 8 modules with formats and positive cycle budgets" \
+    sh -c "cmp -s fxt1.csv fxt2.csv && test \$(grep -c '^\(fft\|cnu\|cordic\|llr\|mmse2x2\|cic\|crc\|scrambler\),' fxt1.csv) -eq 8"
+"$CLI" fx-vectors --dir vec1 --n 64 --out fv.csv >/dev/null 2>&1
+"$CLI" fx-vectors --dir vec2 --n 64 --out - >/dev/null 2>&1
+check "fx-vectors: 16 .vec files, all ok, deterministic across runs" \
+    sh -c "test \$(ls vec1/*.vec | wc -l) -eq 16 && ! grep -q error fv.csv && diff -r vec1 vec2 >/dev/null && head -1 vec1/fft_in.vec | grep -q '^// em3d-vec v1 module=fft fields=2 rows=64 fmt=s16.15'"
+"$CLI" fx-vectors --dir vec3 --module bogus --out - >/dev/null 2>&1; rc=$?
+check "fx-vectors: unknown module rejected with exit 2" test $rc -eq 2
+"$CLI" fx-loss --snr 8.5:0.25:10 --ntb 60 --out fl.csv >/dev/null 2>&1
+check "fx-loss: default fixed-point profile loses <= 0.2 dB at BLER 0.1" \
+    awk '/^# summary/{ split($0, a, "loss_db="); v = a[2] + 0; if (v < 0) v = -v; if (v <= 0.2 && a[2] != "nan") ok = 1 } END{ exit !ok }' fl.csv
+"$CLI" fx-loss --snr 8.5:0.5:11 --ntb 60 --adc 6 --qbits 4 --qfrac 1 --out fl4.csv >/dev/null 2>&1
+check "fx-loss: 4-bit LLR + 6-bit ADC profile shows a visible loss (> 0.5 dB)" \
+    awk '/^# summary/{ split($0, a, "loss_db="); if (a[2] + 0 > 0.5) ok = 1 } END{ exit !ok }' fl4.csv
+
 echo "[test_cli_repro] $pass passed, $fail failed"
 test "$fail" -eq 0

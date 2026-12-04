@@ -19,6 +19,7 @@
 #include "em3d/chan38901.h"
 #include "em3d/nr_rx.h"
 #include "em3d/nr_rf.h"
+#include "em3d/fxp.h"
 #include "em3d/npy.h"
 #include "em3d/platform.h"
 #include <stdint.h>
@@ -57,6 +58,11 @@ static void usage(void) {
         "  em3d_cli rf-chain [--bo 6:2:16] [--dpd off|on|both] [--dpd-iter 2] [--prb 24] [--osr 4] [--pn none|lo-3.5GHz|lo-28GHz|free-running]\n"
         "                    [--iq-gain dB] [--iq-phase deg] [--dc re,im] [--sfo ppm] [--comp] [--psd 512]\n"
         "                    发射机 PA(记忆多项式)+ILA DPD / 相噪 / IQ / DC / SFO: EVM、ACLR、限幅率随回退; --psd 改为输出首个回退点的频谱\n"
+        "  em3d_cli fx-table [--prb 273] [--layers 2] [--iter 8] [--clk 500]   定点位宽表 + 每时隙复杂度/时延/时钟占用预算\n"
+        "  em3d_cli fx-vectors --dir DIR [--module all|fft|cnu|cordic|llr|mmse2x2|cic|crc|scrambler] [--n 256]\n"
+        "                    bit-true 激励/期望输出 (.vec, Verilog $readmemh 可读)\n"
+        "  em3d_cli fx-loss [--chan ...] [--snr 6:0.5:12] [--ntb 30] [--adc 10] [--qbits 6] [--qfrac 2] [--target 0.1]\n"
+        "                    浮点 vs 定点档 (ADC + RAWCE 定点 + LLR S(8,3) + LDPC 定点) BLER 曲线与目标 BLER 处的实现损耗\n"
         "  em3d_cli nr-grid [--l0 2|3] [--add-pos 0..3] [--dmrs-type 1|2] [--slot N] [--dump DIR]\n"
         "                    时隙 PDSCH 资源网格 (DM-RS/PT-RS/数据 RE 统计, 每符号 CP); 使用 NrCfg 的 n_prb/scs_khz/n_sym/n_id/ptrs_en;\n"
         "                    --dump 写 DIR/grid_type.npy (u8 [14,12·n_prb]) 与 DIR/tx_slot.npy (c64 时域样点)\n"
@@ -95,6 +101,12 @@ typedef struct {
     int      rf_prb, rf_osr, rf_dpd, rf_dpd_iter, rf_pn;     /* rf_dpd: 0 关 / 1 开 / 2 对比; rf_pn: -1 无, 0..2 模板 */
     double   rf_iq_gain_db, rf_iq_phase_deg, rf_dc_re, rf_dc_im, rf_sfo_ppm;
     int      rf_comp, rf_psd;     /* rf_comp: 开 SFO+CPE 补偿; rf_psd > 0: 改为输出 rf_bo[0] 处的 PSD (点数) */
+    int      fx_adc_bits, fx_q_bits, fx_q_frac;   /* fx-loss: 定点档 (ADC / LDPC 信道 LLR 位宽 / 小数位), 另开 RAWCE 定点 + LLR S(8,3) */
+    double   fx_target;           /* fx-loss: 比较实现损耗的 BLER 目标 */
+    int      fx_layers, fx_iter;  /* fx-table: 层数, LDPC 迭代 */
+    double   fx_clk_mhz;          /* fx-table: 时钟 */
+    char     fx_module[16];       /* fx-vectors: 模块名或 all */
+    int      fx_n;                /* fx-vectors: 向量长度 */
     char     out[512];
     char     dump[512];
 } RunCfg;
@@ -110,7 +122,9 @@ static const RunField k_run_fields[] = {
     RI_(grid_l0), RI_(grid_add_pos), RI_(grid_dmrs_type), RI_(grid_slot), RD_(ds_ns), RD_(fd_hz), RD_(cfo_max_hz),
     RD_(olla_target), RD_(olla_step_db), RD_(olla_bias_db),
     R3(rf_bo), RI_(rf_prb), RI_(rf_osr), RI_(rf_dpd), RI_(rf_dpd_iter), RI_(rf_pn), RD_(rf_iq_gain_db), RD_(rf_iq_phase_deg),
-    RD_(rf_dc_re), RD_(rf_dc_im), RD_(rf_sfo_ppm), RI_(rf_comp), RI_(rf_psd), RS(out, 0), RS(dump, 0),
+    RD_(rf_dc_re), RD_(rf_dc_im), RD_(rf_sfo_ppm), RI_(rf_comp), RI_(rf_psd),
+    RI_(fx_adc_bits), RI_(fx_q_bits), RI_(fx_q_frac), RD_(fx_target), RI_(fx_layers), RI_(fx_iter), RD_(fx_clk_mhz), RS(fx_module, 1), RI_(fx_n),
+    RS(out, 0), RS(dump, 0),
 };
 #define N_RUN_FIELDS ((int)(sizeof(k_run_fields) / sizeof(k_run_fields[0])))
 
@@ -130,6 +144,9 @@ static void run_defaults(const char *cmd) {
     g_run.olla_target = 0.1; g_run.olla_step_db = 0.5; g_run.olla_bias_db = 3.0;
     g_run.rf_bo[0] = 6.0; g_run.rf_bo[1] = 2.0; g_run.rf_bo[2] = 16.0;
     g_run.rf_prb = 24; g_run.rf_osr = 4; g_run.rf_dpd = 2; g_run.rf_dpd_iter = 2; g_run.rf_pn = -1;
+    g_run.fx_adc_bits = 10; g_run.fx_q_bits = 6; g_run.fx_q_frac = 2; g_run.fx_target = 0.1;
+    g_run.fx_layers = 2; g_run.fx_iter = 8; g_run.fx_clk_mhz = 500.0; snprintf(g_run.fx_module, sizeof(g_run.fx_module), "all"); g_run.fx_n = 256;
+    if (!strcmp(cmd, "fx-loss")) { g_run.snr[0] = 6.0; g_run.snr[1] = 0.5; g_run.snr[2] = 12.0; }
     if (!strcmp(cmd, "sync-sweep")) { g_run.snr[0] = -12.0; g_run.snr[1] = 3.0; g_run.snr[2] = 9.0; g_run.ntb = 100; }
     if (!strcmp(cmd, "ce-stats")) { g_run.snr[0] = 0.0; g_run.snr[1] = 5.0; g_run.snr[2] = 20.0; g_run.ntb = 20; }
     if (!strcmp(cmd, "olla")) { g_run.ntb = 300; }
@@ -982,6 +999,135 @@ static int cmd_rf_chain(int argc, char **argv) {
     return 0;
 }
 
+/* ---------------- P5 定点与实现 ---------------- */
+static void csv_q(FILE *fp, const char *s) {   /* CSV 字段加引号 (内容含逗号) */
+    fputc('"', fp);
+    for (; *s; s++) { if (*s == '"') fputc('"', fp); fputc(*s, fp); }
+    fputc('"', fp);
+}
+
+/* 位宽表 + 一个时隙的复杂度 / 时延预算 */
+static int cmd_fx_table(int argc, char **argv) {
+    if (common_pre(argc, argv, "fx-table")) return 2;
+    for (int i = 2; i < argc; i++) {
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (c) continue;
+        if (!strcmp(argv[i], "--prb") && i + 1 < argc) g_nr.n_prb = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--layers") && i + 1 < argc) g_run.fx_layers = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--iter") && i + 1 < argc) g_run.fx_iter = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--clk") && i + 1 < argc) g_run.fx_clk_mhz = atof(argv[++i]);
+        else return bad_option(argv[i]);
+    }
+    if (common_post(argc, argv)) return 2;
+    FxbBudget b[16];
+    int n = fxb_budget(g_nr.n_prb, g_nr.scs_khz, g_run.fx_layers, g_run.fx_iter, g_run.fx_clk_mhz, b, 16);
+    if (n < 0) { fprintf(stderr, "em3d_cli: fx-table: need n_prb >= 1, scs >= 15, layers >= 1, iter >= 1, clk > 0\n"); return 2; }
+    FILE *fp = open_out();
+    if (!fp) return 1;
+    fprintf(fp, "module,fmt_in,fmt_internal,fmt_out,calls_per_slot,mults_per_slot,adds_per_slot,mem_bits,latency_cycles,cycles_per_slot,util_at_clk,rationale,latency_model\n");
+    for (int i = 0; i < n; i++) {
+        const FxbModuleInfo *m = fxb_module_info(i);
+        fprintf(fp, "%s,", m->name); csv_q(fp, m->fmt_in); fputc(',', fp); csv_q(fp, m->fmt_internal); fputc(',', fp); csv_q(fp, m->fmt_out);
+        fprintf(fp, ",%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.4f,", b[i].calls, b[i].mults, b[i].adds, b[i].mem_bits, b[i].latency_cycles, b[i].cycles, b[i].util);
+        csv_q(fp, m->rationale); fputc(',', fp); csv_q(fp, m->latency_note); fputc('\n', fp);
+    }
+    close_out(fp);
+    return 0;
+}
+
+/* bit-true 测试向量导出 (P9 RTL 直接 $readmemh) */
+static int cmd_fx_vectors(int argc, char **argv) {
+    if (common_pre(argc, argv, "fx-vectors")) return 2;
+    for (int i = 2; i < argc; i++) {
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (c) continue;
+        if (!strcmp(argv[i], "--module") && i + 1 < argc) snprintf(g_run.fx_module, sizeof(g_run.fx_module), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--n") && i + 1 < argc) g_run.fx_n = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--dir") && i + 1 < argc) snprintf(g_run.dump, sizeof(g_run.dump), "%s", argv[++i]);
+        else return bad_option(argv[i]);
+    }
+    if (strcmp(g_run.fx_module, "all") && fxb_module_find(g_run.fx_module) < 0) { fprintf(stderr, "em3d_cli: unknown module '%s'\n", g_run.fx_module); return 2; }
+    if (!g_run.dump[0] || g_run.fx_n < 8 || g_run.fx_n > (1 << 16)) { fprintf(stderr, "em3d_cli: fx-vectors needs --dir DIR and 8 <= n <= 65536\n"); return 2; }
+    if (common_post(argc, argv)) return 2;
+    if (em3d_mkdir(g_run.dump) != 0 && errno != EEXIST) { fprintf(stderr, "em3d_cli: cannot create %s\n", g_run.dump); return 1; }
+    FILE *fp = open_out();
+    if (!fp) return 1;
+    fprintf(fp, "module,n,in_file,out_file,status\n");
+    int rc = 0;
+    for (int i = 0; i < fxb_module_count(); i++) {
+        const char *m = fxb_module_info(i)->name;
+        if (strcmp(g_run.fx_module, "all") && strcmp(g_run.fx_module, m)) continue;
+        int n = g_run.fx_n;
+        if (!strcmp(m, "fft")) { int p = 8; while (p * 2 <= n) p *= 2; n = p; }   /* FFT 取不超过 n 的 2 的幂 */
+        int r = fxb_export_vectors(m, g_run.dump, n, g_nr.seed);
+        fprintf(fp, "%s,%d,%s/%s_in.vec,%s/%s_out.vec,%s\n", m, n, g_run.dump, m, g_run.dump, m, r ? "error" : "ok");
+        if (r) rc = 1;
+    }
+    close_out(fp);
+    return rc;
+}
+
+/* 浮点 vs 定点档全链路 BLER, 在目标 BLER 处的实现损耗 (dB) */
+static double snr_at_bler(const double *snr, const double *bler, int n, double target) {
+    for (int i = 1; i < n; i++)
+        if (bler[i - 1] >= target && bler[i] < target) {
+            double a = log10(fmax(bler[i - 1], 1e-6)), b = log10(fmax(bler[i], 1e-6)), t = log10(target);
+            return snr[i - 1] + (snr[i] - snr[i - 1]) * (a - t) / (a - b);
+        }
+    return NAN;
+}
+
+static int cmd_fx_loss(int argc, char **argv) {
+    if (common_pre(argc, argv, "fx-loss")) return 2;
+    for (int i = 2; i < argc; i++) {
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (c) continue;
+        if (!strcmp(argv[i], "--chan") && i + 1 < argc) snprintf(g_run.chan, sizeof(g_run.chan), "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--ds") && i + 1 < argc) g_run.ds_ns = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--adc") && i + 1 < argc) g_run.fx_adc_bits = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--qbits") && i + 1 < argc) g_run.fx_q_bits = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--qfrac") && i + 1 < argc) g_run.fx_q_frac = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--target") && i + 1 < argc) g_run.fx_target = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--snr") && i + 1 < argc) {
+            if (sscanf(argv[++i], "%lf:%lf:%lf", &g_run.snr[0], &g_run.snr[1], &g_run.snr[2]) != 3) return 2;
+        }
+        else return bad_option(argv[i]);
+    }
+    if (!known_chan(g_run.chan)) { fprintf(stderr, "em3d_cli: unknown channel '%s'\n", g_run.chan); return 2; }
+    if (g_run.snr[1] <= 0 || g_run.ntb <= 0 || !(g_run.fx_target > 0 && g_run.fx_target < 1) ||
+        g_run.fx_adc_bits < 4 || g_run.fx_q_bits < 3 || g_run.fx_q_bits > 16 || g_run.fx_q_frac < 0 || g_run.fx_q_frac >= g_run.fx_q_bits) {
+        fprintf(stderr, "em3d_cli: fx-loss: need snr step > 0, ntb > 0, 0 < target < 1, adc >= 4, 3 <= qbits <= 16, 0 <= qfrac < qbits\n"); return 2;
+    }
+    if (common_post(argc, argv)) return 2;
+    PathList pl;
+    build_channel(g_run.chan, g_run.freq_ghz, run_rx(), &pl);
+    NrCfg cf = g_nr, cq = g_nr;
+    cf.adc_bits = 0; cf.rawce_fixed = 0; cf.llr_s8_3 = 0; cf.ldpc_q_bits = 0;
+    cq.adc_bits = g_run.fx_adc_bits; cq.rawce_fixed = 1; cq.llr_s8_3 = 1; cq.ldpc_q_bits = g_run.fx_q_bits; cq.ldpc_q_frac = g_run.fx_q_frac;
+    double sv[256], bf[256], bq[256];
+    int n = 0;
+    FILE *fp = open_out();
+    if (!fp) return 1;
+    fprintf(fp, "snr_db,bler_float,bler_fixed,n_tb,bler_float_lo95,bler_float_hi95,bler_fixed_lo95,bler_fixed_hi95\n");
+    for (int k = 0; n < 256; k++) {
+        double s = g_run.snr[0] + (double)k * g_run.snr[1];
+        if (s > g_run.snr[2] + 1e-9) break;
+        NrResult rf, rq;
+        cf.snr_db = cq.snr_db = s;
+        if (nr_run_avg(&cf, &pl, g_run.ntb, &rf) || nr_run_avg(&cq, &pl, g_run.ntb, &rq)) { close_out(fp); return 1; }
+        sv[n] = s; bf[n] = rf.bler; bq[n] = rq.bler; n++;
+        fprintf(fp, "%.2f,%.5f,%.5f,%d,%.5f,%.5f,%.5f,%.5f\n", s, rf.bler, rq.bler, rf.n_tb_run, rf.bler_ci_lo, rf.bler_ci_hi, rq.bler_ci_lo, rq.bler_ci_hi);
+    }
+    double sf = snr_at_bler(sv, bf, n, g_run.fx_target), sq = snr_at_bler(sv, bq, n, g_run.fx_target);
+    fprintf(fp, "# summary target=%.3f snr_float=%.3f snr_fixed=%.3f loss_db=%.3f profile=adc%d+rawce_fixed+llr_s8_3+ldpc_q%d.%d\n",
+            g_run.fx_target, sf, sq, sq - sf, g_run.fx_adc_bits, g_run.fx_q_bits, g_run.fx_q_frac);
+    close_out(fp);
+    return 0;
+}
+
 static int cmd_config_schema(void) {
     NrCfg d; nr_default_cfg(&d);
     char buf[8192];
@@ -1007,6 +1153,9 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "ce-stats"))      return cmd_ce_stats(argc, argv);
     if (!strcmp(argv[1], "olla"))          return cmd_olla(argc, argv);
     if (!strcmp(argv[1], "rf-chain"))      return cmd_rf_chain(argc, argv);
+    if (!strcmp(argv[1], "fx-table"))      return cmd_fx_table(argc, argv);
+    if (!strcmp(argv[1], "fx-vectors"))    return cmd_fx_vectors(argc, argv);
+    if (!strcmp(argv[1], "fx-loss"))       return cmd_fx_loss(argc, argv);
     if (!strcmp(argv[1], "config-schema")) return cmd_config_schema();
     if (!strcmp(argv[1], "--version") || !strcmp(argv[1], "version")) { printf("em3d %s\n", em3d_git_hash()); return 0; }
     usage();

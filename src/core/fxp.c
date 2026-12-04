@@ -471,7 +471,7 @@ int fxb_export_vectors(const char *name, const char *dir, int n, uint64_t seed) 
             yi[i] = (int32_t)fx_from_double(lv[b & 3] / sqrt(10.0) + 0.1 * u, &fi, NULL);
             yq[i] = (int32_t)fx_from_double(lv[(b >> 2) & 3] / sqrt(10.0) + 0.1 * v, &fi, NULL);
         }
-        const int32_t a = (int32_t)fx_from_double(1.0 / sqrt(10.0), &fi, NULL), gain = 25, sh = 20;
+        const int32_t a = (int32_t)fx_from_double(1.0 / sqrt(10.0), &fi, NULL), gain = 5, sh = 20;
         fxb_llr_demod(yi, yq, n, 4, a, gain, sh, 8, l);
         for (int i = 0; i < n; i++) { vi[2 * i] = yi[i]; vi[2 * i + 1] = yq[i]; for (int k = 0; k < 4; k++) vo[4 * i + k] = l[4 * i + k]; }
         snprintf(meta, sizeof(meta), "qm=4 a_raw=%d gain=%d shift=%d llr_bits=8", a, gain, sh);

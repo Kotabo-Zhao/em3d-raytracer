@@ -50,7 +50,7 @@ WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopen
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
 
-.PHONY: all test win64 clean tsan asan glsl-check bench bench-quick
+.PHONY: all test win64 clean tsan asan glsl-check bench bench-quick shared test-py
 
 all: $(CORE_LIB) $(CLI_BIN)
 
@@ -80,6 +80,20 @@ $(BUILD_DIR)/test_%: tests/test_%.c $(CORE_LIB)
 
 $(BENCH_BIN): bench/em3d_bench.c $(CORE_LIB)
 	$(CC) $(CFLAGS) bench/em3d_bench.c $(CORE_LIB) -o $@ $(LDFLAGS)
+
+# Python 绑定 (tools/em3d.py, ctypes) 用的共享库: 同一组核心源码以 -fPIC 另编一份
+PIC_OBJS  := $(patsubst src/core/%.c,$(BUILD_DIR)/picobj/%.o,$(CORE_SRCS))
+SHARED_LIB := $(BUILD_DIR)/libem3d.so
+$(BUILD_DIR)/picobj/%.o: src/core/%.c $(HDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -fPIC -c $< -o $@
+$(BUILD_DIR)/picobj/platform.o: $(GIT_STAMP)
+$(BUILD_DIR)/picobj/platform.o: CFLAGS += -DEM3D_GIT_HASH='"$(GIT_HASH)"'
+$(SHARED_LIB): $(PIC_OBJS)
+	$(CC) -shared $^ -o $@ $(LDFLAGS)
+shared: $(SHARED_LIB)
+test-py: $(SHARED_LIB) $(CLI_BIN)
+	python3 tests/test_python_binding.py
 
 # 固定种子基准: 输出耗时与结果校验和 (校验和在重复/线程数之间不一致时退出码 2)
 bench: $(BENCH_BIN)

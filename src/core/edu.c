@@ -297,7 +297,7 @@ int edu_problem_setup(const EduProblem *p, int with_fault, NrCfg *c, PathList *p
     c->fault = with_fault ? p->fault : 0;
     chan_make_preset((ChanPreset)chan, 3.5, 42, pl);
     if (extra_delay_ns != 0.0) {
-        if (pl->n == 0) {   /* AWGN 预设没有路径: 补一条单位增益直射径 */
+        if (pl->n == 0) {   /* 防御: 空路径表时补一条直射径 (AWGN 预设本身已有 1 条) */
             memset(&pl->p[0], 0, sizeof(pl->p[0]));
             pl->n = 1;
         }
@@ -332,7 +332,6 @@ int edu_problem_measure(const EduProblem *p, int with_fault, int n_tb, EduSympto
 }
 
 /* ================= 评分 ================= */
-static void slot_get(int i, void **fn) { *fn = g_slots[i].fn; }
 
 static int grade_crc(EduSlotGrade *g) {
     EduCrcFn f = (EduCrcFn)g_slots[0].fn; if (!f) f = edu_ref_crc24a;
@@ -445,11 +444,11 @@ static int grade_cnu(EduSlotGrade *g) {
     float o[19], w[19], x[19];
     g->l1_total = 3;
     f(in, 3, 0.0f, o);
-    g->l1_pass += fabsf(o[0] + 0.5f) < 1e-6f && fabsf(o[1] + 1.5f) < 1e-6f && fabsf(o[2] + 0.5f) < 1e-6f;   /* 符号积 × 其余最小 */
+    g->l1_pass += fabsf(o[0] + 0.5f) < 1e-6f && fabsf(o[1] - 1.5f) < 1e-6f && fabsf(o[2] + 0.5f) < 1e-6f;   /* 其余输入的符号积 × 其余最小幅度 */
     f(in, 3, 0.25f, o);
-    g->l1_pass += fabsf(o[0] + 0.25f) < 1e-6f && fabsf(o[1] + 1.25f) < 1e-6f;                             /* 减 offset */
+    g->l1_pass += fabsf(o[0] + 0.25f) < 1e-6f && fabsf(o[1] - 1.25f) < 1e-6f;                             /* 幅度减 offset */
     f(in, 3, 1.0f, o);
-    g->l1_pass += o[0] == 0.0f && fabsf(o[1] + 0.5f) < 1e-6f;                                               /* 不过零 */
+    g->l1_pass += o[0] == 0.0f && fabsf(o[1] - 0.5f) < 1e-6f;                                               /* 减到 0 为止, 不翻符号 */
     Em3dRng r = { 17 };
     g->l2_total = 150; g->l2_first_bad = -1;
     for (int t = 0; t < 150; t++) {
@@ -467,7 +466,7 @@ static int grade_cnu(EduSlotGrade *g) {
 
 static double link_bler(int n_tb) {
     NrCfg c; nr_default_cfg(&c);
-    c.mcs = 9; c.n_prb = 6; c.snr_db = 10.0;
+    c.mcs = 9; c.n_prb = 25; c.snr_db = 10.0;   /* TBS > 3824 -> TB CRC 用 CRC24A (学员插槽生效) */
     PathList pl; chan_make_preset(CHAN_PRESET_AWGN, 3.5, 42, &pl);
     NrResult *r = (NrResult *)malloc(sizeof(NrResult));
     if (!r) return NAN;
@@ -496,11 +495,13 @@ int edu_grade_slot(int i, int n_tb, EduSlotGrade *g) {
     g->score = 3.0 * g->l1_pass / g->l1_total + 4.0 * g->l2_pass / g->l2_total;
     if (i <= 1) {   /* crc24a / gold 接入 nr_phy 接收端 */
         g->l3_applicable = 1;
-        void *mine; slot_get(i, &mine);
+        /* 隔离: 学员链路只接入被评插槽, 参考链路全部用内置实现 */
+        void *saved[N_SLOTS];
+        for (int k = 0; k < N_SLOTS; k++) { saved[k] = g_slots[k].fn; if (k != i) g_slots[k].fn = NULL; }
         g->l3_bler = link_bler(n_tb > 0 ? n_tb : 4);
         g_slots[i].fn = NULL;
         g->l3_ref_bler = link_bler(n_tb > 0 ? n_tb : 4);
-        g_slots[i].fn = mine;
+        for (int k = 0; k < N_SLOTS; k++) g_slots[k].fn = saved[k];
         g->l3_pass = isfinite(g->l3_bler) && g->l3_bler <= g->l3_ref_bler + 0.05;
         g->score += g->l3_pass ? 3.0 : 0.0;
     } else {

@@ -187,3 +187,43 @@ jobs:
           name: em3d-docs-site
           path: build/site
           if-no-files-found: error
+
+  rtl:
+    name: ASIC reference RTL (cocotb bit-exact vs em3d vectors, Yosys area, OpenSTA timing)
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - name: Install toolchain
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential git python3 python3-pip iverilog yosys opensta > /dev/null
+          python3 -m pip install --quiet --break-system-packages cocotb
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build CLI
+        run: make -j$(nproc) all
+
+      - name: RTL constant ROMs are generated from the bit-true model
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          make rtl-rom
+          git diff --exit-code hw/rtl/
+
+      - name: cocotb bit-exact simulation + functional coverage
+        run: make rtl-sim
+
+      - name: Yosys synthesis + OpenSTA (no violations at target clock)
+        run: make rtl-synth
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: em3d-rtl-reports
+          path: |
+            build/rtl/coverage_report.md
+            build/rtl/synth_report.md
+            build/rtl/synth/*.log
+          if-no-files-found: warn

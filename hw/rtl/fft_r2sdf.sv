@@ -69,12 +69,12 @@ module r2sdf_stage #(
         rem  = x - (q <<< sh);
         half = 41'sd1 <<< (sh - 1);
         if (rem > half || (rem == half && q[0])) q = q + 41'sd1;
-        return q;
+        shr_conv = q;
     endfunction
     function automatic logic signed [15:0] sat16(input logic signed [40:0] x);
-        if (x > 41'sd32767)       return 16'sd32767;
-        else if (x < -41'sd32768) return -16'sd32768;
-        else                      return x[15:0];
+        if (x > 41'sd32767)       sat16 = 16'sd32767;
+        else if (x < -41'sd32768) sat16 = -16'sd32768;
+        else                      sat16 = x[15:0];
     endfunction
 
     logic signed [15:0] o_re, o_im;
@@ -82,13 +82,16 @@ module r2sdf_stage #(
     always_comb begin
         logic signed [40:0] a_r, a_i, b_r, b_i, cr, ci, pr, pi, t1, t2;
         logic signed [15:0] tr, ti;
+        logic signed [32:0] m_rr, m_ii, m_ri, m_ir;   // 17×16 位真实宽度乘法, 综合面积只按实际位宽计
+        m_rr = '0; m_ii = '0; m_ri = '0; m_ir = '0;
+        cr = '0; ci = '0; pr = '0; pi = '0; t1 = '0; t2 = '0; tr = '0; ti = '0;   // 默认值, 避免综合推断锁存器
         a_r = {{24{hr[16]}}, hr}; a_i = {{24{hi[16]}}, hi}; b_r = {{25{in_re[15]}}, in_re}; b_i = {{25{in_im[15]}}, in_im};
         if (!second) begin
             // 输出上一帧后半的差 × W[j·STEP], 存入本帧前半的 x[i0]
             tr = tw_re(j * STEP); ti = tw_im(j * STEP);
-            cr = {{25{tr[15]}}, tr}; ci = {{25{ti[15]}}, ti};
-            pr = a_r * cr - a_i * ci;
-            pi = a_r * ci + a_i * cr;
+            m_rr = hr * tr; m_ii = hi * ti; m_ri = hr * ti; m_ir = hi * tr;
+            cr = m_rr; ci = m_ii; pr = cr - ci;   // 有符号赋值自动符号扩展到 41 位
+            cr = m_ri; ci = m_ir; pi = cr + ci;
             o_re = sat16(shr_conv(pr, 15));
             o_im = sat16(shr_conv(pi, 15));
             push_re = {in_re[15], in_re}; push_im = {in_im[15], in_im};

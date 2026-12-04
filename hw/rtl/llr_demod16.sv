@@ -27,21 +27,21 @@ module llr_demod16 #(
         logic signed [47:0] v, av;
         v  = {{32{y[15]}}, y};
         av = (v < 0) ? -v : v;
-        if (av <= 2 * A48) return 4 * A48 * v;
-        else               return 8 * A48 * (v - ((v < 0) ? -A48 : A48));
+        if (av <= 2 * A48) metric_sign = 4 * A48 * v;
+        else               metric_sign = 8 * A48 * (v - ((v < 0) ? -A48 : A48));
     endfunction
     function automatic logic signed [47:0] metric_amp(input logic signed [15:0] y);
         logic signed [47:0] v, av;
         v  = {{32{y[15]}}, y};
         av = (v < 0) ? -v : v;
-        return 4 * A48 * (2 * A48 - av);
+        metric_amp = 4 * A48 * (2 * A48 - av);
     endfunction
     function automatic logic signed [LLR_BITS-1:0] scale_sat(input logic signed [47:0] m);
         logic signed [47:0] t;
         t = (m * GAIN + (48'sd1 <<< (SHIFT - 1))) >>> SHIFT;
         if (t > MAXL)       t = MAXL;
         else if (t < -MAXL) t = -MAXL;
-        return t[LLR_BITS-1:0];
+        scale_sat = t[LLR_BITS-1:0];
     endfunction
 
     always_ff @(posedge clk or negedge rst_n) begin

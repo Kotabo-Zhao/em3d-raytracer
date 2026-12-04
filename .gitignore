@@ -29,3 +29,6 @@ desktop.ini
 # 测试生成的 bit-true 向量 (应写到 $TMPDIR 或 build/)
 /*.vec
 qs/
+hw/tb/results.xml
+hw/tb/__pycache__/
+hw/tb/sim_build/

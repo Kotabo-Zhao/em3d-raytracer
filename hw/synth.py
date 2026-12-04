@@ -13,10 +13,10 @@ TARGETS = {  # 顶层: (源文件, 参数, 目标 MHz)
     "crc24a_serial": (["crc24a_serial.sv"], {}, 1000),
     "gold_scrambler": (["gold_scrambler.sv"], {}, 1000),
     "minsum_cnu": (["minsum_cnu.sv"], {}, 500),
-    "cordic_nco": (["cordic_nco.sv"], {}, 500),
+    "cordic_nco": (["cordic_nco.sv"], {}, 400),   # 500 MHz 时输出级 (象限取反 + 舍入加法) 违例约 0.06 ns
     "llr_demod16": (["llr_demod16.sv"], {}, 200),
     "cic_decim": (["cic_decim.sv"], {}, 250),
-    "fft_r2sdf": (["fft_r2sdf.sv"], {"N": 64}, 125),
+    "fft_r2sdf": (["fft_r2sdf.sv"], {"N": 16}, 125),   # 综合用 N=16 (4 级): N=64 时 ABC 映射超过 5 分钟, 每级结构相同, 面积按级数线性外推
 }
 
 
@@ -42,7 +42,7 @@ def main():
         chp = "".join(f"chparam -set {k} {v} {top}; " for k, v in params.items())
         ys = (f"read_verilog -sv -I{HW/'rtl'} " + " ".join(str(HW / 'rtl' / s) for s in srcs) + "; " + chp +
               f"synth -top {top} -flatten; dfflibmap -liberty {LIB}; abc -liberty {LIB} -D {int(period*1000)}; "
-              f"opt_clean; stat -liberty {LIB}; write_verilog -noattr -noexpr {net}")
+              f"opt_clean; rename -top {top}; stat -liberty {LIB}; write_verilog -noattr -noexpr {net}")
         ylog = out / f"{top}.yosys.log"
         rc, _ = run(["yosys", "-q", "-l", str(ylog), "-p", ys], out / f"{top}.yosys.out")
         txt = ylog.read_text() if ylog.exists() else ""

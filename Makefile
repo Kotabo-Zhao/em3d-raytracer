@@ -20,7 +20,7 @@ CORE_SRCS := \
     src/core/channel.c src/core/models.c src/core/interf.c src/core/phy_legacy.c \
     src/core/rawce.c src/core/ne_engine.c src/core/mimo_rx.c src/core/pdcch_rx.c \
     src/core/gpu_pack.c src/core/nrldpc.c src/core/nr_tx.c src/core/nr_ce.c src/core/nr_csi.c src/core/lte_turbo.c src/core/nr_phy.c src/core/nr_ic_audit.c \
-    src/core/json.c src/core/npy.c src/core/nr_cfg.c src/core/nr_grid.c src/core/chan38901.c src/core/nr_rx.c src/core/nr_rf.c src/core/fxp.c
+    src/core/json.c src/core/npy.c src/core/nr_cfg.c src/core/nr_grid.c src/core/chan38901.c src/core/nr_rx.c src/core/nr_rf.c src/core/fxp.c src/core/nr_sls.c
 
 GL_C_SRCS := src/gui_win32/glcore.c src/gui_win32/gfx.c src/gui_win32/render.c
 IMGUI_SRCS := \

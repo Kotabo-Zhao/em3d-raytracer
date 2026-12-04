@@ -50,7 +50,7 @@ WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopen
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
 
-.PHONY: rtl rtl-rom rtl-sim rtl-synth all test win64 gui gui-smoke package package-win quickstart-test clean tsan asan glsl-check bench bench-quick shared test-py
+.PHONY: rtl rtl-rom rtl-sim rtl-synth rtl-anim all test win64 gui gui-smoke package package-win quickstart-test clean tsan asan glsl-check bench bench-quick shared test-py
 
 all: $(CORE_LIB) $(CLI_BIN)
 
@@ -179,7 +179,9 @@ rtl-sim: $(CLI_BIN)
 	python3 hw/run_rtl.py --cli $(CLI_BIN) --out $(BUILD_DIR)/rtl
 rtl-synth:
 	python3 hw/synth.py --out $(BUILD_DIR)/rtl
-rtl: rtl-sim rtl-synth
+rtl-anim: $(CLI_BIN)
+	python3 hw/wave_anim.py --cli $(CLI_BIN) --out $(BUILD_DIR)/rtl
+rtl: rtl-sim rtl-synth rtl-anim
 
 # ---- Sanitizer 变体 (Linux / macOS, GCC 或 Clang) ----
 # ThreadSanitizer: 发现数据竞争时测试进程以退出码 66 结束, make test 随之失败

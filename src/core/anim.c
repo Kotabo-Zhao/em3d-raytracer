@@ -453,7 +453,8 @@ long anim_vcd_load(AnimBus *b, const char *path, const char *clk, const char *fi
             strncat(full, ref, sizeof full - strlen(full) - 1);
             int w = atoi(width);
             int is_clk = clk && !strcmp(ref, clk) && clk_i < 0;
-            if (!is_clk && (w > 53 || (filter && !strstr(full, filter)) || strlen(full) >= ANIM_NAME_MAX)) continue;
+            if (!is_clk && (w > 53 || (filter && !strstr(full, filter)) || strlen(full) >= ANIM_NAME_MAX ||
+                            !strcmp(type, "parameter") || strchr(full, '$'))) continue;   /* 参数常量与仿真器内部块不导入 */
             int dup = 0;
             for (int i = 0; i < ns; i++) if (!strcmp(sig[i].id, id)) dup = 1;   /* 同一网络在多个作用域出现, 只取第一次 */
             if (dup) continue;

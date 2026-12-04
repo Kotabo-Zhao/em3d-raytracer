@@ -217,6 +217,9 @@ jobs:
       - name: Yosys synthesis + OpenSTA (no violations at target clock)
         run: make rtl-synth
 
+      - name: RTL waveform → animation (VCD import, bit-exact vs em3d)
+        run: make rtl-anim
+
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -226,4 +229,5 @@ jobs:
             build/rtl/coverage_report.md
             build/rtl/synth_report.md
             build/rtl/synth/*.log
+            build/rtl/anim/*.html
           if-no-files-found: warn

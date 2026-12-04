@@ -107,6 +107,16 @@ void nr_compute_ce_interp_weights(int target_sc, int n_pil, const int *p_sc,
 void nr_ce_estimate_1d(int ce_mode, int n_sc, int n_pil, const int *p_sc,
                            const C2 *hp_raw, double nvar_est, double tau_rms_norm,
                            C2 *h_est_sc) {
+    if (h_est_sc && n_sc > 0) memset(h_est_sc, 0, sizeof(C2) * (size_t)n_sc);
+    /* 导频 LS 点 (Y/X 已由调用方完成, 此处逐步展示) */
+    if (hp_raw && n_pil > 0) {
+        EM3D_WATCH("h_ls", hp_raw, EM3D_TV_C64, n_pil);
+        for (int i = 0; i < n_pil; i++) {
+            EM3D_SCALAR("p_sc", p_sc ? p_sc[i] : i);
+            EM3D_STEP("ce.ls", 0, i); /* @step ce.ls */
+        }
+        EM3D_WATCH("h_ls", NULL, EM3D_TV_C64, n_pil);
+    }
     if (ce_mode == NR_CE_LS_LINEAR) {
         /* 修复原版 PRB 边界回绕 Bug: 全带宽跨 PRB 线性插值 + 两端最近外推 */
         EM3D_WATCH("h_est", h_est_sc, EM3D_TV_C64, n_sc);

@@ -1,7 +1,7 @@
 {
   "format": "em3d-algo-map-1",
-  "n_anchors": 60,
-  "n_sites": 66,
+  "n_anchors": 89,
+  "n_sites": 98,
   "anchors": {
     "bvh.bounds": [
       {
@@ -48,36 +48,71 @@
     "ce.dft": [
       {
         "file": "src/core/nr_ce.c",
-        "line": 180,
+        "line": 190,
         "text": "EM3D_STEP(\"ce.dft\", 3, k); /* @step ce.dft */"
       }
     ],
     "ce.idft": [
       {
         "file": "src/core/nr_ce.c",
-        "line": 157,
+        "line": 167,
         "text": "EM3D_STEP(\"ce.idft\", 1, n); /* @step ce.idft */"
       }
     ],
     "ce.interp": [
       {
         "file": "src/core/nr_ce.c",
-        "line": 130,
+        "line": 140,
         "text": "EM3D_STEP(\"ce.interp\", 0, sc); /* @step ce.interp */"
       }
     ],
     "ce.lmmse": [
       {
         "file": "src/core/nr_ce.c",
-        "line": 241,
+        "line": 251,
         "text": "EM3D_STEP(\"ce.lmmse\", 0, sc); /* @step ce.lmmse */"
+      }
+    ],
+    "ce.ls": [
+      {
+        "file": "src/core/nr_ce.c",
+        "line": 116,
+        "text": "EM3D_STEP(\"ce.ls\", 0, i); /* @step ce.ls */"
+      }
+    ],
+    "ce.mse": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1151,
+        "text": "EM3D_STEP(\"ce.mse\", 0, 0); /* @step ce.mse */"
       }
     ],
     "ce.window": [
       {
         "file": "src/core/nr_ce.c",
-        "line": 166,
+        "line": 176,
         "text": "EM3D_STEP(\"ce.window\", 2, win); /* @step ce.window */"
+      }
+    ],
+    "chol.diag": [
+      {
+        "file": "src/core/mimo_rx.c",
+        "line": 53,
+        "text": "EM3D_STEP(\"chol.diag\", j, j); /* @step chol.diag */"
+      }
+    ],
+    "chol.fwd": [
+      {
+        "file": "src/core/mimo_rx.c",
+        "line": 73,
+        "text": "EM3D_STEP(\"chol.fwd\", i, i); /* @step chol.fwd */"
+      }
+    ],
+    "chol.off": [
+      {
+        "file": "src/core/mimo_rx.c",
+        "line": 59,
+        "text": "EM3D_STEP(\"chol.off\", j, i); /* @step chol.off */"
       }
     ],
     "cordic.iter": [
@@ -101,10 +136,48 @@
         "text": "EM3D_STEP(\"crc.shift\", i, i); /* @step crc.shift */"
       }
     ],
+    "dpd.done": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1537,
+        "text": "EM3D_STEP(\"dpd.done\", method, 0); /* @step dpd.done */"
+      },
+      {
+        "file": "src/core/algo.c",
+        "line": 1634,
+        "text": "EM3D_STEP(\"dpd.done\", method, 0); /* @step dpd.done */"
+      }
+    ],
+    "dpd.ila": [
+      {
+        "file": "src/core/nr_rf.c",
+        "line": 155,
+        "text": "EM3D_STEP(\"dpd.ila\", it, 0); /* @step dpd.ila */"
+      }
+    ],
+    "dpd.lms": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1566,
+        "text": "EM3D_STEP(\"dpd.lms\", it, i); /* @step dpd.lms */"
+      },
+      {
+        "file": "src/core/algo.c",
+        "line": 1570,
+        "text": "EM3D_STEP(\"dpd.lms\", it, n); /* @step dpd.lms */"
+      }
+    ],
+    "dpd.rls": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1614,
+        "text": "EM3D_STEP(\"dpd.rls\", 0, i); /* @step dpd.rls */"
+      }
+    ],
     "fft.bitrev": [
       {
         "file": "src/core/algo.c",
-        "line": 436,
+        "line": 560,
         "text": "EM3D_SCALAR(\"j\", j); EM3D_STEP(\"fft.bitrev\", 0, i); /* @step fft.bitrev */"
       },
       {
@@ -116,7 +189,7 @@
     "fft.butterfly": [
       {
         "file": "src/core/algo.c",
-        "line": 453,
+        "line": 577,
         "text": "EM3D_STEP(\"fft.butterfly\", stage + 1, i); /* @step fft.butterfly */"
       },
       {
@@ -128,7 +201,7 @@
     "fft.input": [
       {
         "file": "src/core/algo.c",
-        "line": 428,
+        "line": 552,
         "text": "EM3D_STEP(\"fft.input\", 0, 0); /* @step fft.input */"
       },
       {
@@ -140,7 +213,7 @@
     "fft.stage": [
       {
         "file": "src/core/algo.c",
-        "line": 444,
+        "line": 568,
         "text": "EM3D_SCALAR(\"len\", len); EM3D_STEP(\"fft.stage\", stage + 1, 0); /* @step fft.stage */"
       },
       {
@@ -184,6 +257,39 @@
         "text": "EM3D_STEP(\"gold.skip\", skip, 0); /* @step gold.skip */"
       }
     ],
+    "kb.best": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1302,
+        "text": "EM3D_STEP(\"kb.best\", 0, best_s0); /* @step kb.best */"
+      }
+    ],
+    "kb.done": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1377,
+        "text": "EM3D_STEP(\"kb.done\", nvis, 0); /* @step kb.done */"
+      }
+    ],
+    "kb.expand": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1277,
+        "text": "EM3D_STEP(\"kb.expand\", 1, i); /* @step kb.expand */"
+      },
+      {
+        "file": "src/core/algo.c",
+        "line": 1295,
+        "text": "EM3D_STEP(\"kb.expand\", 0, s0); /* @step kb.expand */"
+      }
+    ],
+    "kb.keep": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1288,
+        "text": "EM3D_STEP(\"kb.keep\", 1, s1); /* @step kb.keep */"
+      }
+    ],
     "ldpc.init": [
       {
         "file": "src/core/nrldpc.c",
@@ -222,35 +328,35 @@
     "ldpc74.app": [
       {
         "file": "src/core/algo.c",
-        "line": 563,
+        "line": 687,
         "text": "EM3D_STEP(\"ldpc74.app\", it, r); /* @step ldpc74.app */"
       }
     ],
     "ldpc74.check": [
       {
         "file": "src/core/algo.c",
-        "line": 575,
+        "line": 699,
         "text": "EM3D_STEP(\"ldpc74.check\", it, -1); /* @step ldpc74.check */"
       }
     ],
     "ldpc74.cnu": [
       {
         "file": "src/core/algo.c",
-        "line": 555,
+        "line": 679,
         "text": "EM3D_STEP(\"ldpc74.cnu\", it, r); /* @step ldpc74.cnu */"
       }
     ],
     "ldpc74.init": [
       {
         "file": "src/core/algo.c",
-        "line": 533,
+        "line": 657,
         "text": "EM3D_STEP(\"ldpc74.init\", 0, 0); /* @step ldpc74.init */"
       }
     ],
     "ldpc74.q": [
       {
         "file": "src/core/algo.c",
-        "line": 543,
+        "line": 667,
         "text": "EM3D_STEP(\"ldpc74.q\", it, r); /* @step ldpc74.q */"
       }
     ],
@@ -306,7 +412,7 @@
     "olla.mcs": [
       {
         "file": "src/core/algo.c",
-        "line": 901,
+        "line": 1025,
         "text": "EM3D_STEP(\"olla.mcs\", i, mcs); /* @step olla.mcs */"
       }
     ],
@@ -315,6 +421,55 @@
         "file": "src/core/nr_rx.c",
         "line": 285,
         "text": "EM3D_STEP(\"olla.update\", (int)(o->n_ack + o->n_nack), ack); /* @step olla.update */"
+      }
+    ],
+    "pf.jain": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1487,
+        "text": "EM3D_STEP(\"pf.jain\", 0, 0); /* @step pf.jain */"
+      }
+    ],
+    "pf.metric": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1471,
+        "text": "EM3D_STEP(\"pf.metric\", tt, best); /* @step pf.metric */"
+      }
+    ],
+    "pf.update": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1479,
+        "text": "EM3D_STEP(\"pf.update\", tt, best); /* @step pf.update */"
+      }
+    ],
+    "pmi.best": [
+      {
+        "file": "src/core/nr_csi.c",
+        "line": 276,
+        "text": "EM3D_STEP(\"pmi.best\", 1, best_p); /* @step pmi.best */"
+      }
+    ],
+    "pmi.cw": [
+      {
+        "file": "src/core/nr_csi.c",
+        "line": 273,
+        "text": "EM3D_STEP(\"pmi.cw\", 1, p); /* @step pmi.cw */"
+      }
+    ],
+    "pmi.ri": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1431,
+        "text": "EM3D_STEP(\"pmi.ri\", ri, p1); /* @step pmi.ri */"
+      }
+    ],
+    "pmi.svd": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1419,
+        "text": "EM3D_STEP(\"pmi.svd\", 0, 0); /* @step pmi.svd */"
       }
     ],
     "polar.combine": [
@@ -348,7 +503,7 @@
     "pss.cfo": [
       {
         "file": "src/core/algo.c",
-        "line": 863,
+        "line": 987,
         "text": "EM3D_STEP(\"pss.cfo\", 3, best_t); /* @step pss.cfo */"
       },
       {
@@ -360,13 +515,27 @@
     "pss.corr": [
       {
         "file": "src/core/algo.c",
-        "line": 853,
+        "line": 977,
         "text": "EM3D_STEP(\"pss.corr\", id2, tau); /* @step pss.corr */"
       },
       {
         "file": "src/core/nr_rx.c",
         "line": 130,
         "text": "EM3D_STEP(\"pss.corr\", id2, t); /* @step pss.corr */"
+      }
+    ],
+    "qr.done": [
+      {
+        "file": "src/core/mimo_rx.c",
+        "line": 291,
+        "text": "EM3D_STEP(\"qr.done\", nt, 0); /* @step qr.done */"
+      }
+    ],
+    "qr.givens": [
+      {
+        "file": "src/core/mimo_rx.c",
+        "line": 283,
+        "text": "EM3D_STEP(\"qr.givens\", col, row); /* @step qr.givens */"
       }
     ],
     "rm.interleave": [
@@ -388,6 +557,13 @@
         "file": "src/core/nr_tx.c",
         "line": 324,
         "text": "EM3D_STEP(\"rm.select\", 1, j); /* @step rm.select */"
+      }
+    ],
+    "sbr.done": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1110,
+        "text": "EM3D_STEP(\"sbr.done\", 0, pl.n); /* @step sbr.done */"
       }
     ],
     "sbr.escape": [
@@ -416,6 +592,27 @@
         "file": "src/core/rt3.c",
         "line": 1309,
         "text": "EM3D_STEP(\"sbr.transmit\", depth, ti); /* @step sbr.transmit */"
+      }
+    ],
+    "sd.leaf": [
+      {
+        "file": "src/core/mimo_rx.c",
+        "line": 467,
+        "text": "EM3D_SCALAR(\"ped\", d_next); EM3D_STEP(\"sd.leaf\", 0, ctx->n_fullpath); /* @step sd.leaf */"
+      }
+    ],
+    "sd.prune": [
+      {
+        "file": "src/core/mimo_rx.c",
+        "line": 453,
+        "text": "EM3D_STEP(\"sd.prune\", layer, k); /* @step sd.prune */"
+      }
+    ],
+    "sd.visit": [
+      {
+        "file": "src/core/mimo_rx.c",
+        "line": 456,
+        "text": "EM3D_STEP(\"sd.visit\", layer, k); /* @step sd.visit */"
       }
     ],
     "sss.corr": [
@@ -451,6 +648,27 @@
         "file": "src/core/scene.c",
         "line": 880,
         "text": "EM3D_STEP(\"tri.v\", 2, 0); /* @step tri.v */"
+      }
+    ],
+    "turbo.bcjr1": [
+      {
+        "file": "src/core/lte_turbo.c",
+        "line": 310,
+        "text": "EM3D_STEP(\"turbo.bcjr1\", it, 0); /* @step turbo.bcjr1 */"
+      }
+    ],
+    "turbo.done": [
+      {
+        "file": "src/core/algo.c",
+        "line": 1187,
+        "text": "EM3D_STEP(\"turbo.done\", used, nerr); /* @step turbo.done */"
+      }
+    ],
+    "turbo.iter": [
+      {
+        "file": "src/core/lte_turbo.c",
+        "line": 329,
+        "text": "EM3D_STEP(\"turbo.iter\", it, diffs); /* @step turbo.iter */"
       }
     ]
   }

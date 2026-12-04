@@ -1,5 +1,6 @@
 /* nr_rf.c — 射频与数字前端, 见 include/em3d/nr_rf.h */
 #include "em3d/nr_rf.h"
+#include "em3d/trace.h"
 #include "em3d/nr_grid.h"
 #include "em3d/math3.h"
 
@@ -145,6 +146,13 @@ int nr_dpd_train(const NrMemPoly *pa, const float *x, int n, int K, int M, int n
         nr_mp_apply(pa, z, y, n);
         for (int i = 0; i < 2 * n; i++) y[i] = (float)(y[i] / g);
         rc = mp_fit(y, z, n, K, M, loading, dpd);   /* 后失真器: y/G -> z, 复制为预失真器 */
+        double e2 = 0;
+        for (int i = 0; i < n; i++) {
+            double dr = z[2 * i] - y[2 * i], di = z[2 * i + 1] - y[2 * i + 1];
+            e2 += dr * dr + di * di;
+        }
+        EM3D_SCALAR("e2", e2 / (n > 0 ? n : 1)); EM3D_SCALAR("g", g);
+        EM3D_STEP("dpd.ila", it, 0); /* @step dpd.ila */
     }
     free(z); free(y);
     return rc;

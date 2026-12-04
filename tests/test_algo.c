@@ -200,6 +200,18 @@ int main(void) {
         { "s15", algo_run_olla,   { .seed = 3, .p = {0.1, 0.5, 20} } },
         { "s16", algo_run_quant,  { .seed = 3, .p = {8, 4, 1} } },
         { "s17", algo_run_cordic, { .seed = 3, .p = {8, 30} } },
+        { "s12", algo_run_ce,     { .seed = 3, .p = {10} } },
+        { "s18", algo_run_sbr,    { .seed = 3, .p = {8} } },
+        { "s19", algo_run_turbo,  { .seed = 3, .p = {2.0, 4} } },
+        { "s20", algo_run_chol,   { .seed = 3, .p = {4} } },
+        { "s21", algo_run_qr,     { .seed = 3, .p = {0} } },
+        { "s22", algo_run_kbest,  { .seed = 3, .p = {0, 2} } },
+        { "s22b",algo_run_kbest,  { .seed = 3, .p = {1, 2} } },
+        { "s23", algo_run_pmi,    { .seed = 3, .p = {0.3} } },
+        { "s24", algo_run_pf,     { .seed = 3, .p = {24, 8, 1} } },
+        { "s25", algo_run_dpd,    { .seed = 3, .p = {0, 0} } },
+        { "s25b",algo_run_dpd,    { .seed = 3, .p = {1, 0.08} } },
+        { "s25c",algo_run_dpd,    { .seed = 3, .p = {2, 0.99} } },
     };
     int n_ok = 0;
     for (size_t i = 0; i < sizeof jobs / sizeof jobs[0]; i++) {
@@ -210,7 +222,7 @@ int main(void) {
         else printf("  [info] %s rc=%d frames=%ld\n", jobs[i].id, rc, nf);
         algo_forget(b); anim_bus_free(b);
     }
-    CHECK("14 other algorithm animations produce frames", n_ok == 14);
+    CHECK("26 other algorithm animations produce frames", n_ok == 26);
 
     /* 条件断点表达式用真实 FFT trace */
     {

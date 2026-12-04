@@ -1,5 +1,6 @@
 /* mimo_rx.c — 融合基带 CTP-MIMO & PDS-MIMO 完整实现 */
 #include "em3d/mimo_rx.h"
+#include "em3d/trace.h"
 #include <math.h>
 #include <string.h>
 #if defined(__SSE2__)
@@ -48,10 +49,14 @@ int mimo_cholesky_decomp(const NeCovMat *rnn, int mrc_en, int diag_load_exp,
         }
         double ljj = sqrt(sum);
         L[j][j] = c2(ljj, 0.0);
+        EM3D_SCALAR("ljj", ljj); EM3D_SCALAR("sum", sum);
+        EM3D_STEP("chol.diag", j, j); /* @step chol.diag */
         for (int i = j + 1; i < n; i++) {
             C2 s = R[i][j];
             for (int k = 0; k < j; k++) s = c2sub(s, c2mul(L[i][k], c2conj(L[j][k])));
             L[i][j] = c2scale(s, 1.0 / ljj);
+            EM3D_SCALAR("lij_re", L[i][j].re); EM3D_SCALAR("lij_im", L[i][j].im);
+            EM3D_STEP("chol.off", j, i); /* @step chol.off */
         }
     }
     return 0;
@@ -64,6 +69,8 @@ void mimo_forward_subst(const C2 L[MIMO_MAX_RX][MIMO_MAX_RX], int n_rx,
         for (int j = 0; j < i; j++) s = c2sub(s, c2mul(L[i][j], out[j]));
         double lii = L[i][i].re > 1e-15 ? L[i][i].re : 1e-15;
         out[i] = c2scale(s, 1.0 / lii);
+        EM3D_SCALAR("fwd_re", out[i].re); EM3D_SCALAR("fwd_im", out[i].im);
+        EM3D_STEP("chol.fwd", i, i); /* @step chol.fwd */
     }
 }
 
@@ -272,6 +279,8 @@ static void augmented_givens_qrd(const C2 H[MIMO_MAX_RX][MIMO_MAX_LAYERS],
             }
 #endif
             M[row][col] = c2(0.0, 0.0);
+            EM3D_SCALAR("cg", cg); EM3D_SCALAR("sg", sg); EM3D_SCALAR("r", r);
+            EM3D_STEP("qr.givens", col, row); /* @step qr.givens */
         }
     }
 
@@ -279,6 +288,7 @@ static void augmented_givens_qrd(const C2 H[MIMO_MAX_RX][MIMO_MAX_LAYERS],
         for (int j = 0; j < nt; j++) R[i][j] = (j >= i) ? M[i][j] : c2(0.0, 0.0);
         z[i] = M[i][nt];
     }
+    EM3D_STEP("qr.done", nt, 0); /* @step qr.done */
 }
 
 /* 上三角矩阵 R 显式求逆 A = R^-1 (融合基带 PDS-MIMO 3.5.1.1 闭合公式) */
@@ -438,7 +448,12 @@ static void rml_dfs(RmlCtx *ctx, int layer, double dist_acc,
     for (int k = 0; k < nc; k++) {
         C2 diff = c2sub(e, c2scale(cands[k], rii));
         double d_next = dist_acc + c2abs2(diff);
-        if (d_next >= ctx->T_rad) continue; /* ET 球半径剪枝 */
+        EM3D_SCALAR("ped", d_next); EM3D_SCALAR("radius", ctx->T_rad);
+        if (d_next >= ctx->T_rad) {
+            EM3D_STEP("sd.prune", layer, k); /* @step sd.prune */
+            continue; /* ET 球半径剪枝 */
+        }
+        EM3D_STEP("sd.visit", layer, k); /* @step sd.visit */
         s_cur[layer] = cands[k];
         bits_cur[layer] = cbits[k];
         if (layer > 0) {
@@ -449,6 +464,7 @@ static void rml_dfs(RmlCtx *ctx, int layer, double dist_acc,
             for (int l = 0; l < ctx->nt; l++) s_norm2 += c2abs2(s_cur[l]);
             double d_ml = d_next - s_norm2;
             ctx->n_fullpath++;
+            EM3D_SCALAR("ped", d_next); EM3D_STEP("sd.leaf", 0, ctx->n_fullpath); /* @step sd.leaf */
             if (d_ml < ctx->d_min) {
                 ctx->d_min = d_ml;
                 for (int l = 0; l < ctx->nt; l++) ctx->s_best[l] = s_cur[l];

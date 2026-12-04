@@ -9,6 +9,12 @@
 #include "em3d/fxp.h"
 #include "em3d/nr_rx.h"
 #include "em3d/pdcch_rx.h"
+#include "em3d/rt3.h"
+#include "em3d/cir.h"
+#include "em3d/mimo_rx.h"
+#include "em3d/ne_engine.h"
+#include "em3d/nr_rf.h"
+#include "em3d/nr_sls.h"
 #include "nr_phy_internal.h"
 #include <math.h>
 #include <stdio.h>
@@ -175,6 +181,77 @@ static const char *L_CORDIC[] = {
     "cos + j sin \xe2\x86\x90 unfold(x, y)",
 };
 
+
+static const char *L_SBR[] = {
+    "for each ray from TX:",
+    "  hit \u2190 scene_hit(p, d)",
+    "  if miss: deposit and escape",
+    "  \u0393 \u2190 fresnel_gamma(\u03b5r, \u03c3, \u03b8i)    // r = d - 2(d\u00b7n)n",
+    "  T \u2190 slab_transmit(...)          // power split |\u0393|\u00b2, |T|\u00b2",
+    "  recurse reflect / transmit until thresh or max_ref",
+    "paths \u2190 deposit at RX tube",
+};
+static const char *L_CE[] = {
+    "for each DMRS RE:  H_LS = Y/X",
+    "LS linear interpolate across SC",
+    "DFT: cir = IDFT(H_p), window to CP, H = DFT(cir)",
+    "LMMSE: w = R_hp (R_pp + \u03c3\u00b2 I)^{-1}",
+    "H_hat = w \u00b7 H_LS;  compare MSE",
+};
+static const char *L_TURBO[] = {
+    "encode: two RSC + QPP interleaver",
+    "for it = 1 .. I_max:",
+    "  BCJR_1: L_e = L_app - L_a - L_s",
+    "  interleave L_e \u2192 decoder 2",
+    "  BCJR_2; deinterleave L_e \u2192 decoder 1",
+    "  plot (I_A, I_E) on EXIT chart",
+    "stop if decisions stable",
+};
+static const char *L_CHOL[] = {
+    "A \u2190 Hermitian PD (R_nn + load)",
+    "for j = 0 .. n-1:",
+    "  L_jj = sqrt(A_jj - \u03a3 |L_jk|\u00b2)",
+    "  L_ij = (A_ij - \u03a3 L_ik L_jk*) / L_jj",
+    "forward: L z = b",
+};
+static const char *L_QR[] = {
+    "M \u2190 [H; \u03c3 I | y; 0]",
+    "for each column:",
+    "  phase-rotate pivot to real",
+    "  Givens (c,s) zeros entry below",
+    "back-substitute R s = z",
+};
+static const char *L_KB[] = {
+    "QR: y' = R s + n'",
+    "from last layer: PED = |y'_i - \u03a3 R_ij s_j|\u00b2",
+    "RML/DFS: depth-first, shrink radius at a leaf",
+    "prune if PED \u2265 radius",
+    "K-best: keep K smallest PED per layer (width-first)",
+    "output the min-PED leaf",
+};
+static const char *L_PMI[] = {
+    "SVD(H) \u2192 singular values (ideal cap.)",
+    "for each Type I codeword W:",
+    "  compute post-MMSE SINR / capacity",
+    "pick PMI* = argmax",
+    "RI = argmax_r \u03a3 C(rank=r)",
+};
+static const char *L_PF[] = {
+    "for each TTI:",
+    "  r_i \u2190 inst. rate from SINR_i",
+    "  m_i \u2190 r_i / R\u0304_i          // PF",
+    "  schedule u* = argmax m",
+    "  R\u0304 \u2190 (1-1/T_c) R\u0304 + r_sched/T_c",
+    "Jain index on mean throughput",
+};
+static const char *L_DPD[] = {
+    "\u03c6_{k,m}[n] = x[n-m] |x[n-m]|^{2k}",
+    "ILA: LS fit post-inverse, copy to predistorter",
+    "LMS: w \u2190 w + \u03bc e conj(\u03c6)",
+    "RLS: gain k, P update, faster than LMS",
+    "copy w \u2192 predistorter, check residual e",
+};
+
 #define SC(id, algo, pit, arr) { id, algo, pit, arr, (int)(sizeof(arr)/sizeof((arr)[0])) }
 static const AlgoScript SCRIPTS[] = {
     SC("s01.fft8",     "fft",     "DIT \xe5\x9c\xa8\xe8\xbe\x93\xe5\x85\xa5\xe4\xbd\x8d\xe5\x8f\x8d\xe8\xbd\xac, DIF \xe5\x9c\xa8\xe8\xbe\x93\xe5\x87\xba; \xe6\x97\x8b\xe8\xbd\xac\xe5\x9b\xa0\xe5\xad\x90\xe7\xac\xa6\xe5\x8f\xb7\xe5\x86\xb3\xe5\xae\x9a FFT/IFFT", L_FFT),
@@ -193,6 +270,15 @@ static const AlgoScript SCRIPTS[] = {
     SC("s15.olla",     "olla",    "\xe6\xad\xa5\xe9\x95\xbf\xe6\xaf\x94\xe4\xb8\x8d\xe5\xaf\xb9\xe4\xbc\x9a\xe6\x94\xb6\xe6\x95\x9b\xe5\x88\xb0\xe9\x94\x99\xe8\xaf\xaf\xe7\x9a\x84 BLER; OLLA \xe4\xbf\xae\xe7\x9a\x84\xe6\x98\xaf CQI \xe5\x81\x8f\xe5\xb7\xae", L_OLLA),
     SC("s16.quant",    "quant",   "-2^(W-1) \xe5\x8f\x96\xe7\xbb\x9d\xe5\xaf\xb9\xe5\x80\xbc\xe4\xbc\x9a\xe6\xba\xa2\xe5\x87\xba; \xe6\x88\xaa\xe6\x96\xad\xe6\x9c\x89\xe7\x9b\xb4\xe6\xb5\x81\xe5\x81\x8f\xe5\xb7\xae", L_QUANT),
     SC("s17.cordic",   "cordic",  "\xe4\xb8\x8d\xe8\xa1\xa5\xe5\x81\xbf K \xe4\xbc\x9a\xe6\x94\xbe\xe5\xa4\xa7\xe7\xba\xa6 1.647 \xe5\x80\x8d; \xe8\xbf\xad\xe4\xbb\xa3\xe6\xac\xa1\xe6\x95\xb0\xe8\xb6\x85\xe8\xbf\x87\xe4\xbd\x8d\xe5\xae\xbd\xe6\xb2\xa1\xe6\x9c\x89\xe6\x84\x8f\xe4\xb9\x89", L_CORDIC),
+    SC("s12.ce",      "ce",      "DFT 去噪在导频带宽边缘会泄漏; Wiener 先验失配时可能不如 LS", L_CE),
+    SC("s18.sbr",     "sbr",     "射线数加倍不保证收敛; 反射和透射不是二选一; 镜像法只适用于平面", L_SBR),
+    SC("s19.turbo",   "turbo",   "外信息不能包含先验和系统信息; EXIT 假设长块", L_TURBO),
+    SC("s20.chol",    "chol",    "只对 Hermitian 正定成立; 对角加载是 MMSE 本身的项", L_CHOL),
+    SC("s21.qr",      "qr",      "c,s 不需要显式求角度; 增广 QR 等价于 MMSE 正规方程", L_QR),
+    SC("s22.kbest",   "kbest",   "球译码复杂度随 SNR 变; K-best 只是近似 ML, 便于固定时延硬件", L_KB),
+    SC("s23.pmi",     "pmi",     "rank 越高不一定越好; PMI 搜索用的是估计信道", L_PMI),
+    SC("s24.pf",      "pf",      "PF 不是平均分资源; T_c 过小或过大都会改变公平性", L_PF),
+    SC("s25.dpd",     "dpd",     "间接学习对 PA 输出噪声敏感; μ 太大会发散; DPD 不能突破饱和功率", L_DPD),
 };
 #undef SC
 
@@ -254,6 +340,44 @@ static const Form FORMS[] = {
     { "fxq.fit",       "fit to width {idx},  y={y},  sat={sat}", 2 },
     { "cordic.iter",   "i={idx}, x={x}, y={y}, z={z}", 2 },
     { "cordic.out",    "cos={cos}, sin={sin}", 5 },
+    { "sbr.escape",    "miss, path length L={L}, amp={amp_db} dB", 2 },
+    { "sbr.hit",       "hit tri={tri}, L={L}, amp={amp_db} dB", 1 },
+    { "sbr.reflect",   "cos θi={cos_i}, Γ → {refl_db} dB", 3 },
+    { "sbr.transmit",  "T → {trans_db} dB", 4 },
+    { "sbr.done",      "npath={npath}", 6 },
+    { "ce.ls",         "H_LS at SC={p_sc}", 0 },
+    { "ce.interp",     "linear interp, lo={lo}, w={w}", 1 },
+    { "ce.idft",       "IDFT tap {idx}", 2 },
+    { "ce.window",     "delay window={idx}", 2 },
+    { "ce.dft",        "DFT bin {idx}", 2 },
+    { "ce.lmmse",      "Wiener weight at SC={idx}", 3 },
+    { "ce.mse",        "MSE LS={mse_ls}, DFT={mse_dft}, LMMSE={mse_lmmse}", 4 },
+    { "turbo.bcjr1",   "BCJR1  I_A={I_a}, I_E={I_e}", 2 },
+    { "turbo.iter",    "iter {iter}: I_E={I_e}, diffs={diffs}", 5 },
+    { "turbo.done",    "iters={iters}, bit errors={nerr}", 6 },
+    { "chol.diag",     "L_jj = sqrt(A_jj - Σ|L_jk|²) = {ljj}", 2 },
+    { "chol.off",      "L_ij = {lij_re}+{lij_im}j", 3 },
+    { "chol.fwd",      "z_i = {fwd_re}+{fwd_im}j", 4 },
+    { "qr.givens",     "c={cg}, s={sg}, r={r}", 3 },
+    { "qr.done",       "R, z ready", 4 },
+    { "sd.visit",      "PED={ped}, layer={iter}", 1 },
+    { "sd.prune",      "PED={ped} ≥ radius={radius}, prune", 3 },
+    { "sd.leaf",       "leaf PED={ped}", 2 },
+    { "kb.expand",     "expand layer={iter}, PED={ped}", 1 },
+    { "kb.keep",       "keep K survivors, PED={ped}", 4 },
+    { "kb.best",       "best PED={ped}", 5 },
+    { "kb.done",       "visited={nvis}", 5 },
+    { "pmi.svd",       "σ = [{s0}, {s1}]", 0 },
+    { "pmi.cw",        "codeword {idx}, pwr={pwr}", 2 },
+    { "pmi.best",      "PMI* = {best_p}, pwr={best_v}", 3 },
+    { "pmi.ri",        "C(rank1)={C1}, C(rank2)={C2}, RI={RI}", 4 },
+    { "pf.metric",     "u*={best}, m_i shown, r={r}", 2 },
+    { "pf.update",     "R̄ ← (1-1/T_c) R̄ + r/T_c", 4 },
+    { "pf.jain",       "Jain = {jain}", 5 },
+    { "dpd.ila",       "ILA iter {iter}, e²={e2}", 1 },
+    { "dpd.lms",       "LMS e²={e2}, μ={mu}", 2 },
+    { "dpd.rls",       "RLS e²={e2}, λ={lam}", 3 },
+    { "dpd.done",      "residual e² / pwr = {e2}", 4 },
 };
 
 int algo_pseudo_line(const char *anchor) {
@@ -944,6 +1068,571 @@ int algo_run_cordic(const AnimArgs *a, AnimBus *b) {
     char cfg[64]; snprintf(cfg, sizeof cfg, "{\"iters\":%d,\"deg\":%.3g}", iters, a->p[1]);
     Em3dTrace *t = begin_tr("cordic", cfg, a->seed);
     fxb_cordic_nco(ph0, inc, n, iters, 16, co, so);
+    end_tr(t);
+    return emit(b, t, NULL, NULL);
+}
+
+/* ---- P11 补齐: SBR / CE / Turbo / Chol / QR / 球译码·K-best / PMI / PF / DPD ---- */
+
+int algo_run_sbr(const AnimArgs *a, AnimBus *b) {
+    Scene s;
+    make_boxes(&s);
+    Rt3Cfg cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.tx = v3(0.0f, 10.0f, 4.0f);
+    cfg.freq_ghz = 3.5f;
+    cfg.tx_dbm = 30.0f;
+    cfg.tx_gain = 0.0f;
+    cfg.rx_gain = 0.0f;
+    int nr = (int)a->p[0];
+    if (nr < 4) nr = 8;
+    if (nr > 48) nr = 48;
+    cfg.nrays = nr;
+    cfg.max_ref = 2;
+    cfg.max_trans = 0;
+    cfg.pol = 0;
+    cfg.coherent = 1;
+    cfg.capture = 1.0f;
+    cfg.thresh_db = -40.0f;
+    cfg.rx_h = 4.0f;
+    cfg.diffraction = 0;
+    cfg.max_diff = 0;
+    cfg.prop_mask = RT3_PROP_LOS | RT3_PROP_REFL1 | RT3_PROP_REFL2;
+    V3 rx = v3(32.0f, 12.0f, 4.0f);
+    PathList pl;
+    memset(&pl, 0, sizeof pl);
+    char js[64];
+    snprintf(js, sizeof js, "{\"nrays\":%d}", nr);
+    Em3dTrace *t = begin_tr("sbr", js, a->seed);
+    em3d_trace_set_filter(t, "sbr.");
+    rt3_probe(&s, &cfg, rx, &pl);
+    EM3D_SCALAR("npath", pl.n);
+    EM3D_STEP("sbr.done", 0, pl.n); /* @step sbr.done */
+    end_tr(t);
+    scene_free(&s);
+    return emit(b, t, NULL, NULL);
+}
+
+int algo_run_ce(const AnimArgs *a, AnimBus *b) {
+    const int n_sc = 24, n_pil = 6;
+    int p_sc[6];
+    C2 hp[6], h_true[24], h_ls[24], h_dft[24], h_lmmse[24];
+    double tau = 0.35; /* 归一化 rms 时延 (相对子载波间隔的倒数) */
+    double snr_db = a->p[0] != 0 ? a->p[0] : 10.0;
+    double nvar = 0.5 / pow(10.0, snr_db / 10.0);
+    uint32_t rng = (uint32_t)(a->seed ? a->seed : 1);
+    for (int i = 0; i < n_pil; i++) p_sc[i] = 2 + 4 * i;
+    for (int k = 0; k < n_sc; k++) {
+        double ph = -2.0 * M_PI * tau * k / n_sc;
+        h_true[k] = c2(1.0 + 0.4 * cos(ph), 0.4 * sin(ph));
+    }
+    for (int i = 0; i < n_pil; i++) {
+        int k = p_sc[i];
+        hp[i] = c2(h_true[k].re + sqrt(nvar) * gauss01(&rng),
+                   h_true[k].im + sqrt(nvar) * gauss01(&rng));
+    }
+    char js[80];
+    snprintf(js, sizeof js, "{\"n_sc\":24,\"snr\":%.3g}", snr_db);
+    Em3dTrace *t = begin_tr("ce", js, a->seed);
+    em3d_trace_set_filter(t, "ce.");
+    nr_ce_estimate_1d(NR_CE_LS_LINEAR, n_sc, n_pil, p_sc, hp, nvar, tau, h_ls);
+    nr_ce_estimate_1d(NR_CE_DFT,       n_sc, n_pil, p_sc, hp, nvar, tau, h_dft);
+    nr_ce_estimate_1d(NR_CE_LMMSE,     n_sc, n_pil, p_sc, hp, nvar, tau, h_lmmse);
+    /* 三种估计相对真值的 MSE, 便于对照 */
+    double e_ls = 0, e_dft = 0, e_l = 0;
+    for (int k = 0; k < n_sc; k++) {
+        e_ls  += c2abs2(c2sub(h_ls[k], h_true[k]));
+        e_dft += c2abs2(c2sub(h_dft[k], h_true[k]));
+        e_l   += c2abs2(c2sub(h_lmmse[k], h_true[k]));
+    }
+    EM3D_SCALAR("mse_ls", e_ls / n_sc);
+    EM3D_SCALAR("mse_dft", e_dft / n_sc);
+    EM3D_SCALAR("mse_lmmse", e_l / n_sc);
+    EM3D_STEP("ce.mse", 0, 0); /* @step ce.mse */
+    end_tr(t);
+    return emit(b, t, NULL, NULL);
+}
+
+int algo_run_turbo(const AnimArgs *a, AnimBus *b) {
+    int K_eff = 40, K_qpp = 0, f1 = 0, f2 = 0;
+    lte_turbo_pick_qpp(K_eff, &K_qpp, &f1, &f2);
+    if (K_qpp < 40) K_qpp = 40;
+    int ncb = 3 * K_qpp + 12;
+    uint8_t *u = (uint8_t *)calloc((size_t)K_qpp, 1);
+    uint8_t *cb = (uint8_t *)calloc((size_t)ncb, 1);
+    uint8_t *uh = (uint8_t *)calloc((size_t)K_qpp, 1);
+    float *llr = (float *)calloc((size_t)ncb, sizeof(float));
+    if (!u || !cb || !uh || !llr) { free(u); free(cb); free(uh); free(llr); return -1; }
+    uint32_t rng = (uint32_t)(a->seed ? a->seed : 1);
+    for (int i = 0; i < K_eff; i++) u[i] = (uint8_t)((lcg(&rng) >> 16) & 1);
+    lte_turbo_encode_cb(u, K_eff, K_qpp, f1, f2, cb);
+    double snr = a->p[0] != 0 ? a->p[0] : 1.5;
+    double sig = sqrt(0.5 / pow(10.0, snr / 10.0));
+    for (int i = 0; i < ncb; i++) {
+        double x = 1.0 - 2.0 * (cb[i] & 1);
+        double y = x + sig * gauss01(&rng);
+        llr[i] = (float)((2.0 * y) / (sig * sig + 1e-12));
+    }
+    int maxit = (int)a->p[1];
+    if (maxit < 1) maxit = 4;
+    if (maxit > 6) maxit = 6;
+    char js[80];
+    snprintf(js, sizeof js, "{\"K\":%d,\"snr\":%.3g}", K_eff, snr);
+    Em3dTrace *t = begin_tr("turbo", js, a->seed);
+    em3d_trace_set_filter(t, "turbo.");
+    int used = lte_turbo_decode_cb(llr, K_eff, K_qpp, f1, f2, maxit, uh);
+    int nerr = 0;
+    for (int i = 0; i < K_eff; i++) nerr += uh[i] != u[i];
+    EM3D_SCALAR("nerr", nerr); EM3D_SCALAR("iters", used);
+    EM3D_STEP("turbo.done", used, nerr); /* @step turbo.done */
+    end_tr(t);
+    free(u); free(cb); free(uh); free(llr);
+    return emit(b, t, NULL, NULL);
+}
+
+static void fill_herm_cov(NeCovMat *R, int n, uint32_t *rng, double load) {
+    memset(R, 0, sizeof *R);
+    R->n_rx = n;
+    C2 A[4][4];
+    memset(A, 0, sizeof A);
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < n; j++)
+            A[i][j] = c2(gauss01(rng), gauss01(rng));
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+            C2 s = c2(i == j ? load : 0, 0);
+            for (int k = 0; k < n; k++) s = c2add(s, c2mul(A[i][k], c2conj(A[j][k])));
+            R->m[i][j] = s;
+        }
+    }
+}
+
+int algo_run_chol(const AnimArgs *a, AnimBus *b) {
+    int n = (int)a->p[0];
+    if (n < 2) n = 4;
+    if (n > 4) n = 4;
+    NeCovMat R;
+    uint32_t rng = (uint32_t)(a->seed ? a->seed : 1);
+    fill_herm_cov(&R, n, &rng, 0.25);
+    C2 L[MIMO_MAX_RX][MIMO_MAX_RX];
+    C2 y[4], z[4];
+    for (int i = 0; i < n; i++) y[i] = c2(gauss01(&rng), gauss01(&rng));
+    char js[40];
+    snprintf(js, sizeof js, "{\"n\":%d}", n);
+    Em3dTrace *t = begin_tr("chol", js, a->seed);
+    em3d_trace_set_filter(t, "chol.");
+    if (mimo_cholesky_decomp(&R, 0, 0, L) != 0) { end_tr(t); em3d_trace_free(t); return -1; }
+    mimo_forward_subst(L, n, y, z);
+    end_tr(t);
+    return emit(b, t, NULL, NULL);
+}
+
+int algo_run_qr(const AnimArgs *a, AnimBus *b) {
+    MimoCfg cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.n_rx = 2;
+    cfg.n_layers = 2;
+    cfg.qm = 2;
+    cfg.algo = MIMO_ALG_MMSE;
+    cfg.t_rho = 32.0;
+    uint32_t rng = (uint32_t)(a->seed ? a->seed : 1);
+    C2 H[2 * 2], y[2], sh[2];
+    float llr[4];
+    C2 L[MIMO_MAX_RX][MIMO_MAX_RX];
+    memset(L, 0, sizeof L);
+    /* 白化后单位噪声: L = I */
+    for (int i = 0; i < 2; i++) L[i][i] = c2(1, 0);
+    for (int i = 0; i < 4; i++) H[i] = c2(0.7 * gauss01(&rng), 0.7 * gauss01(&rng));
+    /* 保证不满秩退化: 加强对角 */
+    H[0] = c2add(H[0], c2(1.2, 0));
+    H[3] = c2add(H[3], c2(1.1, 0));
+    for (int i = 0; i < 2; i++) y[i] = c2(gauss01(&rng), gauss01(&rng));
+    (void)a;
+    char js[32];
+    snprintf(js, sizeof js, "{\"nt\":2}");
+    Em3dTrace *t = begin_tr("qr", js, a->seed);
+    em3d_trace_set_filter(t, "qr.");
+    pds_mimo_detect_re(&cfg, L, H, y, llr, sh);
+    end_tr(t);
+    return emit(b, t, NULL, NULL);
+}
+
+/* 教学 K-best (仓库原先只有 rml_dfs 深度优先): 2×2 QPSK, 每层保留 K 个最小 PED */
+static int kbest_2x2_qpsk(const C2 R[2][2], const C2 z[2], int K,
+                          C2 *s_hat, int *nvis) {
+    const double c = 1.0 / sqrt(2.0);
+    const C2 alphabet[4] = {
+        { c, c }, { c, -c }, { -c, c }, { -c, -c }
+    };
+    if (K < 1) K = 2;
+    if (K > 4) K = 4;
+    /* 底层 (layer 1) */
+    double ped1[4];
+    int ord[4];
+    for (int i = 0; i < 4; i++) {
+        C2 e = c2sub(z[1], c2scale(alphabet[i], R[1][1].re));
+        ped1[i] = c2abs2(e);
+        ord[i] = i;
+        EM3D_SCALAR("ped", ped1[i]);
+        EM3D_STEP("kb.expand", 1, i); /* @step kb.expand */
+    }
+    for (int i = 0; i < 3; i++)
+        for (int j = i + 1; j < 4; j++)
+            if (ped1[ord[j]] < ped1[ord[i]]) { int tmp = ord[i]; ord[i] = ord[j]; ord[j] = tmp; }
+    int nv = 0;
+    double best = 1e300;
+    int best_s0 = 0, best_s1 = 0;
+    for (int k = 0; k < K; k++) {
+        int s1 = ord[k];
+        EM3D_SCALAR("ped", ped1[s1]);
+        EM3D_STEP("kb.keep", 1, s1); /* @step kb.keep */
+        for (int s0 = 0; s0 < 4; s0++) {
+            C2 pred = c2add(c2scale(alphabet[s0], R[0][0].re),
+                            c2mul(R[0][1], alphabet[s1]));
+            double ped = ped1[s1] + c2abs2(c2sub(z[0], pred));
+            nv++;
+            EM3D_SCALAR("ped", ped);
+            EM3D_STEP("kb.expand", 0, s0); /* @step kb.expand */
+            if (ped < best) { best = ped; best_s0 = s0; best_s1 = s1; }
+        }
+    }
+    if (s_hat) { s_hat[0] = alphabet[best_s0]; s_hat[1] = alphabet[best_s1]; }
+    if (nvis) *nvis = nv;
+    EM3D_SCALAR("ped", best);
+    EM3D_STEP("kb.best", 0, best_s0); /* @step kb.best */
+    return 0;
+}
+
+int algo_run_kbest(const AnimArgs *a, AnimBus *b) {
+    int method = (int)a->p[0]; /* 0 = 仓库 RML/球译码, 1 = 教学 K-best */
+    uint32_t rng = (uint32_t)(a->seed ? a->seed : 1);
+    MimoCfg cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.n_rx = 2;
+    cfg.n_layers = 2;
+    cfg.qm = 2;
+    cfg.algo = MIMO_ALG_RML;
+    cfg.t_rho = 32.0;
+    C2 H[4], y[2], sh[2], L[MIMO_MAX_RX][MIMO_MAX_RX];
+    float llr[4];
+    memset(L, 0, sizeof L);
+    for (int i = 0; i < 2; i++) L[i][i] = c2(1, 0);
+    /* 温和信道 + 已知符号, 便于对照 */
+    H[0] = c2(1.1, 0.1); H[1] = c2(0.2, -0.15);
+    H[2] = c2(0.15, 0.2); H[3] = c2(1.0, -0.1);
+    const double c = 1.0 / sqrt(2.0);
+    C2 s_tx[2] = { { c, c }, { -c, c } };
+    for (int r = 0; r < 2; r++) {
+        C2 acc = c2(0, 0);
+        acc = c2add(acc, c2mul(H[r * 2 + 0], s_tx[0]));
+        acc = c2add(acc, c2mul(H[r * 2 + 1], s_tx[1]));
+        y[r] = c2add(acc, c2(0.15 * gauss01(&rng), 0.15 * gauss01(&rng)));
+    }
+    char js[48];
+    snprintf(js, sizeof js, "{\"method\":%d}", method);
+    Em3dTrace *t = begin_tr(method == 1 ? "kbest" : "sd", js, a->seed);
+    if (method == 1) {
+        /* 用同一套增广 QRD (MMSE 检测路径) 取出 R、z, 再跑教学 K-best */
+        em3d_trace_set_filter(t, "qr.,kb.");
+        cfg.algo = MIMO_ALG_MMSE;
+        pds_mimo_detect_re(&cfg, L, H, y, llr, sh);
+        /* 再构造 R、z: 对 [H; I] 做一次相同的检测只为 QRD 步骤已记录;
+           K-best 用正规方程的简易 R: 对 2×2 直接算 QR 对照 — 用 H 的薄 QR 近似:
+           这里用增广 MMSE 的均衡输出对照, 同时用 H 做显式 R 分解给 K-best. */
+        C2 R2[2][2], z2[2];
+        /* Gram 上三角: 对教学规模直接用 H 做 Givens (调用 MMSE 已走过 qr.givens).
+           用 H 与 y 手工做 2×2 上三角供 K-best 使用, 与球译码同一观测. */
+        C2 h00 = H[0], h01 = H[1], h10 = H[2], h11 = H[3];
+        double a00 = c2abs(h00);
+        C2 ph = a00 > 1e-15 ? c2scale(c2conj(h00), 1.0 / a00) : c2(1, 0);
+        C2 r0 = c2mul(ph, h00), r1 = c2mul(ph, h01), y0 = c2mul(ph, y[0]);
+        C2 h10p = h10, h11p = h11, y1p = y[1];
+        double aa = r0.re, bb = h10p.re; /* 简化: 再把第二行与第一行做实 Givens 不够严谨;
+            完整 2×2 复 QR: */
+        (void)aa; (void)bb;
+        /* 完整: 对行 1 用 Givens 消 h10 */
+        double babs = c2abs(h10p);
+        if (babs > 1e-15) {
+            C2 phr = c2scale(c2conj(h10p), 1.0 / babs);
+            h10p = c2mul(phr, h10p); h11p = c2mul(phr, h11p); y1p = c2mul(phr, y1p);
+        }
+        double cg, sg, rr;
+        rr = hypot(r0.re, h10p.re);
+        cg = (rr > 1e-15) ? r0.re / rr : 1.0;
+        sg = (rr > 1e-15) ? h10p.re / rr : 0.0;
+        C2 n00 = c2add(c2scale(r0, cg), c2scale(h10p, sg));
+        C2 n01 = c2add(c2scale(r1, cg), c2scale(h11p, sg));
+        C2 nz0 = c2add(c2scale(y0, cg), c2scale(y1p, sg));
+        C2 n11 = c2add(c2scale(r1, -sg), c2scale(h11p, cg));
+        C2 nz1 = c2add(c2scale(y0, -sg), c2scale(y1p, cg));
+        /* 把 R11 旋为实数 */
+        double pabs = c2abs(n11);
+        C2 php = pabs > 1e-15 ? c2scale(c2conj(n11), 1.0 / pabs) : c2(1, 0);
+        n11 = c2mul(php, n11); nz1 = c2mul(php, nz1); n11.im = 0;
+        R2[0][0] = n00; R2[0][1] = n01; R2[1][0] = c2(0, 0); R2[1][1] = n11;
+        z2[0] = nz0; z2[1] = nz1;
+        int nvis = 0;
+        kbest_2x2_qpsk(R2, z2, (int)(a->p[1] > 0 ? a->p[1] : 2), sh, &nvis);
+        EM3D_SCALAR("nvis", nvis);
+        EM3D_STEP("kb.done", nvis, 0); /* @step kb.done */
+    } else {
+        em3d_trace_set_filter(t, "sd.,qr.");
+        pds_mimo_detect_re(&cfg, L, H, y, llr, sh);
+    }
+    end_tr(t);
+    return emit(b, t, NULL, NULL);
+}
+
+int algo_run_pmi(const AnimArgs *a, AnimBus *b) {
+    const int n_sc = 8, n_rx = 2, n_tx = 2;
+    float hI[8 * 2 * 2], hQ[8 * 2 * 2];
+    uint32_t rng = (uint32_t)(a->seed ? a->seed : 1);
+    double corr = a->p[0]; /* 发射相关, 0=iid, 1=全相关 */
+    if (corr < 0) corr = 0;
+    if (corr > 0.95) corr = 0.95;
+    for (int sc = 0; sc < n_sc; sc++) {
+        for (int r = 0; r < n_rx; r++) {
+            double i0 = gauss01(&rng), q0 = gauss01(&rng);
+            double i1 = corr * i0 + sqrt(1 - corr * corr) * gauss01(&rng);
+            double q1 = corr * q0 + sqrt(1 - corr * corr) * gauss01(&rng);
+            hI[(sc * n_rx + r) * n_tx + 0] = (float)i0;
+            hQ[(sc * n_rx + r) * n_tx + 0] = (float)q0;
+            hI[(sc * n_rx + r) * n_tx + 1] = (float)i1;
+            hQ[(sc * n_rx + r) * n_tx + 1] = (float)q1;
+        }
+    }
+    /* 中心 RE 的 2×2 H 做 SVD, 对照码本容量 */
+    C2 Hc[2 * 2];
+    int mid = n_sc / 2;
+    for (int r = 0; r < 2; r++)
+        for (int t = 0; t < 2; t++)
+            Hc[r * 2 + t] = c2(hI[(mid * n_rx + r) * n_tx + t], hQ[(mid * n_rx + r) * n_tx + t]);
+    double sig[4] = {0, 0, 0, 0}; /* nr_hermitian_svd 总是写 4 个奇异值 */
+    float sinr1[4], sinr2[4], g1 = 0, g2 = 0;
+    double nvar = 0.1;
+    char js[48];
+    snprintf(js, sizeof js, "{\"corr\":%.3g}", corr);
+    Em3dTrace *t = begin_tr("pmi", js, a->seed);
+    em3d_trace_set_filter(t, "pmi.");
+    nr_hermitian_svd(Hc, 2, 2, sig);
+    EM3D_SCALAR("s0", sig[0]); EM3D_SCALAR("s1", sig[1]);
+    EM3D_STEP("pmi.svd", 0, 0); /* @step pmi.svd */
+    int p1 = nr_search_pmi(hI, hQ, n_sc, n_rx, n_tx, 1, nvar, sinr1, &g1);
+    int p2 = nr_search_pmi(hI, hQ, n_sc, n_rx, n_tx, 2, nvar, sinr2, &g2);
+    /* RI: 比较秩 1/2 的近似容量 */
+    double c1 = log2(1.0 + pow(10.0, (double)sinr1[p1 < 0 ? 0 : p1] / 10.0));
+    double c2 = 0;
+    if (p2 >= 0) {
+        /* rank2 两个流 SINR 存在 sinr2, 简化用增益差 */
+        c2 = log2(1.0 + pow(10.0, (double)g2 / 10.0)) + 1.0; /* 粗对照, 真正 SINR 已在搜索里算过 */
+    }
+    int ri = (c2 > c1) ? 2 : 1;
+    EM3D_SCALAR("C1", c1); EM3D_SCALAR("C2", c2); EM3D_SCALAR("RI", ri);
+    EM3D_STEP("pmi.ri", ri, p1); /* @step pmi.ri */
+    end_tr(t);
+    return emit(b, t, NULL, NULL);
+}
+
+int algo_run_pf(const AnimArgs *a, AnimBus *b) {
+    /* 与 nr_sls_run 相同的度量: m = log2(1+10^(SINR/10)) / R̄,
+       R̄ ← (1-1/Tc) R̄ + r_sched / Tc; 公平指数用 nr_sls_jain。
+       全网 19 站仿真见 nr_sls_run, 这里用 4 UE × 若干 TTI 讲清算法本身. */
+    int n_ue = 4, n_tti = (int)a->p[0];
+    if (n_tti < 8) n_tti = 24;
+    if (n_tti > 80) n_tti = 80;
+    double tc = a->p[1] > 0 ? a->p[1] : 8.0;
+    int sched = (int)a->p[2]; /* 0 RR, 1 PF, 2 MaxCI */
+    if (sched < 0 || sched > 2) sched = 1;
+    uint32_t rng = (uint32_t)(a->seed ? a->seed : 1);
+    double ravg[4], thr[4], mean_sinr[4] = { 3.0, 6.0, 10.0, 16.0 };
+    int ntx[4] = {0};
+    for (int u = 0; u < n_ue; u++) { ravg[u] = 1.0; thr[u] = 0; }
+    char js[80];
+    snprintf(js, sizeof js, "{\"tti\":%d,\"tc\":%.3g,\"sched\":%d}", n_tti, tc, sched);
+    Em3dTrace *t = begin_tr("pf", js, a->seed);
+    em3d_trace_set_filter(t, "pf.");
+    int rr_u = 0;
+    for (int tt = 0; tt < n_tti; tt++) {
+        double inst[4], met[4];
+        int best = 0;
+        double bestm = -1e300;
+        for (int u = 0; u < n_ue; u++) {
+            double snr = mean_sinr[u] + 3.0 * gauss01(&rng);
+            inst[u] = log2(1.0 + pow(10.0, snr / 10.0));
+            if (sched == 0) met[u] = (u == rr_u) ? 1.0 : 0.0;
+            else if (sched == 1) met[u] = inst[u] / (ravg[u] > 1e-9 ? ravg[u] : 1e-9);
+            else met[u] = inst[u];
+            if (met[u] > bestm) { bestm = met[u]; best = u; }
+        }
+        if (sched == 0) { best = rr_u; rr_u = (rr_u + 1) % n_ue; }
+        EM3D_WATCH("metric", met, EM3D_TV_F64, n_ue);
+        EM3D_WATCH("ravg", ravg, EM3D_TV_F64, n_ue);
+        EM3D_SCALAR("best", best); EM3D_SCALAR("r", inst[best]);
+        EM3D_STEP("pf.metric", tt, best); /* @step pf.metric */
+        for (int u = 0; u < n_ue; u++) {
+            double got = (u == best) ? inst[u] : 0.0;
+            ravg[u] = (1.0 - 1.0 / tc) * ravg[u] + got / tc;
+            thr[u] += got;
+            if (u == best) ntx[u]++;
+        }
+        EM3D_WATCH("ravg", ravg, EM3D_TV_F64, n_ue);
+        EM3D_STEP("pf.update", tt, best); /* @step pf.update */
+        EM3D_WATCH("metric", NULL, EM3D_TV_F64, n_ue);
+        EM3D_WATCH("ravg", NULL, EM3D_TV_F64, n_ue);
+    }
+    for (int u = 0; u < n_ue; u++) thr[u] /= n_tti;
+    double jain = nr_sls_jain(thr, n_ue);
+    EM3D_SCALAR("jain", jain);
+    EM3D_WATCH("thr", thr, EM3D_TV_F64, n_ue);
+    EM3D_STEP("pf.jain", 0, 0); /* @step pf.jain */
+    end_tr(t);
+    return emit(b, t, NULL, NULL);
+}
+
+/* 与 nr_rf.c basis 相同: φ_{k,m}[n] = x[n-m] |x[n-m]|^{2k} (教学 LMS/RLS) */
+static void dpd_basis(const float *x, int i, int K, int M, double *br, double *bi) {
+    for (int m = 0; m < M; m++) {
+        double xr = 0, xi = 0;
+        if (i - m >= 0) { xr = x[2 * (i - m)]; xi = x[2 * (i - m) + 1]; }
+        double a2 = xr * xr + xi * xi, w = 1.0;
+        for (int k = 0; k < K; k++) { br[k * M + m] = xr * w; bi[k * M + m] = xi * w; w *= a2; }
+    }
+}
+
+int algo_run_dpd(const AnimArgs *a, AnimBus *b) {
+    int method = (int)a->p[0]; /* 0 ILA (nr_dpd_train), 1 LMS 教学, 2 RLS 教学 */
+    if (method < 0 || method > 2) method = 0;
+    const int n = 48, K = 2, M = 2, P = K * M;
+    float x[2 * 48], y[2 * 48], z[2 * 48], u[2 * 48];
+    uint32_t rng = (uint32_t)(a->seed ? a->seed : 1);
+    /* 适度回退的 QPSK 块 */
+    for (int i = 0; i < n; i++) {
+        double ph = (lcg(&rng) & 3) * (M_PI / 2) + M_PI / 4;
+        double a0 = 0.35;
+        x[2 * i] = (float)(a0 * cos(ph));
+        x[2 * i + 1] = (float)(a0 * sin(ph));
+    }
+    NrMemPoly pa, dpd;
+    nr_pa_default(&pa);
+    /* 教学用把 PA 收到 2×2, 取默认模型的前 K、M 系数 */
+    pa.K = K; pa.M = M;
+    char js[48];
+    snprintf(js, sizeof js, "{\"method\":%d}", method);
+    Em3dTrace *t = begin_tr("dpd", js, a->seed);
+    em3d_trace_set_filter(t, "dpd.");
+    if (method == 0) {
+        int rc = nr_dpd_train(&pa, x, n, K, M, 4, 1e-4, &dpd);
+        (void)rc;
+        nr_mp_apply(&dpd, x, z, n);
+        nr_mp_apply(&pa, z, y, n);
+        double e2 = 0, pwr = 0;
+        for (int i = 0; i < n; i++) {
+            double dr = y[2 * i] - x[2 * i], di = y[2 * i + 1] - x[2 * i + 1];
+            e2 += dr * dr + di * di;
+            pwr += x[2 * i] * x[2 * i] + x[2 * i + 1] * x[2 * i + 1];
+        }
+        EM3D_WATCH("y", y, EM3D_TV_C32, n);
+        EM3D_SCALAR("e2", e2 / (pwr > 1e-12 ? pwr : 1));
+        EM3D_SCALAR("x0", x[0]);
+        EM3D_STEP("dpd.done", method, 0); /* @step dpd.done */
+        EM3D_WATCH("y", NULL, EM3D_TV_C32, n);
+    } else {
+        /* 间接学习: 先让 x 过 PA 得 y, 用 y 拟合前置逆, 使 ẑ ≈ x (目标线性增益约 |a00|) */
+        nr_mp_apply(&pa, x, y, n);
+        double gr = pa.re[0][0], gi = pa.im[0][0], g = hypot(gr, gi);
+        if (g < 1e-9) g = 1;
+        for (int i = 0; i < n; i++) { u[2 * i] = (float)(y[2 * i] / g); u[2 * i + 1] = (float)(y[2 * i + 1] / g); }
+        /* 后置逆输入 u=y/G, 目标 t=x */
+        double wr[8] = {0}, wi[8] = {0};
+        wr[0] = 1; /* 单位起步 */
+        if (method == 1) {
+            double mu = a->p[1] > 0 ? a->p[1] : 0.08;
+            for (int it = 0; it < 3; it++) {
+                double e2 = 0;
+                for (int i = 0; i < n; i++) {
+                    double br[8], bi[8];
+                    dpd_basis(u, i, K, M, br, bi);
+                    double zr = 0, zi = 0;
+                    for (int p = 0; p < P; p++) { zr += wr[p] * br[p] - wi[p] * bi[p]; zi += wr[p] * bi[p] + wi[p] * br[p]; }
+                    double er = x[2 * i] - zr, ei = x[2 * i + 1] - zi;
+                    e2 += er * er + ei * ei;
+                    for (int p = 0; p < P; p++) {
+                        /* w += μ e conj(φ) */
+                        wr[p] += mu * (er * br[p] + ei * bi[p]);
+                        wi[p] += mu * (ei * br[p] - er * bi[p]);
+                    }
+                    if ((i & 3) == 3) {
+                        EM3D_SCALAR("e2", e2 / (i + 1)); EM3D_SCALAR("mu", mu);
+                        EM3D_STEP("dpd.lms", it, i); /* @step dpd.lms */
+                    }
+                }
+                EM3D_SCALAR("e2", e2 / n);
+                EM3D_STEP("dpd.lms", it, n); /* @step dpd.lms */
+            }
+        } else {
+            /* RLS, λ 接近 1 */
+            double lam = a->p[1] > 0 ? a->p[1] : 0.99;
+            double Pr[64], Pi[64]; /* P 矩阵 P×P */
+            memset(Pr, 0, sizeof Pr); memset(Pi, 0, sizeof Pi);
+            for (int i = 0; i < P; i++) Pr[i * P + i] = 100.0;
+            for (int i = 0; i < n; i++) {
+                double br[8], bi[8];
+                dpd_basis(u, i, K, M, br, bi);
+                /* π = P φ, k = π / (λ + φ^H π) */
+                double pir[8] = {0}, pii[8] = {0};
+                for (int r = 0; r < P; r++)
+                    for (int c = 0; c < P; c++) {
+                        pir[r] += Pr[r * P + c] * br[c] - Pi[r * P + c] * bi[c];
+                        pii[r] += Pr[r * P + c] * bi[c] + Pi[r * P + c] * br[c];
+                    }
+                double denr = lam, deni = 0;
+                for (int p = 0; p < P; p++) { denr += br[p] * pir[p] + bi[p] * pii[p]; deni += br[p] * pii[p] - bi[p] * pir[p]; }
+                double inv = 1.0 / (denr * denr + deni * deni + 1e-18);
+                double kr[8], ki[8];
+                for (int p = 0; p < P; p++) {
+                    kr[p] = (pir[p] * denr + pii[p] * deni) * inv;
+                    ki[p] = (pii[p] * denr - pir[p] * deni) * inv;
+                }
+                double zr = 0, zi = 0;
+                for (int p = 0; p < P; p++) { zr += wr[p] * br[p] - wi[p] * bi[p]; zi += wr[p] * bi[p] + wi[p] * br[p]; }
+                double er = x[2 * i] - zr, ei = x[2 * i + 1] - zi;
+                for (int p = 0; p < P; p++) {
+                    wr[p] += kr[p] * er - ki[p] * ei;
+                    wi[p] += kr[p] * ei + ki[p] * er;
+                }
+                /* P ← (P - k φ^H P) / λ   (用 π = Pφ, 即 P - k π^H) */
+                for (int r = 0; r < P; r++)
+                    for (int c = 0; c < P; c++) {
+                        double nr_ = Pr[r * P + c] - (kr[r] * pir[c] + ki[r] * pii[c]);
+                        double ni_ = Pi[r * P + c] - (ki[r] * pir[c] - kr[r] * pii[c]);
+                        Pr[r * P + c] = nr_ / lam;
+                        Pi[r * P + c] = ni_ / lam;
+                    }
+                if ((i & 3) == 3 || i == n - 1) {
+                    double e2 = er * er + ei * ei;
+                    EM3D_SCALAR("e2", e2); EM3D_SCALAR("lam", lam);
+                    EM3D_STEP("dpd.rls", 0, i); /* @step dpd.rls */
+                }
+            }
+        }
+        /* 把系数装进预失真器, 过一遍 PA 看误差 */
+        memset(&dpd, 0, sizeof dpd);
+        dpd.K = K; dpd.M = M;
+        for (int k = 0; k < K; k++) for (int m = 0; m < M; m++) {
+            dpd.re[k][m] = wr[k * M + m];
+            dpd.im[k][m] = wi[k * M + m];
+        }
+        nr_mp_apply(&dpd, x, z, n);
+        nr_mp_apply(&pa, z, y, n);
+        double e2 = 0, pwr = 0;
+        for (int i = 0; i < n; i++) {
+            double dr = y[2 * i] / g - x[2 * i], di = y[2 * i + 1] / g - x[2 * i + 1];
+            e2 += dr * dr + di * di;
+            pwr += x[2 * i] * x[2 * i] + x[2 * i + 1] * x[2 * i + 1];
+        }
+        EM3D_SCALAR("e2", e2 / (pwr > 1e-12 ? pwr : 1));
+        EM3D_STEP("dpd.done", method, 0); /* @step dpd.done */
+    }
     end_tr(t);
     return emit(b, t, NULL, NULL);
 }

@@ -1,4 +1,4 @@
-/* anim_lib.c — 首批动画 (P10): 覆盖 L1–L2 全部课程模块 (M01–M10, M14)。
+/* anim_lib.c — 首批动画 (P10): 覆盖 L1–L2 全部课程模块 (M01–M10, M14)，并含 L3 的 CE/SBR/Turbo/Chol/QR/K-best/PMI/PF/DPD 步进。
  * 每个 run 函数只调用 em3d 核心函数, 把每帧结果推上探针总线; 不在这里重写算法。 */
 #include "em3d/anim.h"
 #include "em3d/algo.h"
@@ -484,6 +484,42 @@ static const AnimDef DEFS[] = {
       "fxb_cordic_nco", "x,y,z,cos,sin,step.line", 2,
       { { "iters", 8, 4, 16, "迭代次数" }, { "deg", 30, 0, 180, "起始相位 (度)" } },
       "0:第 0 次迭代|-1:unfold 后的 cos/sin", algo_run_cordic },
+    { "s12.ce", "信道估计: LS → DFT 去噪 → LMMSE", "M08", "L2", "高", ANIM_TB_ITER,
+      "nr_ce_estimate_1d", "h_ls,h_est,w_lmmse,step.line", 1,
+      { { "snr_db", 10, 0, 30, "导频 SNR (dB)" } },
+      "0:导频 LS|-1:三种方法 MSE", algo_run_ce },
+    { "s18.sbr", "射线弹跳 (SBR): 反射与接收", "M06", "L2", "高", ANIM_TB_ITER,
+      "rt3_probe / probe_trace / fresnel_gamma", "amp_db,L,cos_i,step.line", 1,
+      { { "nrays", 8, 4, 48, "发射射线数" } },
+      "0:从 TX 发出|-1:路径条数", algo_run_sbr },
+    { "s19.turbo", "Turbo 迭代译码与 EXIT", "M03", "L3", "中", ANIM_TB_ITER,
+      "lte_turbo_decode_cb / lte_bcjr_component", "I_a,I_e,app,step.line", 2,
+      { { "snr_db", 1.5, -1, 8, "Eb 近似 SNR (dB)" }, { "max_iter", 4, 1, 6, "最大迭代" } },
+      "0:第一次 BCJR|-1:判决稳定或 I_max", algo_run_turbo },
+    { "s20.chol", "Cholesky 分解与前代", "M09", "L2", "中", ANIM_TB_ITER,
+      "mimo_cholesky_decomp, mimo_forward_subst", "ljj,sum,step.line", 1,
+      { { "n", 4, 2, 4, "维数" } },
+      "0:第 0 列对角|-1:前代完成", algo_run_chol },
+    { "s21.qr", "增广 Givens QR (MMSE)", "M09", "L2", "中", ANIM_TB_ITER,
+      "augmented_givens_qrd (via pds_mimo_detect_re)", "cg,sg,r,step.line", 0,
+      { { "unused", 0, 0, 0, "" } },
+      "0:主元相位|-1:R 与 z", algo_run_qr },
+    { "s22.kbest", "球译码 (RML) / 教学 K-best", "M09", "L3", "中", ANIM_TB_ITER,
+      "rml_dfs; 教学 K-best (仓库原无此模型)", "ped,radius,step.line", 2,
+      { { "method", 0, 0, 1, "0 RML/SD, 1 K-best" }, { "K", 2, 1, 4, "K-best 宽度" } },
+      "0:树根 / 底层|-1:最小 PED 叶子", algo_run_kbest },
+    { "s23.pmi", "预编码 PMI/RI 选择", "M09", "L2", "中", ANIM_TB_ITER,
+      "nr_search_pmi, nr_hermitian_svd", "pwr,best_p,s0,s1,step.line", 1,
+      { { "corr", 0.3, 0, 0.95, "发射相关" } },
+      "0:SVD 奇异值|-1:RI 决策", algo_run_pmi },
+    { "s24.pf", "PF / RR / Max C/I 调度", "M13", "L3", "中", ANIM_TB_ITER,
+      "与 nr_sls_run 同公式; nr_sls_jain", "metric,ravg,jain,step.line", 3,
+      { { "n_tti", 24, 8, 80, "TTI 数" }, { "tc", 8, 2, 40, "T_c (窗口)" }, { "sched", 1, 0, 2, "0 RR, 1 PF, 2 MaxCI" } },
+      "0:第一个 TTI 度量|-1:Jain 指数", algo_run_pf },
+    { "s25.dpd", "DPD 间接学习 (ILA / LMS / RLS)", "M11", "L3", "中", ANIM_TB_ITER,
+      "nr_dpd_train; 教学 LMS/RLS (与 nr_rf 同基函数)", "e2,step.line", 2,
+      { { "method", 0, 0, 2, "0 ILA, 1 LMS, 2 RLS" }, { "mu_or_lam", 0, 0, 1, "LMS μ 或 RLS λ (<=0 用默认)" } },
+      "0:第一次迭代|-1:残差", algo_run_dpd },
 };
 #define N_DEFS ((int)(sizeof DEFS / sizeof DEFS[0]))
 

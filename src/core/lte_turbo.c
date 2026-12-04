@@ -1,5 +1,6 @@
 /* lte_turbo.c — 3GPP TS 36.212 4G LTE 8状态双RSC Turbo 编解码 (QPP/Max-Log-MAP BCJR) 与 64状态 TBCC WAVA */
 #include "nr_phy_internal.h"
+#include "em3d/trace.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -298,6 +299,17 @@ int lte_turbo_decode_cb(const float *cb_llr, int K_eff, int K_qpp, int f1, int f
     for (int it = 0; it < max_iter; it++) {
         it_used = it + 1;
         lte_bcjr_component(ls0, lp1, la1, tx1, tz1, K_qpp, app, ext);
+        {
+            double ia = 0, ie = 0; int nmi = K_eff > 0 ? K_eff : K_qpp;
+            for (int i = 0; i < nmi; i++) {
+                ia += log2(1.0 + exp(-fabs((double)la1[i])));
+                ie += log2(1.0 + exp(-fabs((double)ext[i])));
+            }
+            EM3D_SCALAR("I_a", 1.0 - ia / nmi); EM3D_SCALAR("I_e", 1.0 - ie / nmi);
+            EM3D_WATCH("ext", ext, EM3D_TV_F32, K_qpp);
+            EM3D_STEP("turbo.bcjr1", it, 0); /* @step turbo.bcjr1 */
+            EM3D_WATCH("ext", NULL, EM3D_TV_F32, K_qpp);
+        }
         for (int i = 0; i < K_qpp; i++) la2[i] = ext[pi_map[i]];
         lte_bcjr_component(ls1, lp2, la2, tx2, tz2, K_qpp, app, ext);
         int diffs = 0;
@@ -308,6 +320,14 @@ int lte_turbo_decode_cb(const float *cb_llr, int K_eff, int K_qpp, int f1, int f
             if (it > 0 && b != prev[p_idx]) diffs++;
             prev[p_idx] = b;
             if (p_idx < K_eff) u_hat[p_idx] = b;
+        }
+        {
+            double ie = 0; int nmi = K_eff > 0 ? K_eff : K_qpp;
+            for (int i = 0; i < nmi; i++) ie += log2(1.0 + exp(-fabs((double)ext[i])));
+            EM3D_SCALAR("I_e", 1.0 - ie / nmi); EM3D_SCALAR("diffs", diffs);
+            EM3D_WATCH("app", app, EM3D_TV_F32, K_qpp);
+            EM3D_STEP("turbo.iter", it, diffs); /* @step turbo.iter */
+            EM3D_WATCH("app", NULL, EM3D_TV_F32, K_qpp);
         }
         if (it >= 1 && diffs == 0) break;
     }

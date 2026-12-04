@@ -100,7 +100,7 @@ static void test_registry_and_determinism(void) {
         if (strcmp(d->id, "a04.harq_ir") && strcmp(d->id, "a05.grid") && strcmp(d->id, "a06.pathloss")
             && strcmp(d->id, "s01.fft8") && strcmp(d->id, "s04.gold") && strcmp(d->id, "s05.rm")
             && strcmp(d->id, "s07.bvh") && strcmp(d->id, "s08.tri") && strcmp(d->id, "s09.traverse")
-            && strcmp(d->id, "s17.cordic")) {
+            && strcmp(d->id, "s17.cordic") && strcmp(d->id, "s18.sbr")) {
             run_id(d->id, 12, b2);
             if (anim_bus_hash(b2) == anim_bus_hash(b1)) { all_seed = 0; printf("    %s: seed has no effect\n", d->id); }
         }

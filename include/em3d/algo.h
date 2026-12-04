@@ -59,6 +59,15 @@ int algo_run_mmse(const AnimArgs *a, AnimBus *b);
 int algo_run_olla(const AnimArgs *a, AnimBus *b);
 int algo_run_quant(const AnimArgs *a, AnimBus *b);
 int algo_run_cordic(const AnimArgs *a, AnimBus *b);
+int algo_run_sbr(const AnimArgs *a, AnimBus *b);
+int algo_run_ce(const AnimArgs *a, AnimBus *b);
+int algo_run_turbo(const AnimArgs *a, AnimBus *b);
+int algo_run_chol(const AnimArgs *a, AnimBus *b);
+int algo_run_qr(const AnimArgs *a, AnimBus *b);
+int algo_run_kbest(const AnimArgs *a, AnimBus *b);
+int algo_run_pmi(const AnimArgs *a, AnimBus *b);
+int algo_run_pf(const AnimArgs *a, AnimBus *b);
+int algo_run_dpd(const AnimArgs *a, AnimBus *b);
 
 #ifdef __cplusplus
 }

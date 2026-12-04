@@ -43,7 +43,7 @@
 | 目标 | 内容 |
 |---|---|
 | `make all` | `build/libem3d_core.a` + `build/em3d_cli` |
-| `make test` | 21 个测试程序（`tests/test_*.c`，共 512 个用例）+ `tests/test_cli_repro.sh`（63 项 CLI 可复现性），任一失败即非零退出 |
+| `make test` | 21 个测试程序（`tests/test_*.c`，共 512 个用例）+ `tests/test_cli_repro.sh`（67 项 CLI 可复现性），任一失败即非零退出 |
 | `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置）+ `test_chan38901_ref.py`（TR 38.901）+ `test_nr_rx_ref.py`（接收机）+ `test_nr_rf_ref.py`（射频前端）+ `test_fxp_ref.py`（bit-true 模块）+ `test_nr_sls_ref.py`（系统级），需 numpy |
 | `make tsan` / `make asan` | 同一套测试在 ThreadSanitizer / ASan+UBSan 下运行（独立构建目录） |
 | `make bench` / `make bench-quick` | `bench/em3d_bench.c` 固定种子基准；校验和不一致时退出码 2 |
@@ -168,7 +168,7 @@ P11 把算法级 trace 接到上面同一套动画引擎，不另开板块或独
 - 学员/参考对拍：`em3d_trace_diff` 按（锚点, iter, idx）对齐，整数完全相等、浮点按 atol/rtol，返回第一处分叉的步、变量和下标；评分器和排障题可复用。
 - 入口不变：`em3d_cli anim run s01.fft8`、GUI 课程模块动画区 + 时间轴窗口（在原窗口里加伪代码高亮、公式、变量监视、下一迭代、条件断点、跳到第一处分叉）。
 
-16 个算法步进动画（教学规模与真实规模调用同一份 C 实现，例如 8 点与 128 点都走 `nr_fft_pow2`）：
+25 个算法步进动画（教学规模与真实规模调用同一份 C 实现，例如 8 点与 128 点都走 `nr_fft_pow2`；仓库里还没有的模型在下表注明为教学实现）：
 
 | id | 模块 | 内容 | 驱动 |
 |---|---|---|---|
@@ -188,9 +188,18 @@ P11 把算法级 trace 接到上面同一套动画引擎，不另开板块或独
 | s15.olla | M10 | OLLA 步长与 MCS | `nr_olla_update` |
 | s16.quant | M12 | 定点量化与饱和 | `fx_requant` |
 | s17.cordic | M12 | CORDIC 旋转迭代 | `fxb_cordic_nco` |
+| s12.ce | M08 | 信道估计: LS → DFT 去噪 → LMMSE，对照三种方法的 MSE | `nr_ce_estimate_1d`（三种模式） |
+| s18.sbr | M06 | 射线弹跳 (SBR): 反射与接收 | `rt3_probe` / `probe_trace` |
+| s19.turbo | M03 | Turbo 迭代译码与 EXIT（I_A / I_E） | `lte_turbo_decode_cb` |
+| s20.chol | M09 | Cholesky 分解与前代 | `mimo_cholesky_decomp`, `mimo_forward_subst` |
+| s21.qr | M09 | 增广 Givens QR (MMSE) | `augmented_givens_qrd`（经 `pds_mimo_detect_re`） |
+| s22.kbest | M09 | 球译码 (RML) / 教学 K-best（参数 method=0/1） | `rml_dfs`；K-best 为教学实现（仓库原先只有深度优先 RML） |
+| s23.pmi | M09 | 预编码 PMI/RI 选择 | `nr_search_pmi`, `nr_hermitian_svd` |
+| s24.pf | M13 | PF / RR / Max C/I 调度（4 UE 紧凑示意） | 与 `nr_sls_run` 同一度量公式；Jain 用 `nr_sls_jain`。完整 19 站仿真仍走 `nr_sls_run`，不在内环逐步 TRACE |
+| s25.dpd | M11 | DPD 间接学习：ILA / 教学 LMS / 教学 RLS | ILA 走 `nr_dpd_train`（生产是批量 LS）；LMS/RLS 为教学实现，基函数与 `nr_rf` 记忆多项式相同 |
 
-- 测试：`test_trace`（27 项）、`test_trace_off`（2 项，`-DEM3D_TRACE=0`）、`test_algo`（24 项：4 种输入的 8 点 FFT 对直接 DFT、768 组 Hamming 每层 APP 与独立实现逐步一致、学员实现对拍、其余 14 个动画出帧）、`test_cli_repro.sh` 增补 s01/s02（共 63 项）。
-- 未做：SBR 弹跳与完整 CE（LS→DFT→LMMSE）步进动画、Turbo/EXIT、Cholesky/QR、球译码/K-best、PMI/RI、PF 调度、DPD 间接学习；PSS 教学相关器尚未接到 `nr_cell_search` 的完整冷启动波形。
+- 测试：`test_trace`（27 项）、`test_trace_off`（2 项，`-DEM3D_TRACE=0`）、`test_algo`（24 项：4 种输入的 8 点 FFT 对直接 DFT、768 组 Hamming 每层 APP 与独立实现逐步一致、学员实现对拍、其余 26 个动画出帧，含 K-best 与 LMS/RLS 分支）、`test_cli_repro.sh` 增补 s01/s02/s12/s18/s22（共 67 项）。
+- 未做：PSS 教学相关器尚未接到 `nr_cell_search` 的完整冷启动波形；UTD 不在本仓库。
 
 ## 系统级 (`nr_sls.h`)
 

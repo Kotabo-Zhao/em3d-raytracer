@@ -38,7 +38,7 @@ CORE_OBJS := $(patsubst src/core/%.c,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 CORE_LIB  := $(BUILD_DIR)/libem3d_core.a
 CLI_BIN   := $(BUILD_DIR)/em3d_cli
 BENCH_BIN := $(BUILD_DIR)/em3d_bench
-TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety $(BUILD_DIR)/test_gpu_pack $(BUILD_DIR)/test_bvh_brute $(BUILD_DIR)/test_run_meta $(BUILD_DIR)/test_nr_grid $(BUILD_DIR)/test_chan38901 $(BUILD_DIR)/test_nr_rx $(BUILD_DIR)/test_nr_rf
+TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety $(BUILD_DIR)/test_gpu_pack $(BUILD_DIR)/test_bvh_brute $(BUILD_DIR)/test_run_meta $(BUILD_DIR)/test_nr_grid $(BUILD_DIR)/test_chan38901 $(BUILD_DIR)/test_nr_rx $(BUILD_DIR)/test_nr_rf $(BUILD_DIR)/test_fxp
 
 WINCC     ?= x86_64-w64-mingw32-gcc
 WINCXX    ?= x86_64-w64-mingw32-g++

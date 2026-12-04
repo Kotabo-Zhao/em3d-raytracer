@@ -186,7 +186,8 @@ int fxb_cordic_nco(uint32_t phase0, uint32_t inc, int n, int iters, int out_bits
     int64_t at[30];
     double k = 1.0;
     for (int i = 0; i < iters; i++) { at[i] = round_half_away(atan(ldexp(1.0, -i)) / (2 * FX_PI) * 4294967296.0); k *= sqrt(1.0 + ldexp(1.0, -2 * i)); }
-    const int64_t x0 = round_half_away(ldexp(1.0, out_bits - 2) / k);
+    const int G = 4;   /* 内部保护位: 抵消 iters 次截断移位的累积误差, 最后一次舍入回输出位宽 */
+    const int64_t x0 = round_half_away(ldexp(1.0, out_bits - 2 + G) / k);
     uint32_t ph = phase0;
     for (int s = 0; s < n; s++, ph += inc) {
         const uint32_t q = (ph + 0x20000000u) >> 30;          /* 最近的 π/2 倍数 */
@@ -204,15 +205,15 @@ int fxb_cordic_nco(uint32_t phase0, uint32_t inc, int n, int iters, int out_bits
         case 2: c = -x; sn = -y; break;
         default: c = y; sn = -x; break;
         }
-        co[s] = (int32_t)c; so[s] = (int32_t)sn;
+        co[s] = (int32_t)fx_shift(c, G, FX_ROUND); so[s] = (int32_t)fx_shift(sn, G, FX_ROUND);
     }
     return 0;
 }
 
 /* ---------------- max-log LLR ---------------- */
-static int32_t llr_out(int64_t metric, int32_t gain, int shift, int llr_bits) {
-    const FxFmt o = fx_fmt(llr_bits, 0, 1, FX_ROUND, FX_SAT);
-    return (int32_t)fx_fit(fx_shift(metric * gain, shift, FX_ROUND), &o, NULL);
+static int32_t llr_out(int64_t metric, int32_t gain, int shift, int llr_bits) {   /* 对称饱和 ±(2^(b-1) - 1) */
+    const int64_t mx = ((int64_t)1 << (llr_bits - 1)) - 1, v = fx_shift(metric * gain, shift, FX_ROUND);
+    return (int32_t)(v > mx ? mx : v < -mx ? -mx : v);
 }
 
 void fxb_llr_demod(const int32_t *yi, const int32_t *yq, int n, int qm, int32_t a, int32_t gain, int shift, int llr_bits, int32_t *llr) {
@@ -290,10 +291,10 @@ static const FxbModuleInfo k_mod[] = {
     { "cnu", "s6.0 (q=6 LLR)", "|·| u5.0, min1/min2/索引/符号积", "s6.0",
       "与链路 ldpc_q_bits=6 一致; offset 1 LSB; 饱和对称到 ±31",
       "比较树 log2(deg) 级 + 1 级输出, 时延 ceil(log2 deg)+2 周期, 吞吐 1 校验节点/周期" },
-    { "cordic", "u32.0 相位 (2π = 2^32)", "x/y s(B).(B-2), z s32.0, atan ROM", "s16.14 cos/sin",
-      "16 次迭代角度误差 < 2^-16 rad; 预乘 1/K 后幅度 1.0 留 1 位余量",
+    { "cordic", "u32.0 相位 (2π = 2^32)", "x/y s(B+4).(B+2) (4 位保护位), z s32.0, atan ROM", "s16.14 cos/sin",
+      "16 次迭代角度误差 < 2^-16 rad; 4 位保护位吸收逐级截断误差 (< 2 LSB); 预乘 1/K 后幅度 1.0 留 1 位余量",
       "每次迭代 1 级流水, 时延 iters+1 周期, 吞吐 1 样点/周期" },
-    { "llr", "s16.12 (I/Q 均衡输出)", "度量 s32.24 (4a·y 等)", "s8.0 LLR",
+    { "llr", "s16.12 (I/Q 均衡输出)", "度量 s32.24 (4a·y 等)", "s8.0 LLR (对称饱和 ±127)",
       "max-log 分段线性 (精确到 max-log); gain/shift 合并 1/σ² 与输出定标",
       "乘法 1 级 + 选择 1 级 + 舍入饱和 1 级, 时延 3 周期, 吞吐 1 RE/周期" },
     { "mmse2x2", "H、y: s16.12; σ²: u16.12", "G、z: s32.24 (实际取 int64); det s32.24; recip = round(2^44/det)", "x̂: s16.12",

@@ -52,10 +52,10 @@ int  fxb_fft(int32_t *re, int32_t *im, int n, int dw, int tw_bits, int inverse);
 /* offset min-sum 校验节点: in[deg] 为 q 位有符号 LLR, out_i = Π_{j≠i} sign · max(min_{j≠i}|in_j| - offset, 0), 饱和到 q 位 */
 void fxb_cnu_minsum(const int32_t *in, int deg, int offset, int q_bits, int32_t *out);
 /* CORDIC NCO: 32 位相位累加器 (步进 phase_inc), n 个样点, iters 次迭代, 输出 s(out_bits).(out_bits-2) 的 cos / sin
-   (x0 预乘 1/K, 象限预旋转); 返回 0 */
+   (x0 预乘 1/K, 象限预旋转, 内部 4 位保护位, 输出前四舍五入); 返回 0 */
 int  fxb_cordic_nco(uint32_t phase0, uint32_t phase_inc, int n, int iters, int out_bits, int32_t *cos_out, int32_t *sin_out);
 /* max-log LLR (逐轴分段线性, 38.211 Gray 映射): qm = 2 (QPSK) / 4 (16QAM); y 为 s(dw).f 的 I/Q, a_raw = 星座单位 a·2^f
-   (QPSK a = 1/√2, 16QAM a = 1/√10), LLR = metric · gain >> shift, 饱和到 llr_bits; 输出顺序与 38.211 比特序一致 */
+   (QPSK a = 1/√2, 16QAM a = 1/√10), LLR = metric · gain >> shift (四舍五入), 对称饱和到 ±(2^(llr_bits-1)-1); 输出顺序与 38.211 比特序一致 */
 void fxb_llr_demod(const int32_t *yi, const int32_t *yq, int n, int qm, int32_t a_raw, int32_t gain, int shift, int llr_bits, int32_t *llr);
 /* 2×2 MMSE: H (行主序 4 个复数) 与 y (2 个复数) 为 s16.12, sigma2 为 u16.12; 输出 x_hat 2 个复数 s16.12
    内部: G = H^H H + σ²I (s32.24), det (s48.48 -> 截到 s32.24), recip = round(2^44 / det) (整数除法), x = adj(G) H^H y · recip

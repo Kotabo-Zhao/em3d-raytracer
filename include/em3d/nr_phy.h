@@ -6,6 +6,7 @@
 #include "em3d/cir.h"
 #include "em3d/ne_engine.h"
 #include "em3d/mimo_rx.h"
+#include "em3d/json.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -294,6 +295,11 @@ typedef struct {
     float  rx_psd_noise_dbm;       /* 频谱仪每 bin 实测噪声底噪 (dBm) */
     float  aclr_left_db;           /* 左邻道泄漏比 ACLR-L (dB) */
     float  aclr_right_db;          /* 右邻道泄漏比 ACLR-R (dB) */
+    /* 统计口径 (nr_run / nr_run_avg / nr_run_until 填写) */
+    int    n_tb_run;               /* 实际仿真的 TB 数 */
+    int    n_tb_err;               /* 其中 CRC 失败的 TB 数 */
+    double bler_ci_lo;             /* BLER 95% Wilson 置信区间下界 */
+    double bler_ci_hi;             /* BLER 95% Wilson 置信区间上界 */
 } NrResult;
 
 #define NR_SWEEP_PTS 7
@@ -305,6 +311,10 @@ typedef struct {
     float bler_q6[NR_SWEEP_PTS];
     float nmse_lmmse[NR_SWEEP_PTS];
     float nmse_ls[NR_SWEEP_PTS];
+    /* bler_irc 的 95% Wilson 置信区间与样本量 (GUI 画误差棒) */
+    float bler_irc_lo[NR_SWEEP_PTS];
+    float bler_irc_hi[NR_SWEEP_PTS];
+    int   n_tb_irc[NR_SWEEP_PTS];
 } NrSweepResult;
 
 
@@ -329,6 +339,53 @@ void nr_demod_maxlog(const float *rI, const float *rQ, const float *var_axis,
 int nr_run(const NrCfg *cfg, const PathList *pl, NrResult *out);
 int nr_run_avg(const NrCfg *cfg, const PathList *pl, int n_tb, NrResult *out);
 int nr_sweep_snr(const NrCfg *base_cfg, const PathList *pl, NrSweepResult *out);
+
+/* ---------- 统计: BLER 置信区间与停止规则 ----------
+ * Wilson score 区间: k 次错误 / n 次试验, z = 1.96 对应 95%。n = 0 时返回 [0, 1]。 */
+void nr_wilson_ci(int k, int n, double z, double *lo, double *hi);
+/* 按批运行直到 CRC 错误数 >= min_err 或 TB 数 >= max_tb (先到者为准), 至少 min_tb 个 TB。
+ * TB i 的种子与 nr_run_avg(cfg, n_tb>i) 中第 i 个 TB 完全相同, 所以 nr_run_until(min_err=0, max_tb=N)
+ * 与 nr_run_avg(N) 仿真的是同一组 TB: 错误计数与 BLER 完全一致, 其余均值只差浮点求和顺序。 */
+int nr_run_until(const NrCfg *cfg, const PathList *pl, int min_err, int min_tb, int max_tb, NrResult *out);
+
+/* ---------- 探针: 逐级中间结果导出 (信道估计 / 均衡 / LLR) ----------
+ * nr_run_probe 与 nr_run 走同一条代码路径, 只是在首次传输 (tx = 0) 的各级输出处回调 sink。
+ * 已登记的探针 (名称, dtype, 形状):
+ *   ce.h_true    C64 [n_sc, n_rx, n_lay]   真实频域信道 (含 STO 等效相位)
+ *   ce.h_est     C64 [n_sc, n_rx, n_lay]   信道估计输出
+ *   eq.x_tx      C64 [n_data_re, n_lay]    发端调制符号 (参考)
+ *   eq.s_hat     C64 [n_data_re, n_lay]    MIMO 均衡/检测输出
+ *   llr.raw      F32 [G]                   解扰前比特 LLR (正值倾向 0)
+ *   llr.descr    F32 [G]                   解扰后比特 LLR (送入解速率匹配)
+ *   llr.tx_bits  U8  [G]                   解扰后应得的发端编码比特 (参考)
+ * dtype 取值同 em3d/npy.h 的 Em3dNpyType。 */
+typedef void (*NrProbeFn)(void *user, const char *name, int dtype, int ndim, const int *shape, const void *data);
+typedef struct {
+    NrProbeFn fn;
+    void     *user;
+} NrProbeSink;
+int nr_run_probe(const NrCfg *cfg, const PathList *pl, const NrProbeSink *sink, NrResult *out);
+/* 便捷封装: 每个探针写成 dir/<name>.npy, 并写 dir/meta.json (git、配置哈希、种子、完整配置) */
+int nr_run_dump_npy(const NrCfg *cfg, const PathList *pl, const char *dir, NrResult *out);
+
+/* ---------- 配置: 字段表、JSON 读写、配置哈希 (实现在 nr_cfg.c) ---------- */
+int         nr_cfg_field_count(void);
+const char *nr_cfg_field_name(int i);
+int         nr_cfg_field_layout(int i, size_t *off, size_t *size);
+int         nr_cfg_set(NrCfg *cfg, const char *key, double value);          /* 0 = 成功 */
+int         nr_cfg_set_str(NrCfg *cfg, const char *key, const char *value); /* 枚举名或数字文本 */
+int         nr_cfg_get(const NrCfg *cfg, const char *key, double *value);
+/* 用 JSON object 覆盖 cfg 中出现的字段; 未知字段、类型或范围错误返回 -1 并写 err */
+int         nr_cfg_from_json(NrCfg *cfg, const Em3dJsonNode *obj, char *err, size_t err_cap);
+/* 规范化 JSON (字段表顺序, 枚举写名称, 浮点最短往返); 返回所需长度 (不含 NUL), 用法同 snprintf。
+ * indent = NULL 时输出单行紧凑格式 (配置哈希即对该文本做 FNV-1a 64) */
+size_t      nr_cfg_to_json(const NrCfg *cfg, char *buf, size_t cap, const char *indent);
+uint64_t    nr_cfg_hash(const NrCfg *cfg);
+uint64_t    em3d_hash64(const void *data, size_t len);
+void        em3d_fmt_double(char *buf, size_t cap, double v);
+/* 脚本绑定辅助: 结构体大小 ("NrCfg" / "NrResult" / "PathList") 与结果标量按名读取 */
+size_t      em3d_sizeof(const char *type_name);
+int         nr_result_get(const NrResult *res, const char *key, double *value);
 int nr_export_sc_probe_md(const NrResult *res, const char *md_path, const char *csv_path);
 /* 3GPP TS 38.214 4端口 Type I 码本 & LTE TS 36.211 4Tx Householder 码本生成 */
 void nr_pmi_codeword_4tx(int is_lte, int rank, int pmi, C2 W[16]);

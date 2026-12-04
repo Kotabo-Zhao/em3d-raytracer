@@ -265,6 +265,125 @@ static void draw_rf_frontend_lab(void) {
     }
 }
 
+/* 系统级 (nr_sls): 19/7 站 wrap-around + RSRP 关联 + 几何 SINR + RR/PF/MaxCI 调度 + EESM/OLLA; 同 em3d_cli sls.
+   嵌在左栏 "4. 射频损伤 / 3D邻区基站" 面板, 是单小区 "多站SINR CDF" 视图的系统级延伸 */
+static void sls_cdf(const double *v, int n, std::vector<float> &x, std::vector<float> &y) {
+    std::vector<double> t(v, v + n);
+    std::sort(t.begin(), t.end());
+    x.resize(n); y.resize(n);
+    for (int i = 0; i < n; i++) { x[i] = (float)t[i]; y[i] = (float)(i + 1) / (float)n; }
+}
+static void draw_sls_lab(void) {
+    if (!ImGui::TreeNode("系统级: 多小区 SINR / 调度 / 吞吐 CDF / 下倾网规 (em3d_cli sls)")) return;
+    static NrSlsCfg s_c = [] { NrSlsCfg c; nr_sls_default(&c); c.n_rings = 1; c.ue_per_cell = 6; c.n_tti = 200; return c; }();
+    static std::vector<float> s_gx, s_gy, s_tx[3], s_ty[3], s_ux, s_uy, s_us, s_sx, s_sy, s_tilt, s_te, s_tm;
+    static double s_sum[3][4];
+    static bool s_have = false, s_have_thr = false, s_all = true;
+    static double s_best = NAN;
+    int rings = s_c.n_rings;
+    ImGui::RadioButton("7 站##sls", &rings, 1); ImGui::SameLine(); ImGui::RadioButton("19 站##sls", &rings, 2); ImGui::SameLine();
+    bool wrap = s_c.wrap != 0;
+    ImGui::Checkbox("wrap-around##sls", &wrap);
+    s_c.n_rings = rings; s_c.wrap = wrap ? 1 : 0;
+    help_tip("wrap-around: 每条链路取 7 个平移副本里最近的站, 外圈小区也能看到完整干扰环; 关掉后外圈 SINR 虚高");
+    float isd = (float)s_c.isd_m, tilt = (float)s_c.tilt_deg, ind = (float)s_c.indoor_frac;
+    if (ImGui::SliderFloat("站间距 ISD##sls", &isd, 200.0f, 1732.0f, "%.0f m")) s_c.isd_m = isd;
+    if (ImGui::SliderFloat("下倾##sls", &tilt, 0.0f, 20.0f, "%.1f°")) s_c.tilt_deg = tilt;
+    if (ImGui::SliderFloat("室内 UE 比例##sls", &ind, 0.0f, 1.0f, "%.2f")) s_c.indoor_frac = ind;
+    ImGui::SliderInt("每扇区 UE##sls", &s_c.ue_per_cell, 1, 20);
+    ImGui::SliderInt("TTI 数##sls", &s_c.n_tti, 50, 1000);
+    static const char *sch[3] = { "RR 轮询", "PF 比例公平", "Max-C/I" };
+    ImGui::Combo("调度器##sls", &s_c.sched, sch, 3); ImGui::SameLine(); ImGui::Checkbox("三种对比##sls", &s_all);
+    bool olla = s_c.olla != 0;
+    if (ImGui::Checkbox("OLLA##sls", &olla)) s_c.olla = olla ? 1 : 0;
+    ImGui::SameLine(); ImGui::SetNextItemWidth(S(90.0f));
+    ImGui::SliderInt("CQI 延迟 (TTI)##sls", &s_c.cqi_delay, 0, 16);
+    const bool geo = ImGui::Button("撒点 (几何 SINR)##sls"); ImGui::SameLine();
+    const bool run = ImGui::Button("运行调度 (吞吐)##sls"); ImGui::SameLine();
+    const bool sweep = ImGui::Button("下倾扫描 0~20°##sls");
+    help_tip("PF 度量 log2(1+SINR̂)/R̄ 逐子带选 UE; 链路到系统映射用 EESM 有效 SINR → MCS 表 1 阈值 → BLER; 干扰按平均功率 (教学简化)");
+    if (geo || run) {
+        NrSlsResult r;
+        if (nr_sls_drop(&s_c, &r) == 0) {
+            sls_cdf(r.geo_sinr_db, r.n_ue, s_gx, s_gy);
+            s_ux.resize(r.n_ue); s_uy.resize(r.n_ue); s_us.resize(r.n_ue);
+            for (int u = 0; u < r.n_ue; u++) { s_ux[u] = (float)r.ue_xy[2 * u]; s_uy[u] = (float)r.ue_xy[2 * u + 1]; s_us[u] = (float)r.geo_sinr_db[u]; }
+            s_sx.resize(r.n_site); s_sy.resize(r.n_site);
+            for (int k = 0; k < r.n_site; k++) { s_sx[k] = (float)r.site_xy[2 * k]; s_sy[k] = (float)r.site_xy[2 * k + 1]; }
+            s_sum[0][0] = r.sinr_p5; s_sum[0][1] = r.sinr_p50; s_sum[0][2] = r.sinr_p95;
+            s_have = true;
+            nr_sls_free(&r);
+        }
+        s_have_thr = false;
+    }
+    if (run) {
+        for (int k = 0; k < 3; k++) {
+            if (!s_all && k != s_c.sched) { s_tx[k].clear(); continue; }
+            NrSlsCfg c = s_c; c.sched = k;
+            NrSlsResult r;
+            if (nr_sls_run(&c, &r) != 0) continue;
+            sls_cdf(r.thr_mbps, r.n_ue, s_tx[k], s_ty[k]);
+            s_sum[k][0] = r.cell_thr_mbps; s_sum[k][1] = r.thr_p5_mbps; s_sum[k][2] = r.jain; s_sum[k][3] = r.bler_avg;
+            nr_sls_free(&r);
+            s_have_thr = true;
+        }
+    }
+    if (sweep) {
+        double out[3 * 32];
+        int n = nr_sls_tilt_sweep(&s_c, 0.0, 20.0, 2.0, 2, out, 32, &s_best);
+        s_tilt.clear(); s_te.clear(); s_tm.clear();
+        for (int k = 0; k < n; k++) { s_tilt.push_back((float)out[3 * k]); s_te.push_back((float)out[3 * k + 1]); s_tm.push_back((float)out[3 * k + 2]); }
+    }
+    if (s_have) {
+        ImGui::Text("几何 SINR: 5%% %.1f dB | 50%% %.1f dB | 95%% %.1f dB", s_sum[0][0], s_sum[0][1], s_sum[0][2]);
+        if (ImPlot::BeginPlot("撒点与几何 SINR##slsmap", ImVec2(-1, S(220.0f)), ImPlotFlags_Equal)) {
+            ImPlot::SetupAxes("x (m)", "y (m)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+            static const char *bn[4] = { "SINR < 0 dB", "0~10 dB", "10~20 dB", "> 20 dB" };
+            static const ImVec4 bc[4] = { ImVec4(0.95f, 0.30f, 0.30f, 0.8f), ImVec4(0.98f, 0.75f, 0.25f, 0.8f), ImVec4(0.35f, 0.85f, 0.45f, 0.8f), ImVec4(0.25f, 0.65f, 0.98f, 0.8f) };
+            for (int b = 0; b < 4; b++) {
+                std::vector<float> x, y;
+                for (size_t u = 0; u < s_us.size(); u++) {
+                    int k = s_us[u] < 0 ? 0 : s_us[u] < 10 ? 1 : s_us[u] < 20 ? 2 : 3;
+                    if (k == b) { x.push_back(s_ux[u]); y.push_back(s_uy[u]); }
+                }
+                ImPlotSpec sp; sp.Marker = ImPlotMarker_Circle; sp.MarkerSize = 2.0f; sp.MarkerFillColor = bc[b]; sp.LineColor = bc[b];
+                if (!x.empty()) ImPlot::PlotScatter(bn[b], x.data(), y.data(), (int)x.size(), sp);
+            }
+            ImPlotSpec ss; ss.Marker = ImPlotMarker_Up; ss.MarkerSize = 6.0f; ss.MarkerFillColor = ImVec4(1, 1, 1, 1);
+            ImPlot::PlotScatter("站点", s_sx.data(), s_sy.data(), (int)s_sx.size(), ss);
+            ImPlot::EndPlot();
+        }
+        if (ImPlot::BeginPlot("几何 SINR CDF##slsg", ImVec2(-1, S(150.0f)))) {
+            ImPlot::SetupAxes("SINR (dB)", "CDF", ImPlotAxisFlags_AutoFit, 0);
+            ImPlot::SetupAxisLimits(ImAxis_Y1, 0, 1, ImGuiCond_Always);
+            ImPlot::PlotLine("几何 SINR", s_gx.data(), s_gy.data(), (int)s_gx.size());
+            ImPlot::EndPlot();
+        }
+    }
+    if (s_have_thr) {
+        for (int k = 0; k < 3; k++)
+            if (!s_tx[k].empty())
+                ImGui::Text("%s: 小区 %.1f Mbps | 5%% 边缘 %.2f Mbps | Jain %.2f | BLER %.3f", sch[k], s_sum[k][0], s_sum[k][1], s_sum[k][2], s_sum[k][3]);
+        if (ImPlot::BeginPlot("UE 吞吐 CDF##slst", ImVec2(-1, S(160.0f)))) {
+            ImPlot::SetupAxes("吞吐 (Mbps)", "CDF", ImPlotAxisFlags_AutoFit, 0);
+            ImPlot::SetupAxisLimits(ImAxis_Y1, 0, 1, ImGuiCond_Always);
+            for (int k = 0; k < 3; k++)
+                if (!s_tx[k].empty()) ImPlot::PlotLine(sch[k], s_tx[k].data(), s_ty[k].data(), (int)s_tx[k].size());
+            ImPlot::EndPlot();
+        }
+    }
+    if (!s_tilt.empty()) {
+        ImGui::Text("下倾扫描: 5%% 几何 SINR 最优 %.0f° (再点 \"撒点\" 前把下倾滑块设到该值即完成一轮网规闭环)", s_best);
+        if (ImPlot::BeginPlot("下倾 vs SINR 分位数##slstilt", ImVec2(-1, S(150.0f)))) {
+            ImPlot::SetupAxes("下倾 (°)", "SINR (dB)", ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+            ImPlot::PlotLine("5%", s_tilt.data(), s_te.data(), (int)s_tilt.size());
+            ImPlot::PlotLine("50%", s_tilt.data(), s_tm.data(), (int)s_tilt.size());
+            ImPlot::EndPlot();
+        }
+    }
+    ImGui::TreePop();
+}
+
 static void draw_probe_replay() {
     if (!ImGui::CollapsingHeader("探针导出与回放 (CE / 均衡 / LLR, .npy)")) return;
     if (ImGui::Button("导出当前链路探针并回放")) probe_export_current();

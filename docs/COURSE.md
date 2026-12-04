@@ -37,6 +37,7 @@
 
 - **预期**: BLER 随 SNR 陡降 (瀑布区约 1 dB 宽); 提交 BLER 曲线和 2 dB 处的 LLR 直方图 (探针 --dump)
 - **动画**: a01.constellation 星座与 LLR 随 SNR 变化 (em3d_cli anim run a01.constellation --html a01.constellation.html; GUI 课程模块 → 动画)
+- **动画**: s06.llr 软解调 max-log LLR (em3d_cli anim run s06.llr --html s06.llr.html; GUI 课程模块 → 动画)
 - **自测 M01.1**: QPSK 在 σ² 翻倍时 LLR 幅度如何变化?  A. 不变 ｜ B. 减半 ｜ C. 翻倍 ｜ D. 变为平方
 - **自测 M01.2**: 16QAM 每个符号几个比特?
 
@@ -56,6 +57,8 @@
 
 - **预期**: 导出的 scrambler_out.vec 与自己写的 Gold 生成器逐比特一致; 提交对拍脚本输出
 - **动画**: a02.crc_gold CRC24A 寄存器与 Gold 加扰逐比特 (em3d_cli anim run a02.crc_gold --html a02.crc_gold.html; GUI 课程模块 → 动画)
+- **动画**: s03.crc CRC 移位寄存器逐比特 (em3d_cli anim run s03.crc --html s03.crc.html; GUI 课程模块 → 动画)
+- **动画**: s04.gold Gold 序列: 装载、预跑与输出 (em3d_cli anim run s04.gold --html s04.gold.html; GUI 课程模块 → 动画)
 - **自测 M02.1**: Gold 序列为什么要预跑 1600 拍?  A. 满足帧长 ｜ B. 让不同 c_init 的序列去相关 ｜ C. 降低功耗 ｜ D. 规范没有要求
 - **自测 M02.2**: CRC24A 的生成多项式有几阶?
 
@@ -75,6 +78,10 @@
 
 - **预期**: 4/6/8 位定点与浮点的 BLER 曲线, 6 位与浮点差 < 0.3 dB; 提交曲线并解释 4 位的地板
 - **动画**: a03.ldpc_iter LDPC 分层 min-sum 逐轮收敛 (em3d_cli anim run a03.ldpc_iter --html a03.ldpc_iter.html; GUI 课程模块 → 动画)
+- **动画**: s02.ldpc74 Hamming(7,4) 分层 offset min-sum (em3d_cli anim run s02.ldpc74 --html s02.ldpc74.html; GUI 课程模块 → 动画)
+- **动画**: s10.ldpc NR LDPC 分层 min-sum (小 Zc) (em3d_cli anim run s10.ldpc --html s10.ldpc.html; GUI 课程模块 → 动画)
+- **动画**: s11.polar Polar SC: f/g 与冻结位 (em3d_cli anim run s11.polar --html s11.polar.html; GUI 课程模块 → 动画)
+- **动画**: s19.turbo Turbo 迭代译码与 EXIT (em3d_cli anim run s19.turbo --html s19.turbo.html; GUI 课程模块 → 动画)
 - **自测 M03.1**: offset min-sum 的 offset β 主要补偿什么?  A. 量化噪声 ｜ B. min-sum 对外信息的高估 ｜ C. 信道估计误差 ｜ D. 码率
 - **自测 M03.2**: 分层译码相对泛洪调度收敛大约快几倍?
 
@@ -94,6 +101,7 @@
 
 - **预期**: IR 的 BLER 曲线比 CC 左移, 低 SNR 处差异最大; 提交曲线并标出重传增益
 - **动画**: a04.harq_ir 环形缓冲速率匹配与 IR 重传 (em3d_cli anim run a04.harq_ir --html a04.harq_ir.html; GUI 课程模块 → 动画)
+- **动画**: s05.rm 速率匹配: 环形缓冲与 RV (em3d_cli anim run s05.rm --html s05.rm.html; GUI 课程模块 → 动画)
 - **自测 M04.1**: NR 默认的 RV 发送顺序是?  A. 0,1,2,3 ｜ B. 0,2,3,1 ｜ C. 0,3,2,1 ｜ D. 0,0,0,0
 
 ### M05
@@ -112,6 +120,7 @@
 
 - **预期**: 输出每符号 CP 长度与 DM-RS/数据 RE 统计; 提交资源网格图并核对 DM-RS 符号位置
 - **动画**: a05.grid PDSCH 资源网格逐符号填充 (em3d_cli anim run a05.grid --html a05.grid.html; GUI 课程模块 → 动画)
+- **动画**: s01.fft8 8 点 FFT: 位反转与逐级蝶形 (em3d_cli anim run s01.fft8 --html s01.fft8.html; GUI 课程模块 → 动画)
 - **自测 M05.1**: μ = 1 时一个时隙多长 (ms)?
 - **自测 M05.2**: DM-RS Type 1 单符号每 PRB 占几个 RE?
 
@@ -131,6 +140,10 @@
 
 - **预期**: LOS/NLOS 路损随距离曲线与断点; 提交曲线并标出 d'BP
 - **动画**: a06.pathloss TR 38.901 路损、LOS 概率与断点距离 (em3d_cli anim run a06.pathloss --html a06.pathloss.html; GUI 课程模块 → 动画)
+- **动画**: s07.bvh BVH 构建 (分箱 SAH) (em3d_cli anim run s07.bvh --html s07.bvh.html; GUI 课程模块 → 动画)
+- **动画**: s08.tri 射线–三角形求交 (Möller–Trumbore) (em3d_cli anim run s08.tri --html s08.tri.html; GUI 课程模块 → 动画)
+- **动画**: s09.traverse BVH 遍历与剪枝 (em3d_cli anim run s09.traverse --html s09.traverse.html; GUI 课程模块 → 动画)
+- **动画**: s18.sbr 射线弹跳 (SBR): 反射与接收 (em3d_cli anim run s18.sbr --html s18.sbr.html; GUI 课程模块 → 动画)
 - **自测 M06.1**: UMa 3.5 GHz, h_BS = 25 m, h_UT = 1.5 m 的 d'BP 约多少米?
 
 ### M07
@@ -149,6 +162,7 @@
 
 - **预期**: 捕获率-SNR 曲线 (Wilson 区间), −6 dB 以上接近 1; 提交曲线
 - **动画**: a07.cell_search 冷启动小区搜索: CFO 扫描 (em3d_cli anim run a07.cell_search --html a07.cell_search.html; GUI 课程模块 → 动画)
+- **动画**: s13.pss PSS 相关峰与 CFO 估计 (em3d_cli anim run s13.pss --html s13.pss.html; GUI 课程模块 → 动画)
 - **自测 M07.1**: NR 的物理小区 ID 一共多少个?
 
 ### M08
@@ -167,6 +181,7 @@
 
 - **预期**: LMMSE 的 NMSE 低于 LS 约 3~6 dB, 高 SNR 时差距缩小; 提交 NMSE 分位数表
 - **动画**: a08.ce 信道估计: 真实 vs 估计随 SNR (em3d_cli anim run a08.ce --html a08.ce.html; GUI 课程模块 → 动画)
+- **动画**: s12.ce 信道估计: LS → DFT 去噪 → LMMSE (em3d_cli anim run s12.ce --html s12.ce.html; GUI 课程模块 → 动画)
 - **自测 M08.1**: 高 SNR 下 LMMSE 与 LS 的 NMSE 差距会?  A. 增大 ｜ B. 缩小 ｜ C. 不变 ｜ D. 反号
 
 ### M09
@@ -185,6 +200,11 @@
 
 - **预期**: 有色干扰下 IRC 的 BLER 明显低于 MRC; 提交两条曲线
 - **动画**: a09.mimo 2×2 MIMO 检测输出星座随 SNR (em3d_cli anim run a09.mimo --html a09.mimo.html; GUI 课程模块 → 动画)
+- **动画**: s14.mmse 2×2 MMSE 均衡逐步求逆 (em3d_cli anim run s14.mmse --html s14.mmse.html; GUI 课程模块 → 动画)
+- **动画**: s20.chol Cholesky 分解与前代 (em3d_cli anim run s20.chol --html s20.chol.html; GUI 课程模块 → 动画)
+- **动画**: s21.qr 增广 Givens QR (MMSE) (em3d_cli anim run s21.qr --html s21.qr.html; GUI 课程模块 → 动画)
+- **动画**: s22.kbest 球译码 (RML) / 教学 K-best (em3d_cli anim run s22.kbest --html s22.kbest.html; GUI 课程模块 → 动画)
+- **动画**: s23.pmi 预编码 PMI/RI 选择 (em3d_cli anim run s23.pmi --html s23.pmi.html; GUI 课程模块 → 动画)
 - **自测 M09.1**: IRC 白化需要哪个量?  A. 信道均值 ｜ B. 噪声加干扰协方差 ｜ C. 发射功率 ｜ D. 码率
 
 ### M10
@@ -203,6 +223,7 @@
 
 - **预期**: 偏置从 0 爬升到约 3 dB 后围绕它抖动, 后半段 BLER 接近 10%; 提交 offset 轨迹
 - **动画**: a10.olla 外环链路自适应: offset 与 MCS 轨迹 (em3d_cli anim run a10.olla --html a10.olla.html; GUI 课程模块 → 动画)
+- **动画**: s15.olla OLLA 步长与 MCS 收敛 (em3d_cli anim run s15.olla --html s15.olla.html; GUI 课程模块 → 动画)
 - **自测 M10.1**: 目标 BLER 10% 时 Δ_down/Δ_up 是多少?
 
 ### M11
@@ -220,6 +241,7 @@
   ```
 
 - **预期**: 12 dB 回退时 DPD 把 ACLR 提高 10 dB 以上; 提交 EVM/ACLR-回退曲线
+- **动画**: s25.dpd DPD 间接学习 (ILA / LMS / RLS) (em3d_cli anim run s25.dpd --html s25.dpd.html; GUI 课程模块 → 动画)
 - **自测 M11.1**: 回退低于 OFDM PAPR 时 DPD 收益受什么限制?  A. 采样率 ｜ B. DAC 满幅限幅 ｜ C. 码率 ｜ D. 信道估计
 
 ### M12
@@ -237,6 +259,8 @@
   ```
 
 - **预期**: 8 个模块的位宽、乘加数、时延和时钟占用; 提交位宽表并说明 CNU 为何需要并行; 进阶: make rtl 让 hw/rtl 参考 RTL 与导出向量逐比特对拍, 读 Yosys 面积与 OpenSTA slack
+- **动画**: s16.quant 定点量化与饱和 (em3d_cli anim run s16.quant --html s16.quant.html; GUI 课程模块 → 动画)
+- **动画**: s17.cordic CORDIC 旋转迭代 (em3d_cli anim run s17.cordic --html s17.cordic.html; GUI 课程模块 → 动画)
 - **自测 M12.1**: 16 位满幅正弦的理论 SQNR 约多少 dB?
 
 ### M13
@@ -254,6 +278,7 @@
   ```
 
 - **预期**: PF 的小区吞吐和 5% 边缘吞吐都高于 RR, Max-C/I 边缘为 0; 提交三条吞吐 CDF
+- **动画**: s24.pf PF / RR / Max C/I 调度 (em3d_cli anim run s24.pf --html s24.pf.html; GUI 课程模块 → 动画)
 - **自测 M13.1**: Jain 公平指数在所有用户吞吐相等时等于?
 
 ### M14

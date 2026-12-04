@@ -1,4 +1,5 @@
 /* 3D 场景几何: 材质表 / 四种场景生成 / 三角形化 / 渲染网格 / BVH 求交 */
+#include "em3d/trace.h"
 #include "em3d/scene.h"
 #include "em3d/curved.h"
 #include <stdlib.h>
@@ -766,7 +767,10 @@ static int bvh_build(Scene *s, int start, int count, int depth) {
         bounds_grow(&cb, tri_centroid(t, 0), tri_centroid(t, 1), tri_centroid(t, 2));
     }
     int node = bvh_push(s, b, -1, -1, start, count);
-    if (count <= BVH_LEAF || depth >= BVH_DEPTH) return node;
+    if (depth == 0) EM3D_WATCH("order", s->order, EM3D_TV_I32, s->ntri);
+    EM3D_SCALAR("start", start); EM3D_SCALAR("count", count);
+    EM3D_STEP("bvh.bounds", depth, node); /* @step bvh.bounds */
+    if (count <= BVH_LEAF || depth >= BVH_DEPTH) { if (depth == 0) EM3D_WATCH("order", NULL, EM3D_TV_I32, s->ntri); return node; }
 
     float ext[3] = { cb.bmax[0] - cb.bmin[0], cb.bmax[1] - cb.bmin[1], cb.bmax[2] - cb.bmin[2] };
     float p_area = fmaxf(bounds_area(&b), 1e-9f);
@@ -805,6 +809,8 @@ static int bvh_build(Scene *s, int start, int count, int depth) {
         }
     }
 
+    EM3D_SCALAR("axis", axis); EM3D_SCALAR("bin", best); EM3D_SCALAR("cost", bestcost);
+    EM3D_STEP("bvh.sah", depth, node); /* @step bvh.sah */
     int mid;
     if (best >= 0) {
         float scale = (float)BVH_BINS / ext[axis];
@@ -820,7 +826,9 @@ static int bvh_build(Scene *s, int start, int count, int depth) {
         mid = start + count / 2;      /* 质心退化时按中点强行二分, 保证递归收敛 */
     }
     if (mid <= start || mid >= start + count) mid = start + count / 2;
-    if (mid <= start || mid >= start + count) return node;   /* count==1 兜底 */
+    if (mid <= start || mid >= start + count) { if (depth == 0) EM3D_WATCH("order", NULL, EM3D_TV_I32, s->ntri); return node; }   /* count==1 兜底 */
+    EM3D_SCALAR("mid", mid);
+    EM3D_STEP("bvh.partition", depth, node); /* @step bvh.partition */
 
     int l = bvh_build(s, start, mid - start, depth + 1);
     int r = bvh_build(s, mid, start + count - mid, depth + 1);
@@ -828,6 +836,7 @@ static int bvh_build(Scene *s, int start, int count, int depth) {
     s->bvh[node].right = r;
     s->bvh[node].start = -1;
     s->bvh[node].count = 0;
+    if (depth == 0) EM3D_WATCH("order", NULL, EM3D_TV_I32, s->ntri);
     return node;
 }
 
@@ -856,15 +865,23 @@ static int tri_hit(const Tri *t, V3 o, V3 d, float tmax, float *tout) {
     V3 e1 = sb(p1, p0), e2 = sb(p2, p0);
     V3 pv = cr(d, e2);
     float det = dt(e1, pv);
+    EM3D_SCALAR("det", det);
+    EM3D_STEP("tri.det", 0, 0); /* @step tri.det */
     if (det > -1e-12f && det < 1e-12f) return 0;
     float inv = 1.0f / det;
     V3 tv = sb(o, p0);
     float u = dt(tv, pv) * inv;
+    EM3D_SCALAR("u", u);
+    EM3D_STEP("tri.u", 1, 0); /* @step tri.u */
     if (u < 0.0f || u > 1.0f) return 0;
     V3 qv = cr(tv, e1);
     float v = dt(d, qv) * inv;
+    EM3D_SCALAR("v", v);
+    EM3D_STEP("tri.v", 2, 0); /* @step tri.v */
     if (v < 0.0f || u + v > 1.0f) return 0;
     float tt = dt(e2, qv) * inv;
+    EM3D_SCALAR("t", tt);
+    EM3D_STEP("tri.t", 3, 0); /* @step tri.t */
     if (tt <= 1e-4f || tt >= tmax) return 0;
     *tout = tt;
     return 1;
@@ -928,6 +945,8 @@ int scene_hit(const Scene *s, V3 o, V3 d, float tmax, int skip,
         if (lim > tmax) lim = tmax;
         if (nt > lim) continue;
         const BVHNode *n = &s->bvh[ni];
+        EM3D_SCALAR("node", ni); EM3D_SCALAR("t_enter", nt); EM3D_SCALAR("sp", sp);
+        EM3D_STEP("bvh.pop", 0, ni); /* @step bvh.pop */
         if (n->left < 0) {
             for (int i = n->start; i < n->start + n->count; i++) {
                 int id = s->order[i];
@@ -937,6 +956,8 @@ int scene_hit(const Scene *s, V3 o, V3 d, float tmax, int skip,
                     best = t; bid = id;
                 }
             }
+            EM3D_SCALAR("best_t", best); EM3D_SCALAR("best_id", bid);
+            EM3D_STEP("bvh.leaf", 1, ni); /* @step bvh.leaf */
         } else {
             float tl = 0.0f, tr = 0.0f;
             int hl = slab_hit(&s->bvh[n->left], o, invd, lim, &tl);
@@ -954,6 +975,8 @@ int scene_hit(const Scene *s, V3 o, V3 d, float tmax, int skip,
             } else if (hr) {
                 stack[sp] = n->right; stack_t[sp] = tr; sp++;
             }
+            EM3D_SCALAR("hit_l", hl); EM3D_SCALAR("hit_r", hr); EM3D_SCALAR("sp", sp);
+            EM3D_STEP("bvh.push", 2, ni); /* @step bvh.push */
         }
     }
     if (bid < 0) return 0;

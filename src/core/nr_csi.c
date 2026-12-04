@@ -1,5 +1,6 @@
 /* nr_csi.c — Hermitian Jacobi SVD 与 3GPP TS 38.214 Type I / TS 36.211 Householder PMI 闭环预编码 */
 #include "nr_phy_internal.h"
+#include "em3d/trace.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -268,7 +269,11 @@ int nr_search_pmi(const float *hI, const float *hQ, int n_sc, int n_rx, int n_tx
         pwr_r1[p] /= (double)cnt;
         if (sinr_4_out) sinr_4_out[p] = (float)(10.0 * log10(fmax(1e-4, pwr_r1[p] * snr_ref)));
         if (pwr_r1[p] > best_v) { best_v = pwr_r1[p]; best_p = p; }
+        EM3D_SCALAR("pwr", pwr_r1[p]); EM3D_SCALAR("best_p", best_p);
+        EM3D_STEP("pmi.cw", 1, p); /* @step pmi.cw */
     }
+    EM3D_SCALAR("best_p", best_p); EM3D_SCALAR("best_v", best_v);
+    EM3D_STEP("pmi.best", 1, best_p); /* @step pmi.best */
     if (gain_db_out) {
         double g = (pwr_base > 1e-9) ? (10.0 * log10(fmax(1.0, best_v / pwr_base))) : 0.0;
         *gain_db_out = (float)g;

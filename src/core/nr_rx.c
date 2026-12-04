@@ -1,4 +1,5 @@
 /* nr_rx.c — 接收机全链路构件, 见 include/em3d/nr_rx.h */
+#include "em3d/trace.h"
 #include "em3d/nr_rx.h"
 #include "em3d/nr_grid.h"
 #include "em3d/chan38901.h"
@@ -125,12 +126,16 @@ int nr_cell_search(const NrSsbFmt *f, const float *rx, int n, NrCellSearch *out)
                 }
             double m = (c[0] * c[0] + c[1] * c[1] + c[2] * c[2] + c[3] * c[3]) / (e * (127.0 / N) * 0.5);
             if (m > best) { best = m; best_t = t; best_id2 = id2; memcpy(best_c, c, sizeof(c)); }
+            EM3D_SCALAR("metric", m); EM3D_SCALAR("best", best); EM3D_SCALAR("best_t", best_t); EM3D_SCALAR("best_id2", best_id2);
+            EM3D_STEP("pss.corr", id2, t); /* @step pss.corr */
         }
     }
     const double fs = N * f->scs_hz;
     double dphi = atan2(best_c[3] * best_c[0] - best_c[2] * best_c[1], best_c[2] * best_c[0] + best_c[3] * best_c[1]);
     double cfo = dphi / (2 * RX_PI * H / fs);
     out->n_id2 = best_id2; out->timing = best_t - f->cp; out->cfo_hz = cfo; out->pss_metric = best;
+    EM3D_SCALAR("cfo_hz", cfo);
+    EM3D_STEP("pss.cfo", 3, best_t); /* @step pss.cfo */
     /* CFO 校正后 FFT PSS / SSS 符号 */
     double Yp[2 * 127], Ys[2 * 127];
     for (int s = 0; s < 2; s++) {
@@ -157,6 +162,8 @@ int nr_cell_search(const NrSsbFmt *f, const float *rx, int n, NrCellSearch *out)
         double m = 0;
         for (int i = 0; i < 127; i++) m += ds[i] * (Ys[2 * i] * hr[i] + Ys[2 * i + 1] * hi[i]);
         if (m > sb) { sb = m; b1 = id1; }
+        EM3D_SCALAR("sss_m", m); EM3D_SCALAR("sss_best", b1);
+        EM3D_STEP("sss.corr", 4, id1); /* @step sss.corr */
     }
     double eh = 0; for (int i = 0; i < 127; i++) eh += hr[i] * hr[i] + hi[i] * hi[i];
     out->n_id1 = b1; out->cell_id = 3 * b1 + best_id2; out->sss_metric = eh > 0 ? sb / eh : 0;
@@ -274,6 +281,8 @@ void nr_olla_update(NrOlla *o, int ack) {
     else { o->offset_db += o->step_db; o->n_nack++; }
     if (o->offset_db < o->min_db) o->offset_db = o->min_db;
     if (o->offset_db > o->max_db) o->offset_db = o->max_db;
+    EM3D_SCALAR("ack", ack); EM3D_SCALAR("offset", o->offset_db);
+    EM3D_STEP("olla.update", (int)(o->n_ack + o->n_nack), ack); /* @step olla.update */
 }
 
 int nr_olla_select_mcs(const NrOlla *o, double sinr, const double *thr, int n) {

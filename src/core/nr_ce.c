@@ -1,4 +1,5 @@
 /* nr_ce.c — 5G NR / 4G LTE 1D/2D 信道估计 (LS / DFT-RAWCE / 2D Wiener-LMMSE) */
+#include "em3d/trace.h"
 #include "nr_phy_internal.h"
 #include <math.h>
 #include <stdlib.h>
@@ -106,13 +107,26 @@ void nr_compute_ce_interp_weights(int target_sc, int n_pil, const int *p_sc,
 void nr_ce_estimate_1d(int ce_mode, int n_sc, int n_pil, const int *p_sc,
                            const C2 *hp_raw, double nvar_est, double tau_rms_norm,
                            C2 *h_est_sc) {
+    if (h_est_sc && n_sc > 0) memset(h_est_sc, 0, sizeof(C2) * (size_t)n_sc);
+    /* 导频 LS 点 (Y/X 已由调用方完成, 此处逐步展示) */
+    if (hp_raw && n_pil > 0) {
+        EM3D_WATCH("h_ls", hp_raw, EM3D_TV_C64, n_pil);
+        for (int i = 0; i < n_pil; i++) {
+            EM3D_SCALAR("p_sc", p_sc ? p_sc[i] : i);
+            EM3D_STEP("ce.ls", 0, i); /* @step ce.ls */
+        }
+        EM3D_WATCH("h_ls", NULL, EM3D_TV_C64, n_pil);
+    }
     if (ce_mode == NR_CE_LS_LINEAR) {
         /* 修复原版 PRB 边界回绕 Bug: 全带宽跨 PRB 线性插值 + 两端最近外推 */
+        EM3D_WATCH("h_est", h_est_sc, EM3D_TV_C64, n_sc);
         for (int sc = 0; sc < n_sc; sc++) {
             if (sc <= p_sc[0]) {
                 h_est_sc[sc] = hp_raw[0];
+                EM3D_SCALAR("lo", 0); EM3D_SCALAR("w", 0.0);
             } else if (sc >= p_sc[n_pil - 1]) {
                 h_est_sc[sc] = hp_raw[n_pil - 1];
+                EM3D_SCALAR("lo", n_pil - 1); EM3D_SCALAR("w", 0.0);
             } else {
                 int lo = 0, hi = n_pil - 1;
                 while (hi - lo > 1) {
@@ -121,8 +135,11 @@ void nr_ce_estimate_1d(int ce_mode, int n_sc, int n_pil, const int *p_sc,
                 }
                 double t = (double)(sc - p_sc[lo]) / (double)(p_sc[hi] - p_sc[lo]);
                 h_est_sc[sc] = c2add(c2scale(hp_raw[lo], 1.0 - t), c2scale(hp_raw[hi], t));
+                EM3D_SCALAR("lo", lo); EM3D_SCALAR("w", t);
             }
+            EM3D_STEP("ce.interp", 0, sc); /* @step ce.interp */
         }
+        EM3D_WATCH("h_est", NULL, EM3D_TV_C64, n_sc);
         return;
     }
 
@@ -146,6 +163,8 @@ void nr_ce_estimate_1d(int ce_mode, int n_sc, int n_pil, const int *p_sc,
                 im += hp_raw[k].re * s + hp_raw[k].im * c;
             }
             cir[n] = c2(re / (double)L, im / (double)L);
+            EM3D_WATCH("cir", cir, EM3D_TV_C64, L);
+            EM3D_STEP("ce.idft", 1, n); /* @step ce.idft */
         }
         /* 保留前 W 个主径抽头 (约 1/6 导频长度, 对应典型 CP 窗) 与末端少量泄漏保护 */
         int win = L / 6;
@@ -153,6 +172,8 @@ void nr_ce_estimate_1d(int ce_mode, int n_sc, int n_pil, const int *p_sc,
         if (win > L / 2) win = L / 2;
         int tail_guard = win / 4;
         for (int n = win; n < L - tail_guard; n++) cir[n] = c2(0.0, 0.0);
+        EM3D_SCALAR("win", win);
+        EM3D_STEP("ce.window", 2, win); /* @step ce.window */
 
         /* FFT 回到导频频域 */
         for (int k = 0; k < L; k++) {
@@ -165,7 +186,11 @@ void nr_ce_estimate_1d(int ce_mode, int n_sc, int n_pil, const int *p_sc,
                 im += cir[n].re * s + cir[n].im * c;
             }
             hp_clean[k] = c2(re, im);
+            EM3D_WATCH("hp_clean", hp_clean, EM3D_TV_C64, L);
+            EM3D_STEP("ce.dft", 3, k); /* @step ce.dft */
         }
+        EM3D_WATCH("cir", NULL, EM3D_TV_C64, L);
+        EM3D_WATCH("hp_clean", NULL, EM3D_TV_C64, L);
         nr_ce_estimate_1d(NR_CE_LS_LINEAR, n_sc, n_pil, p_sc, hp_clean, nvar_est, tau_rms_norm, h_est_sc);
         free(cir); free(hp_clean);
         return;
@@ -220,7 +245,13 @@ void nr_ce_estimate_1d(int ce_mode, int n_sc, int n_pil, const int *p_sc,
             im += w[i] * hp_raw[p0 + i].im;
         }
         h_est_sc[sc] = c2(re, im);
+        EM3D_WATCH("w_lmmse", w, EM3D_TV_F64, win);
+        EM3D_WATCH("h_est", h_est_sc, EM3D_TV_C64, n_sc);
+        EM3D_SCALAR("p0", p0);
+        EM3D_STEP("ce.lmmse", 0, sc); /* @step ce.lmmse */
+        EM3D_WATCH("w_lmmse", NULL, EM3D_TV_F64, win);
     }
+    EM3D_WATCH("h_est", NULL, EM3D_TV_C64, n_sc);
 }
 
 /* 3GPP TS 38.214 Table 5.2.2.2.1-1: 2-Port Type I 单面板码本 */

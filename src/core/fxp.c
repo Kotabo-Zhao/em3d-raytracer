@@ -1,4 +1,5 @@
 /* fxp.c — 定点类型库与 bit-true 模块, 见 include/em3d/fxp.h */
+#include "em3d/trace.h"
 #include "em3d/fxp.h"
 #include "em3d/nr_phy.h"
 #include "em3d/rawce.h"
@@ -51,7 +52,13 @@ int64_t fx_fit(int64_t x, const FxFmt *t, FxStat *st) {
 }
 
 int64_t fx_requant(int64_t x, int f_in, const FxFmt *t, FxStat *st) {
-    return fx_fit(fx_shift(x, f_in - t->f, t->rnd), t, st);
+    int64_t sh = fx_shift(x, f_in - t->f, t->rnd);
+    EM3D_SCALAR("x", (double)x); EM3D_SCALAR("shifted", (double)sh);
+    EM3D_STEP("fxq.shift", 0, f_in - t->f); /* @step fxq.shift */
+    int64_t y = fx_fit(sh, t, st);
+    EM3D_SCALAR("y", (double)y); EM3D_SCALAR("sat", y != sh);
+    EM3D_STEP("fxq.fit", 1, t->w); /* @step fxq.fit */
+    return y;
 }
 
 int64_t fx_from_double(double v, const FxFmt *t, FxStat *st) {
@@ -202,6 +209,8 @@ int fxb_cordic_nco(uint32_t phase0, uint32_t inc, int n, int iters, int out_bits
             int64_t xs = floor_shr(x, i), ys = floor_shr(y, i);
             if (z >= 0) { x -= ys; y += xs; z -= at[i]; }
             else        { x += ys; y -= xs; z += at[i]; }
+            EM3D_SCALAR("x", (double)x); EM3D_SCALAR("y", (double)y); EM3D_SCALAR("z", (double)z);
+            EM3D_STEP("cordic.iter", s, i); /* @step cordic.iter */
         }
         int64_t c, sn;
         switch (q & 3) {
@@ -211,6 +220,8 @@ int fxb_cordic_nco(uint32_t phase0, uint32_t inc, int n, int iters, int out_bits
         default: c = y; sn = -x; break;
         }
         co[s] = (int32_t)fx_shift(c, G, FX_ROUND); so[s] = (int32_t)fx_shift(sn, G, FX_ROUND);
+        EM3D_SCALAR("cos", (double)co[s]); EM3D_SCALAR("sin", (double)so[s]);
+        EM3D_STEP("cordic.out", s, 0); /* @step cordic.out */
     }
     return 0;
 }
@@ -252,11 +263,18 @@ int fxb_mmse2x2(const int32_t h[8], const int32_t yv[4], int32_t sigma2, int32_t
         const int64_t y_r = yv[2 * r], y_i = yv[2 * r + 1];
         z[0] += a_r * y_r + a_i * y_i; z[1] += a_r * y_i - a_i * y_r;   /* conj(H[r][0]) y_r */
         z[2] += b_r * y_r + b_i * y_i; z[3] += b_r * y_i - b_i * y_r;   /* conj(H[r][1]) y_r */
+        EM3D_SCALAR("g00", (double)g00); EM3D_SCALAR("g11", (double)g11); EM3D_SCALAR("g01r", (double)g01r); EM3D_SCALAR("g01i", (double)g01i);
+        EM3D_WATCH("z", z, EM3D_TV_I64, 4);
+        EM3D_STEP("mmse.gram", 0, r); /* @step mmse.gram */
     }
     g00 += (int64_t)sigma2 << 12; g11 += (int64_t)sigma2 << 12;
+    EM3D_SCALAR("g00", (double)g00); EM3D_SCALAR("g11", (double)g11);
+    EM3D_STEP("mmse.reg", 1, 0); /* @step mmse.reg */
     /* det (.48) -> .24 */
     const int64_t det = mul_shift(g00, g11, 24, FX_ROUND) - mul_shift(g01r, g01r, 24, FX_ROUND) - mul_shift(g01i, g01i, 24, FX_ROUND);
-    if (det <= 0) return -1;
+    EM3D_SCALAR("det", (double)det);
+    EM3D_STEP("mmse.det", 2, 0); /* @step mmse.det */
+    if (det <= 0) { EM3D_WATCH("z", NULL, EM3D_TV_I64, 4); return -1; }
     /* u = adj(G) z, adj = [[g11, -g01], [-conj(g01), g00]] (.48 -> .24) */
     const int64_t u0r = mul_shift(g11, z[0], 24, FX_ROUND) - (mul_shift(g01r, z[2], 24, FX_ROUND) - mul_shift(g01i, z[3], 24, FX_ROUND));
     const int64_t u0i = mul_shift(g11, z[1], 24, FX_ROUND) - (mul_shift(g01r, z[3], 24, FX_ROUND) + mul_shift(g01i, z[2], 24, FX_ROUND));
@@ -265,7 +283,13 @@ int fxb_mmse2x2(const int32_t h[8], const int32_t yv[4], int32_t sigma2, int32_t
     /* recip = round(2^44 / det): x(.12) = u(.24) · recip >> 32 */
     const int64_t recip = (((int64_t)1 << 44) + det / 2) / det;
     const int64_t u[4] = { u0r, u0i, u1r, u1i };
+    EM3D_WATCH("u", u, EM3D_TV_I64, 4);
+    EM3D_SCALAR("recip", (double)recip);
+    EM3D_STEP("mmse.adj", 3, 0); /* @step mmse.adj */
     for (int i = 0; i < 4; i++) x[i] = (int32_t)fx_fit(mul_shift(u[i], recip, 32, FX_ROUND), &o, NULL);
+    EM3D_WATCH("x", x, EM3D_TV_I32, 4);
+    EM3D_STEP("mmse.out", 4, 0); /* @step mmse.out */
+    EM3D_WATCH("x", NULL, EM3D_TV_I32, 4); EM3D_WATCH("u", NULL, EM3D_TV_I64, 4); EM3D_WATCH("z", NULL, EM3D_TV_I64, 4);
     return 0;
 }
 

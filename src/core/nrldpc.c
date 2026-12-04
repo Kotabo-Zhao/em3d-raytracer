@@ -1,3 +1,4 @@
+#include "em3d/trace.h"
 #include "em3d/nrldpc.h"
 #include "em3d/platform.h"
 
@@ -327,6 +328,9 @@ int nrldpc_decode_ex(NrLdpc *g, const float *llr, int max_iter, float offset,
 
     if (max_iter < 1) max_iter = 1;
     if (!(offset >= 0.0f)) offset = 0.0f;
+    EM3D_WATCH("app", app, EM3D_TV_F32, nv);
+    EM3D_WATCH("msg", msg, EM3D_TV_F32, ne);
+    EM3D_STEP("ldpc.init", 0, 0); /* @step ldpc.init */
 
     int ok = 0, used = 0;
     for (int it = 0; it < max_iter && !ok; it++) {
@@ -364,6 +368,9 @@ int nrldpc_decode_ex(NrLdpc *g, const float *llr, int max_iter, float offset,
                 }
                 float m1_off = (isfinite(min1) && min1 > offset) ? (min1 - offset) : 0.0f;
                 float m2_off = (isfinite(min2) && min2 > offset) ? (min2 - offset) : 0.0f;
+                EM3D_SCALAR("min1", isfinite(min1) ? min1 : 0.0f); EM3D_SCALAR("min2", isfinite(min2) ? min2 : 0.0f);
+                EM3D_SCALAR("argmin", idx_min1); EM3D_SCALAR("sgn", sgn);
+                EM3D_STEP("ldpc.q", it + 1, r * zc + a); /* @step ldpc.q */
                 for (int j = 0; j < deg && j < 24; j++) {
                     int e = (e0 + j) * zc + a;
                     float q = q_buf[j];
@@ -373,6 +380,7 @@ int nrldpc_decode_ex(NrLdpc *g, const float *llr, int max_iter, float offset,
                     app[v_buf[j]] = q + ns;
                     msg[e] = ns;
                 }
+                EM3D_STEP("ldpc.update", it + 1, r * zc + a); /* @step ldpc.update */
             }
         }
         for (int v = 0; v < nv; v++) hard[v] = (app[v] < 0.0f) ? 1 : 0;
@@ -384,9 +392,13 @@ int nrldpc_decode_ex(NrLdpc *g, const float *llr, int max_iter, float offset,
             if (synd[i]) { ok = 0; wsum++; }
         used = it + 1;
         if (synd_hist && it < synd_cap) synd_hist[it] = wsum;
+        EM3D_SCALAR("synd_w", wsum);
+        EM3D_STEP("ldpc.syndrome", it + 1, g->mb * zc); /* @step ldpc.syndrome */
         if (ok) break;
     }
     if (iters_out) *iters_out = used;
+    EM3D_WATCH("app", NULL, EM3D_TV_F32, nv);
+    EM3D_WATCH("msg", NULL, EM3D_TV_F32, ne);
 
     if (out) memcpy(out, hard, (size_t)nv);
     free(app);

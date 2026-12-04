@@ -11,6 +11,8 @@
 #include "em3d/nr_grid.h"
 #include "em3d/nr_rx.h"
 #include "em3d/edu.h"
+#include "em3d/algo.h"
+#include "em3d/trace.h"
 #include <string>
 
 /* 教学全局状态 */
@@ -1170,6 +1172,7 @@ static bool anim_gui_run(int def) {
     const AnimDef *d = anim_get(def);
     if (!d) return false;
     if (!g_anim.bus) g_anim.bus = anim_bus_new(1 << 16);
+    algo_forget(g_anim.bus);
     if (g_anim.args_def != def) { anim_args_default(d, &g_anim.args, g_anim.args.seed ? g_anim.args.seed : 1); g_anim.args_def = def; }
     long n = anim_run(d, &g_anim.args, g_anim.bus);
     if (n <= 0) { snprintf(g_anim.msg, sizeof g_anim.msg, "%s 运行失败 (参数越界或不支持)", d->id); g_anim.def = -1; return false; }
@@ -1310,10 +1313,119 @@ static void draw_anim_timeline_window(void) {
         g_anim.rec = 1; g_anim.rec_n = 0; t->playing = 0; anim_tl_seek(t, 0);
     } else if (g_anim.rec) ImGui::TextDisabled("录制中 %ld / %ld", g_anim.rec_n, t->n);
     if (g_anim.msg[0]) ImGui::TextWrapped("%s", g_anim.msg);
+
+    /* P11: 算法步进 (伪代码 / 公式代入 / 变量监视 / 条件断点 / 对拍分叉) 融在同一时间轴窗口里 */
+    Em3dTrace *tr = algo_trace(g_anim.bus);
+    if (tr) {
+        static char s_cond[128] = "";
+        if (ImGui::Button("下一迭代")) {
+            int it = em3d_trace_iter(tr, t->cur);
+            long k = t->cur + 1;
+            for (; k < t->n; k++) if (em3d_trace_iter(tr, k) != it) break;
+            if (k >= t->n) k = t->n - 1;
+            anim_tl_seek(t, k);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("下一层/同锚点下一次")) {
+            const char *anc = em3d_trace_anchor(tr, t->cur);
+            long k = t->cur + 1;
+            for (; k < t->n; k++) if (strcmp(em3d_trace_anchor(tr, k), anc) == 0) break;
+            if (k >= t->n) k = t->n - 1;
+            anim_tl_seek(t, k);
+        }
+        int dvar = -1, delem = -1;
+        long div = algo_diverge(g_anim.bus, &dvar, &delem);
+        if (div >= 0) {
+            ImGui::SameLine();
+            char db[80];
+            snprintf(db, sizeof db, "跳到第一处分叉 (第 %ld 步)", div);
+            if (ImGui::Button(db)) anim_tl_seek(t, div);
+        }
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16);
+        ImGui::InputText("条件断点 (如 synd_w == 0)", s_cond, sizeof s_cond);
+        ImGui::SameLine();
+        if (ImGui::Button("运行到条件") && s_cond[0]) {
+            long k = t->cur + 1, hit = -1;
+            for (; k < t->n; k++) {
+                int r = em3d_trace_eval(tr, k, s_cond);
+                if (r < 0) { snprintf(g_anim.msg, sizeof g_anim.msg, "条件语法错误"); break; }
+                if (r == 1) { hit = k; break; }
+            }
+            if (hit >= 0) anim_tl_seek(t, hit);
+            else if (s_cond[0]) snprintf(g_anim.msg, sizeof g_anim.msg, "之后没有满足条件的步");
+        }
+        const AlgoScript *sc = algo_script(d->id);
+        int line = algo_pseudo_line(em3d_trace_anchor(tr, t->cur));
+        ImGui::Separator();
+        ImGui::BeginChild("##algostep", ImVec2(0, ImGui::GetFontSize() * 16), ImGuiChildFlags_Borders);
+        if (ImGui::BeginTable("##algo3", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableSetupColumn("伪代码", ImGuiTableColumnFlags_WidthStretch, 0.42f);
+            ImGui::TableSetupColumn("公式 / 监视", ImGuiTableColumnFlags_WidthStretch, 0.33f);
+            ImGui::TableSetupColumn("变量", ImGuiTableColumnFlags_WidthStretch, 0.25f);
+            ImGui::TableHeadersRow();
+            ImGui::TableNextColumn();
+            if (sc) {
+                for (int i = 0; i < sc->n_lines; i++) {
+                    ImVec4 col = (i == line) ? ImVec4(1.f, 0.9f, 0.4f, 1.f) : ImVec4(0.75f, 0.75f, 0.75f, 1.f);
+                    ImGui::TextColored(col, "%d  %s", i, sc->lines[i]);
+                }
+                if (sc->pitfall && line >= 0) {
+                    ImGui::Spacing();
+                    ImGui::TextWrapped("常见误解: %s", sc->pitfall);
+                }
+            } else ImGui::TextDisabled("本动画未登记伪代码");
+            ImGui::TableNextColumn();
+            ImGui::Text("锚点 %s   it=%d  i=%d", em3d_trace_anchor(tr, t->cur), em3d_trace_iter(tr, t->cur), em3d_trace_idx(tr, t->cur));
+            char form[512];
+            algo_formula(tr, t->cur, form, sizeof form);
+            ImGui::TextWrapped("%s", form);
+            if (div >= 0 && t->cur >= div) {
+                const char *vn = (dvar >= 0) ? em3d_trace_var_name(tr, dvar) : "?";
+                ImGui::TextColored(ImVec4(1.f, 0.4f, 0.35f, 1.f), "已越过第一处分叉: 第 %ld 步 %s[%d]", div, vn ? vn : "?", delem);
+            }
+            ImGui::TableNextColumn();
+            Em3dTrace *ref = algo_trace_ref(g_anim.bus);
+            for (int v = 0; v < em3d_trace_nvars(tr); v++) {
+                int L = em3d_trace_var_len(tr, v);
+                if (L <= 0) continue;
+                double buf[32];
+                int got = em3d_trace_get(tr, t->cur, v, buf, L < 32 ? L : 32);
+                if (got <= 0) continue;
+                int ch = em3d_trace_changed(tr, t->cur, v);
+                const char *nm = em3d_trace_var_name(tr, v);
+                if (got == 1) {
+                    if (ch) ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.6f, 1.f), "%s = %.6g", nm, buf[0]);
+                    else ImGui::Text("%s = %.6g", nm, buf[0]);
+                } else {
+                    ImGui::Text("%s%s [%d]", ch ? "* " : "", nm, got);
+                    int show = got < 8 ? got : 8;
+                    for (int e = 0; e < show; e++) {
+                        int mark = (div >= 0 && t->cur >= div && dvar == v && delem == e);
+                        if (mark) ImGui::TextColored(ImVec4(1.f, 0.4f, 0.35f, 1.f), "  [%d] %.5g", e, buf[e]);
+                        else ImGui::Text("  [%d] %.5g", e, buf[e]);
+                    }
+                    if (got > 8) ImGui::TextDisabled("  … 共 %d 个", got);
+                }
+                if (ref && dvar == v && t->cur >= 0) {
+                    int vr = em3d_trace_var_find(ref, nm);
+                    double rb[32];
+                    int gr = vr >= 0 ? em3d_trace_get(ref, t->cur < em3d_trace_nsteps(ref) ? t->cur : em3d_trace_nsteps(ref) - 1, vr, rb, got) : 0;
+                    if (gr == got && got == 1) ImGui::TextDisabled("  参考 %.6g", rb[0]);
+                }
+            }
+            ImGui::EndTable();
+        }
+        ImGui::EndChild();
+    }
+
     ImGui::Separator();
     ImGui::BeginChild("##animplots");
     int nt = anim_bus_ntracks(g_anim.bus);
-    for (int k = 0; k < nt; k++) { ImGui::PushID(k); anim_plot_track(k, t->cur); ImGui::PopID(); }
+    for (int k = 0; k < nt; k++) {
+        const char *tn = anim_bus_track_name(g_anim.bus, k);
+        if (tn && !strncmp(tn, "step.", 5) && tr) continue;   /* 步进元数据已在上方三栏展示 */
+        ImGui::PushID(k); anim_plot_track(k, t->cur); ImGui::PopID();
+    }
     ImGui::EndChild();
     ImGui::End();
 }

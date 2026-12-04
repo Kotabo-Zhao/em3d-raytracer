@@ -43,7 +43,7 @@
 | 目标 | 内容 |
 |---|---|
 | `make all` | `build/libem3d_core.a` + `build/em3d_cli` |
-| `make test` | 18 个测试程序（`tests/test_*.c`，共 459 个用例）+ `tests/test_cli_repro.sh`（57 项 CLI 可复现性），任一失败即非零退出 |
+| `make test` | 21 个测试程序（`tests/test_*.c`，共 512 个用例）+ `tests/test_cli_repro.sh`（67 项 CLI 可复现性），任一失败即非零退出 |
 | `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置）+ `test_chan38901_ref.py`（TR 38.901）+ `test_nr_rx_ref.py`（接收机）+ `test_nr_rf_ref.py`（射频前端）+ `test_fxp_ref.py`（bit-true 模块）+ `test_nr_sls_ref.py`（系统级），需 numpy |
 | `make tsan` / `make asan` | 同一套测试在 ThreadSanitizer / ASan+UBSan 下运行（独立构建目录） |
 | `make bench` / `make bench-quick` | `bench/em3d_bench.c` 固定种子基准；校验和不一致时退出码 2 |
@@ -154,7 +154,52 @@
 | a14.bler_ci | M14 | BLER 与 Wilson 区间随 TB 数收敛 | `nr_run`、`nr_wilson_ci` |
 
 - 测试：`test_anim`（38 项：总线/环形缓冲/时间轴/全部动画同 seed 一致、换 seed 改变、JSON 回放一致、登记探针齐全、与 `nr_rm_k0`/`c38_pathloss_db`/`nr_wilson_ci`/`nr_crc24a` 同源、VCD、HTML 转义）、`test_cli_repro.sh` 5 项、`make anim-gui-check`、`make rtl-anim`。
-- 偏差与未做：Manim 精修视频未做（JSON 格式已能直接喂给它）；方案里的现象/硬件类动画（射线弹跳、BVH、AXI 握手、ping-pong 等）只做了首批 11 个 + FFT 波形，其余随后续阶段补；GUI 时间轴里热图/星座由 ImPlot 绘制，不含 3D 视图联动。
+- 偏差与未做：Manim 精修视频未做（JSON 格式已能直接喂给它）；方案里的现象/硬件类动画（射线弹跳、AXI 握手、ping-pong 等）只做了首批 11 个 + FFT 波形，其余现象类随后续阶段补；GUI 时间轴里热图/星座由 ImPlot 绘制，不含 3D 视图联动。算法步进见下一节。
+
+## 算法步进动画 (`trace.h` / `algo.h`)
+
+P11 把算法级 trace 接到上面同一套动画引擎，不另开板块或独立网页。HTML 只作为 `anim export` 的格式。
+
+- `EM3D_STEP` / `EM3D_WATCH` / `EM3D_SCALAR`：`-DEM3D_TRACE=0`（Release 可选）时宏展开为空；默认打开时，没有绑定的 trace 只多一次全局变量读。当前线程用 `em3d_trace_begin` 绑定。
+- 存储：每步只存变化了的变量（差量），每 64 步存一次全量快照；取第 k 步 = 最近快照 + 重放差量。超过内存上限时降级为只记每轮迭代的第一步。
+- 伪代码映射：源码用 `/* @step tag */` 打锚点，`tools/gen_algo_map.py` 生成 `docs/algo_map.json`（标签 ↔ 文件:行），CI 重新生成并比对。
+- 公式代入：`algo_formula` 用当前步变量填模板（`{name}`、`{name[i]}`、`{iter}`）。
+- 条件断点：`em3d_trace_eval` 支持 `var[i] == 0 && max_abs(app) > 20` 这一类表达式。
+- 学员/参考对拍：`em3d_trace_diff` 按（锚点, iter, idx）对齐，整数完全相等、浮点按 atol/rtol，返回第一处分叉的步、变量和下标；评分器和排障题可复用。
+- 入口不变：`em3d_cli anim run s01.fft8`、GUI 课程模块动画区 + 时间轴窗口（在原窗口里加伪代码高亮、公式、变量监视、下一迭代、条件断点、跳到第一处分叉）。
+
+25 个算法步进动画（教学规模与真实规模调用同一份 C 实现，例如 8 点与 128 点都走 `nr_fft_pow2`；仓库里还没有的模型在下表注明为教学实现）：
+
+| id | 模块 | 内容 | 驱动 |
+|---|---|---|---|
+| s01.fft8 | M05 | 8 点 FFT 位反转与逐级蝶形；学员漏位反转 / 旋转因子反号会标出第一处分叉 | `nr_fft_pow2` |
+| s02.ldpc74 | M03 | Hamming(7,4) 分层 offset min-sum | `algo_ldpc74_decode`（与方案页同一公式） |
+| s03.crc | M02 | CRC 移位寄存器逐比特 | `nr_crc24a` |
+| s04.gold | M02 | Gold 装载、预跑与输出 | `gold_generate` |
+| s05.rm | M04 | 环形缓冲速率匹配与 RV | `nr_rate_match_cb` |
+| s06.llr | M01 | max-log LLR | `nr_demod_maxlog` |
+| s07.bvh | M06 | BVH 分箱 SAH 构建 | `bvh_build` |
+| s08.tri | M06 | Möller–Trumbore 求交 | `tri_hit` |
+| s09.traverse | M06 | BVH 遍历与剪枝 | `scene_hit` |
+| s10.ldpc | M03 | NR LDPC 分层 min-sum（小 Zc） | `nrldpc_decode_ex` |
+| s11.polar | M03 | Polar SC 的 f/g 与冻结位 | `pdcch_polar_sc_decode` |
+| s13.pss | M07 | PSS 相关峰与 CFO | 与 `nr_rx` 相同公式的教学规模相关 |
+| s14.mmse | M09 | 2×2 MMSE 逐步求逆 | `fxb_mmse2x2` |
+| s15.olla | M10 | OLLA 步长与 MCS | `nr_olla_update` |
+| s16.quant | M12 | 定点量化与饱和 | `fx_requant` |
+| s17.cordic | M12 | CORDIC 旋转迭代 | `fxb_cordic_nco` |
+| s12.ce | M08 | 信道估计: LS → DFT 去噪 → LMMSE，对照三种方法的 MSE | `nr_ce_estimate_1d`（三种模式） |
+| s18.sbr | M06 | 射线弹跳 (SBR): 反射与接收 | `rt3_probe` / `probe_trace` |
+| s19.turbo | M03 | Turbo 迭代译码与 EXIT（I_A / I_E） | `lte_turbo_decode_cb` |
+| s20.chol | M09 | Cholesky 分解与前代 | `mimo_cholesky_decomp`, `mimo_forward_subst` |
+| s21.qr | M09 | 增广 Givens QR (MMSE) | `augmented_givens_qrd`（经 `pds_mimo_detect_re`） |
+| s22.kbest | M09 | 球译码 (RML) / 教学 K-best（参数 method=0/1） | `rml_dfs`；K-best 为教学实现（仓库原先只有深度优先 RML） |
+| s23.pmi | M09 | 预编码 PMI/RI 选择 | `nr_search_pmi`, `nr_hermitian_svd` |
+| s24.pf | M13 | PF / RR / Max C/I 调度（4 UE 紧凑示意） | 与 `nr_sls_run` 同一度量公式；Jain 用 `nr_sls_jain`。完整 19 站仿真仍走 `nr_sls_run`，不在内环逐步 TRACE |
+| s25.dpd | M11 | DPD 间接学习：ILA / 教学 LMS / 教学 RLS | ILA 走 `nr_dpd_train`（生产是批量 LS）；LMS/RLS 为教学实现，基函数与 `nr_rf` 记忆多项式相同 |
+
+- 测试：`test_trace`（27 项）、`test_trace_off`（2 项，`-DEM3D_TRACE=0`）、`test_algo`（24 项：4 种输入的 8 点 FFT 对直接 DFT、768 组 Hamming 每层 APP 与独立实现逐步一致、学员实现对拍、其余 26 个动画出帧，含 K-best 与 LMS/RLS 分支）、`test_cli_repro.sh` 增补 s01/s02/s12/s18/s22（共 67 项）。
+- 未做：PSS 教学相关器尚未接到 `nr_cell_search` 的完整冷启动波形；UTD 不在本仓库。
 
 ## 系统级 (`nr_sls.h`)
 
@@ -182,7 +227,7 @@
 - `gui_port.h`：非 Windows 平台上实现 GUI 用到的那一小组 Win32 接口——`CreateThread`/`WaitForSingleObject`/`CloseHandle`（pthread）、`PostMessageW`（互斥队列，主循环每帧取出）、`GetOpenFileNameA`/`GetSaveFileNameA`（zenity / osascript，缺失时按取消处理）、`GetFileAttributesA`、`CreateDirectoryA`、`Sleep`。GL 函数取址在非 Windows 平台由 `gl_set_loader(glfwGetProcAddress)` 提供。字体按 Windows → macOS（PingFang/STHeiti）→ Linux（Noto CJK/文泉驿/Droid）顺序找。
 - 验证：`make gui-smoke` 在 Xvfb + Mesa 下渲染 30 帧，读回帧缓冲写 PPM，非背景像素占比 > 2% 才算通过（本地 1680×980 约 40%）；macOS CI 只构建 GUI 并运行 `--version`（托管机器没有可用的 GL 显示）。
 - 打包：`tools/package.sh` 生成 `bin/`（CLI、GUI）、`lib/libem3d.so`、`include/em3d`、`share/em3d/{python,labs,docs}` 布局的 tar.gz，Linux 另出 `.deb`（依赖 libglfw3、libgl1），Windows 出 zip；`tools/em3d.py` 在安装包布局下自动找 `lib/libem3d.so`。CI 安装 .deb 后运行 `em3d_cli`。
-- 文档站：`mkdocs.yml`（`docs/` 为源，输出 `build/site`），课程页 `docs/COURSE.md` 由 `tools/gen_course_docs.py` 调用 `em3d_cli edu` 生成，CI 重新生成后 `git diff --exit-code`，再 `mkdocs build --strict`；`docs/QUICKSTART.md` 中标记的命令由 `tests/test_quickstart.sh` 原样执行并计时。
+- 文档站：`mkdocs.yml`（`docs/` 为源，输出 `build/site`），课程页 `docs/COURSE.md` 由 `tools/gen_course_docs.py` 调用 `em3d_cli edu` 生成，算法锚点表 `docs/algo_map.json` 由 `tools/gen_algo_map.py` 扫描 `@step` 生成，CI 对二者重新生成后 `git diff --exit-code`，再 `mkdocs build --strict`；`docs/QUICKSTART.md` 中标记的命令由 `tests/test_quickstart.sh` 原样执行并计时。
 - 未做：macOS 上的 GPU compute 加速（GL 4.3 不可用）、macOS .app/.dmg 与 Windows 安装程序（目前是压缩包）、代码签名、文档站自动发布（只上传构建产物）。
 
 ## 线程与 GPU 约定

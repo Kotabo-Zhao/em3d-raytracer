@@ -18,9 +18,12 @@
 #if defined(_WIN32)
 #include <direct.h>
 #define test_mkdir(p) _mkdir(p)
+#define test_rmdir(p) _rmdir(p)
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #define test_mkdir(p) mkdir((p), 0755)
+#define test_rmdir(p) rmdir(p)
 #endif
 
 static Em3dJson *parse(const char *s, char *err) { return em3d_json_parse(s, strlen(s), err, 128); }
@@ -238,6 +241,14 @@ static void test_probe(void) {
           probes && probes->n_child == 7 && em3d_json_get(em3d_json_root(d), "git")
           && em3d_json_get(em3d_json_root(d), "nr") && em3d_json_get(em3d_json_root(d), "nr")->n_child == nr_cfg_field_count());
     em3d_json_free(d);
+    static const char *const files[] = { "ce.h_true", "ce.h_est", "eq.x_tx", "eq.s_hat", "llr.raw", "llr.descr", "llr.tx_bits" };
+    for (size_t q = 0; q < sizeof(files) / sizeof(files[0]); q++) {
+        snprintf(path, sizeof(path), "%s/%s.npy", dir, files[q]);
+        remove(path);
+    }
+    snprintf(path, sizeof(path), "%s/meta.json", dir);
+    remove(path);
+    test_rmdir(dir);
 }
 
 static void test_npy(void) {

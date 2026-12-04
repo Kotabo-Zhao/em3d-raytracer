@@ -20,7 +20,7 @@ CORE_SRCS := \
     src/core/channel.c src/core/models.c src/core/interf.c src/core/phy_legacy.c \
     src/core/rawce.c src/core/ne_engine.c src/core/mimo_rx.c src/core/pdcch_rx.c \
     src/core/gpu_pack.c src/core/nrldpc.c src/core/nr_tx.c src/core/nr_ce.c src/core/nr_csi.c src/core/lte_turbo.c src/core/nr_phy.c src/core/nr_ic_audit.c \
-    src/core/json.c src/core/npy.c src/core/nr_cfg.c src/core/nr_grid.c src/core/chan38901.c src/core/nr_rx.c src/core/nr_rf.c src/core/fxp.c src/core/nr_sls.c src/core/edu.c
+    src/core/json.c src/core/npy.c src/core/nr_cfg.c src/core/nr_grid.c src/core/chan38901.c src/core/nr_rx.c src/core/nr_rf.c src/core/fxp.c src/core/nr_sls.c src/core/edu.c src/core/anim.c src/core/anim_lib.c
 
 GL_C_SRCS := src/gui_win32/glcore.c src/gui_win32/gfx.c src/gui_win32/render.c
 IMGUI_SRCS := \
@@ -38,7 +38,7 @@ CORE_OBJS := $(patsubst src/core/%.c,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 CORE_LIB  := $(BUILD_DIR)/libem3d_core.a
 CLI_BIN   := $(BUILD_DIR)/em3d_cli
 BENCH_BIN := $(BUILD_DIR)/em3d_bench
-TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety $(BUILD_DIR)/test_gpu_pack $(BUILD_DIR)/test_bvh_brute $(BUILD_DIR)/test_run_meta $(BUILD_DIR)/test_nr_grid $(BUILD_DIR)/test_chan38901 $(BUILD_DIR)/test_nr_rx $(BUILD_DIR)/test_nr_rf $(BUILD_DIR)/test_fxp $(BUILD_DIR)/test_nr_sls $(BUILD_DIR)/test_edu
+TEST_BINS := $(BUILD_DIR)/test_rt3_physics $(BUILD_DIR)/test_nr_3gpp $(BUILD_DIR)/test_nr_baseband $(BUILD_DIR)/test_nr_rx_algos $(BUILD_DIR)/test_calibration_gold $(BUILD_DIR)/test_full_pipeline_coverage $(BUILD_DIR)/test_thread_safety $(BUILD_DIR)/test_gpu_pack $(BUILD_DIR)/test_bvh_brute $(BUILD_DIR)/test_run_meta $(BUILD_DIR)/test_nr_grid $(BUILD_DIR)/test_chan38901 $(BUILD_DIR)/test_nr_rx $(BUILD_DIR)/test_nr_rf $(BUILD_DIR)/test_fxp $(BUILD_DIR)/test_nr_sls $(BUILD_DIR)/test_edu $(BUILD_DIR)/test_anim
 
 WINCC     ?= x86_64-w64-mingw32-gcc
 WINCXX    ?= x86_64-w64-mingw32-g++
@@ -50,7 +50,7 @@ WIN_LIBS  := -mwindows -municode -static -static-libgcc -static-libstdc++ -lopen
 WIN_C_OBJS   := $(patsubst %.c,$(BUILD_DIR)/winobj/%.o,$(CORE_SRCS) $(GL_C_SRCS))
 WIN_CXX_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/winobj/%.o,$(IMGUI_SRCS))
 
-.PHONY: rtl rtl-rom rtl-sim rtl-synth all test win64 gui gui-smoke package package-win quickstart-test clean tsan asan glsl-check bench bench-quick shared test-py
+.PHONY: anim-gui-check rtl rtl-rom rtl-sim rtl-synth rtl-anim all test win64 gui gui-smoke package package-win quickstart-test clean tsan asan glsl-check bench bench-quick shared test-py
 
 all: $(CORE_LIB) $(CLI_BIN)
 
@@ -159,6 +159,9 @@ gui: $(GUI_BIN)
 # 无显示器环境 (CI) 用 Xvfb 启动 GUI 渲染 30 帧, 检查确实画出了界面
 gui-smoke: $(GUI_BIN)
 	sh tools/gui_smoke.sh $(GUI_BIN)
+# 动画时间轴无头录制: PNG 张数 = 帧数, GUI 与 CLI 校验和一致, 有 ffmpeg 时合成 MP4 (P10)
+anim-gui-check: $(GUI_BIN) $(CLI_BIN)
+	sh tools/anim_gui_check.sh $(GUI_BIN) $(CLI_BIN) a03 $(BUILD_DIR)/anim_rec
 
 # 安装包: Linux tar.gz + .deb / macOS tar.gz (含 GUI 时先 make gui); Windows zip 用 make package-win (先 make win64)
 package: $(CLI_BIN) $(SHARED_LIB)
@@ -180,7 +183,9 @@ rtl-sim: $(CLI_BIN)
 	python3 hw/run_rtl.py --cli $(CLI_BIN) --out $(BUILD_DIR)/rtl
 rtl-synth:
 	python3 hw/synth.py --out $(BUILD_DIR)/rtl
-rtl: rtl-sim rtl-synth
+rtl-anim: $(CLI_BIN)
+	python3 hw/wave_anim.py --cli $(CLI_BIN) --out $(BUILD_DIR)/rtl
+rtl: rtl-sim rtl-synth rtl-anim
 
 # ---- Sanitizer 变体 (Linux / macOS, GCC 或 Clang) ----
 # ThreadSanitizer: 发现数据竞争时测试进程以退出码 66 结束, make test 随之失败

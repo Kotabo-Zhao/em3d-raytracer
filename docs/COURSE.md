@@ -36,6 +36,7 @@
   ```
 
 - **预期**: BLER 随 SNR 陡降 (瀑布区约 1 dB 宽); 提交 BLER 曲线和 2 dB 处的 LLR 直方图 (探针 --dump)
+- **动画**: a01.constellation 星座与 LLR 随 SNR 变化 (em3d_cli anim run a01.constellation --html a01.constellation.html; GUI 课程模块 → 动画)
 - **自测 M01.1**: QPSK 在 σ² 翻倍时 LLR 幅度如何变化?  A. 不变 ｜ B. 减半 ｜ C. 翻倍 ｜ D. 变为平方
 - **自测 M01.2**: 16QAM 每个符号几个比特?
 
@@ -54,6 +55,7 @@
   ```
 
 - **预期**: 导出的 scrambler_out.vec 与自己写的 Gold 生成器逐比特一致; 提交对拍脚本输出
+- **动画**: a02.crc_gold CRC24A 寄存器与 Gold 加扰逐比特 (em3d_cli anim run a02.crc_gold --html a02.crc_gold.html; GUI 课程模块 → 动画)
 - **自测 M02.1**: Gold 序列为什么要预跑 1600 拍?  A. 满足帧长 ｜ B. 让不同 c_init 的序列去相关 ｜ C. 降低功耗 ｜ D. 规范没有要求
 - **自测 M02.2**: CRC24A 的生成多项式有几阶?
 
@@ -72,6 +74,7 @@
   ```
 
 - **预期**: 4/6/8 位定点与浮点的 BLER 曲线, 6 位与浮点差 < 0.3 dB; 提交曲线并解释 4 位的地板
+- **动画**: a03.ldpc_iter LDPC 分层 min-sum 逐轮收敛 (em3d_cli anim run a03.ldpc_iter --html a03.ldpc_iter.html; GUI 课程模块 → 动画)
 - **自测 M03.1**: offset min-sum 的 offset β 主要补偿什么?  A. 量化噪声 ｜ B. min-sum 对外信息的高估 ｜ C. 信道估计误差 ｜ D. 码率
 - **自测 M03.2**: 分层译码相对泛洪调度收敛大约快几倍?
 
@@ -90,6 +93,7 @@
   ```
 
 - **预期**: IR 的 BLER 曲线比 CC 左移, 低 SNR 处差异最大; 提交曲线并标出重传增益
+- **动画**: a04.harq_ir 环形缓冲速率匹配与 IR 重传 (em3d_cli anim run a04.harq_ir --html a04.harq_ir.html; GUI 课程模块 → 动画)
 - **自测 M04.1**: NR 默认的 RV 发送顺序是?  A. 0,1,2,3 ｜ B. 0,2,3,1 ｜ C. 0,3,2,1 ｜ D. 0,0,0,0
 
 ### M05
@@ -107,6 +111,7 @@
   ```
 
 - **预期**: 输出每符号 CP 长度与 DM-RS/数据 RE 统计; 提交资源网格图并核对 DM-RS 符号位置
+- **动画**: a05.grid PDSCH 资源网格逐符号填充 (em3d_cli anim run a05.grid --html a05.grid.html; GUI 课程模块 → 动画)
 - **自测 M05.1**: μ = 1 时一个时隙多长 (ms)?
 - **自测 M05.2**: DM-RS Type 1 单符号每 PRB 占几个 RE?
 
@@ -125,6 +130,7 @@
   ```
 
 - **预期**: LOS/NLOS 路损随距离曲线与断点; 提交曲线并标出 d'BP
+- **动画**: a06.pathloss TR 38.901 路损、LOS 概率与断点距离 (em3d_cli anim run a06.pathloss --html a06.pathloss.html; GUI 课程模块 → 动画)
 - **自测 M06.1**: UMa 3.5 GHz, h_BS = 25 m, h_UT = 1.5 m 的 d'BP 约多少米?
 
 ### M07
@@ -142,6 +148,7 @@
   ```
 
 - **预期**: 捕获率-SNR 曲线 (Wilson 区间), −6 dB 以上接近 1; 提交曲线
+- **动画**: a07.cell_search 冷启动小区搜索: CFO 扫描 (em3d_cli anim run a07.cell_search --html a07.cell_search.html; GUI 课程模块 → 动画)
 - **自测 M07.1**: NR 的物理小区 ID 一共多少个?
 
 ### M08
@@ -159,6 +166,7 @@
   ```
 
 - **预期**: LMMSE 的 NMSE 低于 LS 约 3~6 dB, 高 SNR 时差距缩小; 提交 NMSE 分位数表
+- **动画**: a08.ce 信道估计: 真实 vs 估计随 SNR (em3d_cli anim run a08.ce --html a08.ce.html; GUI 课程模块 → 动画)
 - **自测 M08.1**: 高 SNR 下 LMMSE 与 LS 的 NMSE 差距会?  A. 增大 ｜ B. 缩小 ｜ C. 不变 ｜ D. 反号
 
 ### M09
@@ -176,6 +184,7 @@
   ```
 
 - **预期**: 有色干扰下 IRC 的 BLER 明显低于 MRC; 提交两条曲线
+- **动画**: a09.mimo 2×2 MIMO 检测输出星座随 SNR (em3d_cli anim run a09.mimo --html a09.mimo.html; GUI 课程模块 → 动画)
 - **自测 M09.1**: IRC 白化需要哪个量?  A. 信道均值 ｜ B. 噪声加干扰协方差 ｜ C. 发射功率 ｜ D. 码率
 
 ### M10
@@ -193,6 +202,7 @@
   ```
 
 - **预期**: 偏置从 0 爬升到约 3 dB 后围绕它抖动, 后半段 BLER 接近 10%; 提交 offset 轨迹
+- **动画**: a10.olla 外环链路自适应: offset 与 MCS 轨迹 (em3d_cli anim run a10.olla --html a10.olla.html; GUI 课程模块 → 动画)
 - **自测 M10.1**: 目标 BLER 10% 时 Δ_down/Δ_up 是多少?
 
 ### M11
@@ -261,6 +271,7 @@
   ```
 
 - **预期**: 每行 lo ≤ BLER ≤ hi; 错误数少的点区间很宽; 提交带误差棒的曲线
+- **动画**: a14.bler_ci BLER 与 Wilson 置信区间随 TB 数收敛 (em3d_cli anim run a14.bler_ci --html a14.bler_ci.html; GUI 课程模块 → 动画)
 - **自测 M14.1**: p = 0.1、相对误差 10%、z = 1.96 约需多少块?
 
 ## 排障题库

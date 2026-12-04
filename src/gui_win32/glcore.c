@@ -3,6 +3,7 @@
 
 #define GLFN(ret, name, args) ret (WINAPI *name) args = NULL
 GLFN(const unsigned char*, glGetString, (GLenum));
+GLFN(void, glReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*));
 GLFN(void, glGetIntegerv, (GLenum, GLint*));
 GLFN(GLenum, glGetError, (void));
 GLFN(void, glEnable, (GLenum));
@@ -89,6 +90,7 @@ int gl_load(void) {
         name = (ret (WINAPI *)args)proc(#name); \
         if (!name) { missing++; fprintf(stderr, "missing GL: %s\n", #name); }
     GLFN(const unsigned char*, glGetString, (GLenum));
+    GLFN(void, glReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*));
     GLFN(void, glGetIntegerv, (GLenum, GLint*));
     GLFN(GLenum, glGetError, (void));
     GLFN(void, glEnable, (GLenum));

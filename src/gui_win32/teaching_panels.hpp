@@ -1128,6 +1128,221 @@ static void draw_teaching_lab_workspace() {
 
 
 
+/* ---------- P10 动画引擎: 课程模块里的 "动画" 区 + 动画时间轴窗口 ----------
+ * 与 CLI "em3d_cli anim ..." 共用 src/core/anim*.c: 同一 seed、同一参数得到同一组帧 (校验和一致)。
+ * 时间轴: 单步 / 回退 / 播放 / 倍速 / 拖动 / 帧断点 / 循环; 导出 JSON、单文件 HTML; 录制 PNG 序列 (每个动画帧一张)。 */
+#include "em3d/anim.h"
+static struct {
+    AnimBus     *bus;
+    int          def;            /* anim_get 下标, -1 = 未运行 */
+    AnimArgs     args;
+    int          args_def;       /* args 对应的动画 */
+    AnimTimeline tl;
+    bool         open;
+    std::vector<double> lo, hi;  /* 每轨全时段范围, 坐标轴固定不跳 */
+    int          rec;            /* 1 = 录制中 */
+    long         rec_n;
+    char         rec_dir[512];
+    int          rec_exit;       /* --anim/--record 无头录制: 录完退出 */
+    float        win_x, win_y, win_w, win_h;
+    char         msg[512];
+} g_anim = { nullptr, -1, {}, -1, {}, false, {}, {}, 0, 0, "anim_rec", 0, 0, 0, 0, 0, "" };
+
+static void anim_gui_ranges(void) {
+    int nt = anim_bus_ntracks(g_anim.bus);
+    g_anim.lo.assign((size_t)nt, 1e300); g_anim.hi.assign((size_t)nt, -1e300);
+    for (int k = 0; k < nt; k++) {
+        AnimKind kind; int n; anim_bus_track_info(g_anim.bus, k, &kind, &n, NULL, NULL, NULL);
+        size_t L = (size_t)n * (kind == ANIM_COMPLEX ? 2 : 1);
+        for (long i = 0; i < anim_bus_nframes(g_anim.bus); i++) {
+            int m; const double *p = anim_bus_get(g_anim.bus, i, k, &m);
+            if (!p) continue;
+            if (kind == ANIM_COMPLEX)
+                for (size_t j = 0; j < L; j++) { double a = fabs(p[j]); if (a == a) { g_anim.lo[k] = std::min(g_anim.lo[k], -a); g_anim.hi[k] = std::max(g_anim.hi[k], a); } }
+            else
+                for (size_t j = 0; j < L; j++) if (p[j] == p[j]) { g_anim.lo[k] = std::min(g_anim.lo[k], p[j]); g_anim.hi[k] = std::max(g_anim.hi[k], p[j]); }
+        }
+        if (!(g_anim.hi[k] > g_anim.lo[k])) { double c = g_anim.hi[k] > -1e299 ? g_anim.hi[k] : 0; g_anim.lo[k] = c - 1; g_anim.hi[k] = c + 1; }
+    }
+}
+
+static bool anim_gui_run(int def) {
+    const AnimDef *d = anim_get(def);
+    if (!d) return false;
+    if (!g_anim.bus) g_anim.bus = anim_bus_new(1 << 16);
+    if (g_anim.args_def != def) { anim_args_default(d, &g_anim.args, g_anim.args.seed ? g_anim.args.seed : 1); g_anim.args_def = def; }
+    long n = anim_run(d, &g_anim.args, g_anim.bus);
+    if (n <= 0) { snprintf(g_anim.msg, sizeof g_anim.msg, "%s 运行失败 (参数越界或不支持)", d->id); g_anim.def = -1; return false; }
+    g_anim.def = def;
+    anim_tl_init(&g_anim.tl, n, 4.0);
+    anim_gui_ranges();
+    g_anim.open = true;
+    snprintf(g_anim.msg, sizeof g_anim.msg, "%s: %ld 帧, 校验和 %016llx (同 seed 与 CLI 一致)", d->id, n, (unsigned long long)anim_bus_hash(g_anim.bus));
+    return true;
+}
+
+/* 课程模块面板里的动画区: 列出本模块的动画, 调参数, 运行 */
+static void draw_anim_module_section(const char *module_id) {
+    int ids[32], n = 0;
+    for (int i = 0; i < anim_count() && n < 32; i++) if (!strcmp(anim_get(i)->module, module_id)) ids[n++] = i;
+    ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.6f, 1.0f), "动画 (%d 个, 由 em3d 引擎实时数据驱动)", n);
+    if (!n) { ImGui::TextDisabled("本模块的动画在 P11 算法步进动画中补齐"); return; }
+    static int s_pick = 0;
+    if (s_pick >= n) s_pick = 0;
+    const AnimDef *d = anim_get(ids[s_pick]);
+    if (ImGui::BeginCombo("动画##animpick", d->title)) {
+        for (int i = 0; i < n; i++) if (ImGui::Selectable(anim_get(ids[i])->title, i == s_pick)) s_pick = i;
+        ImGui::EndCombo();
+    }
+    d = anim_get(ids[s_pick]);
+    if (g_anim.args_def != ids[s_pick]) { anim_args_default(d, &g_anim.args, g_anim.args.seed ? g_anim.args.seed : 1); g_anim.args_def = ids[s_pick]; }
+    ImGui::TextDisabled("%s  ·  驱动: %s", d->id, d->source);
+    for (int k = 0; k < d->n_params; k++) {
+        double v = g_anim.args.p[k];
+        ImGui::PushID(k);
+        if (ImGui::InputDouble(d->params[k].desc, &v, 0, 0, "%.4g")) g_anim.args.p[k] = std::min(d->params[k].hi, std::max(d->params[k].lo, v));
+        ImGui::PopID();
+    }
+    int seed = (int)g_anim.args.seed;
+    if (ImGui::InputInt("seed##animseed", &seed)) g_anim.args.seed = (uint64_t)(seed < 0 ? 0 : seed);
+    if (ImGui::Button("运行动画##animrun")) anim_gui_run(ids[s_pick]);
+    ImGui::SameLine();
+    if (ImGui::Button("打开时间轴##animopen")) g_anim.open = true;
+    if (g_anim.msg[0]) ImGui::TextWrapped("%s", g_anim.msg);
+}
+
+static void anim_plot_track(int k, long fi) {
+    const char *name = anim_bus_track_name(g_anim.bus, k);
+    AnimKind kind; int n, rows; AnimView view; const char *unit;
+    anim_bus_track_info(g_anim.bus, k, &kind, &n, &view, &rows, &unit);
+    int m; const double *p = anim_bus_get(g_anim.bus, fi, k, &m);
+    if (!p) return;
+    char title[160]; snprintf(title, sizeof title, "%s%s%s%s", name, unit && *unit ? " [" : "", unit ? unit : "", unit && *unit ? "]" : "");
+    float h = ImGui::GetFontSize() * 8.0f;
+    if (!ImPlot::BeginPlot(title, ImVec2(-1, h), ImPlotFlags_NoMenus | ImPlotFlags_NoLegend)) return;
+    double lo = g_anim.lo[(size_t)k], hi = g_anim.hi[(size_t)k];
+    long nf = anim_bus_nframes(g_anim.bus);
+    if (view == ANIM_VIEW_SCALAR) {
+        std::vector<double> xs((size_t)nf), ys((size_t)nf);
+        for (long i = 0; i < nf; i++) { int q; const double *v = anim_bus_get(g_anim.bus, i, k, &q); xs[(size_t)i] = anim_bus_time(g_anim.bus, i); ys[(size_t)i] = v ? v[0] : NAN; }
+        ImPlot::SetupAxesLimits(xs.front(), xs.back() > xs.front() ? xs.back() : xs.front() + 1, lo, hi, ImPlotCond_Always);
+        ImPlot::PlotLine("##h", xs.data(), ys.data(), (int)nf);
+        double cx = anim_bus_time(g_anim.bus, fi), cy = p[0];
+        ImPlot::PlotScatter("##c", &cx, &cy, 1);
+    } else if (kind == ANIM_COMPLEX) {
+        std::vector<double> re((size_t)n), im((size_t)n);
+        for (int j = 0; j < n; j++) { re[(size_t)j] = p[2 * j]; im[(size_t)j] = p[2 * j + 1]; }
+        if (view == ANIM_VIEW_SCATTER) {
+            ImPlot::SetupAxesLimits(lo, hi, lo, hi, ImPlotCond_Always);
+            ImPlot::PlotScatter("##iq", re.data(), im.data(), n);
+        } else {
+            for (int j = 0; j < n; j++) re[(size_t)j] = hypot(re[(size_t)j], im[(size_t)j]);
+            ImPlot::SetupAxesLimits(0, n > 1 ? n - 1 : 1, 0, hi, ImPlotCond_Always);
+            ImPlot::PlotLine("|z|", re.data(), n);
+        }
+    } else if (view == ANIM_VIEW_HEAT) {
+        int r = rows > 0 ? rows : 1, c = (n + r - 1) / r;
+        std::vector<double> v((size_t)r * c, lo);
+        for (int j = 0; j < n; j++) v[(size_t)j] = p[j] == p[j] ? p[j] : lo;
+        ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_NoDecorations);
+        ImPlot::PlotHeatmap("##hm", v.data(), r, c, lo, hi, nullptr);
+    } else if (view == ANIM_VIEW_BITS || view == ANIM_VIEW_BAR) {
+        ImPlot::SetupAxesLimits(-0.5, n - 0.5, view == ANIM_VIEW_BITS ? 0 : std::min(0.0, lo), view == ANIM_VIEW_BITS ? 1.2 : hi, ImPlotCond_Always);
+        ImPlot::PlotBars("##b", p, n, 0.8);
+    } else {
+        ImPlot::SetupAxesLimits(0, n > 1 ? n - 1 : 1, lo, hi, ImPlotCond_Always);
+        ImPlot::PlotLine("##l", p, n);
+    }
+    ImPlot::EndPlot();
+}
+
+/* 动画时间轴窗口: 每帧调用 (窗口关闭时只推进播放) */
+static void draw_anim_timeline_window(void) {
+    if (g_anim.def < 0 || !g_anim.bus) return;
+    AnimTimeline *t = &g_anim.tl;
+    if (!g_anim.rec) anim_tl_tick(t, ImGui::GetIO().DeltaTime);
+    if (!g_anim.open) return;
+    const AnimDef *d = anim_get(g_anim.def);
+    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 46, ImGui::GetFontSize() * 40), ImGuiCond_FirstUseEver);
+    if (g_anim.rec) ImGui::SetNextWindowFocus();
+    char wt[160]; snprintf(wt, sizeof wt, "动画时间轴 · %s###animtl", d->title);
+    if (!ImGui::Begin(wt, &g_anim.open)) { ImGui::End(); return; }
+    ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
+    g_anim.win_x = wp.x; g_anim.win_y = wp.y; g_anim.win_w = ws.x; g_anim.win_h = ws.y;
+    ImGui::TextDisabled("%s · 模块 %s · seed %llu · %s", d->id, d->module, (unsigned long long)g_anim.args.seed, anim_bus_unit(g_anim.bus));
+    if (ImGui::Button("|<")) anim_tl_step(t, -t->n);
+    ImGui::SameLine(); if (ImGui::Button("< 回退")) anim_tl_step(t, -1);
+    ImGui::SameLine(); if (ImGui::Button(t->playing ? "暂停" : "播放")) { if (!t->playing && t->cur >= t->n - 1) anim_tl_seek(t, 0); t->playing = !t->playing; }
+    ImGui::SameLine(); if (ImGui::Button("单步 >")) anim_tl_step(t, 1);
+    ImGui::SameLine(); if (ImGui::Button(">|")) anim_tl_step(t, t->n);
+    ImGui::SameLine();
+    static const float speeds[] = { 0.25f, 0.5f, 1, 2, 4, 8, 16 };
+    static int s_sp = 2;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5);
+    if (ImGui::Combo("倍速", &s_sp, "0.25x\0" "0.5x\0" "1x\0" "2x\0" "4x\0" "8x\0" "16x\0")) t->speed = speeds[s_sp];
+    ImGui::SameLine(); bool lp = t->loop != 0; if (ImGui::Checkbox("循环", &lp)) t->loop = lp;
+    int cur = (int)t->cur;
+    if (ImGui::SliderInt("帧", &cur, 0, (int)(t->n - 1))) { t->playing = 0; anim_tl_seek(t, cur); }
+    bool is_bp = false;
+    for (int i = 0; i < t->n_bp; i++) is_bp |= t->bp[i] == t->cur;
+    ImGui::SameLine(); if (ImGui::Button(is_bp ? "取消断点" : "设断点")) anim_tl_toggle_bp(t, t->cur);
+    if (t->n_bp) {
+        ImGui::TextDisabled("断点:"); 
+        for (int i = 0; i < t->n_bp; i++) { ImGui::SameLine(); char b[24]; snprintf(b, sizeof b, "%ld##bp%d", t->bp[i], i); if (ImGui::SmallButton(b)) anim_tl_seek(t, t->bp[i]); }
+    }
+    ImGui::Text("%s = %.6g", anim_bus_unit(g_anim.bus), anim_bus_time(g_anim.bus, t->cur));
+    const char *cap = anim_bus_caption(g_anim.bus, t->cur);
+    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1.0f), "%s", cap[0] ? cap : " ");
+    if (ImGui::Button("导出 HTML")) {
+        char hdr[2048]; anim_header_json(d, &g_anim.args, g_anim.bus, hdr, sizeof hdr);
+        char path[300]; snprintf(path, sizeof path, "%s.html", d->id);
+        snprintf(g_anim.msg, sizeof g_anim.msg, anim_export_html(g_anim.bus, path, d->title, hdr) ? "写 %s 失败" : "已导出 %s (单文件播放器)", path);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("导出 JSON")) {
+        char hdr[2048]; anim_header_json(d, &g_anim.args, g_anim.bus, hdr, sizeof hdr);
+        char path[300]; snprintf(path, sizeof path, "%s.json", d->id);
+        snprintf(g_anim.msg, sizeof g_anim.msg, anim_bus_save_json(g_anim.bus, path, hdr) ? "写 %s 失败" : "已导出 %s (em3d_cli anim replay 可回放)", path);
+    }
+    ImGui::SameLine();
+    if (!g_anim.rec && ImGui::Button("录制 PNG 序列")) {
+        CreateDirectoryA(g_anim.rec_dir, NULL);
+        g_anim.rec = 1; g_anim.rec_n = 0; t->playing = 0; anim_tl_seek(t, 0);
+    } else if (g_anim.rec) ImGui::TextDisabled("录制中 %ld / %ld", g_anim.rec_n, t->n);
+    if (g_anim.msg[0]) ImGui::TextWrapped("%s", g_anim.msg);
+    ImGui::Separator();
+    ImGui::BeginChild("##animplots");
+    int nt = anim_bus_ntracks(g_anim.bus);
+    for (int k = 0; k < nt; k++) { ImGui::PushID(k); anim_plot_track(k, t->cur); ImGui::PopID(); }
+    ImGui::EndChild();
+    ImGui::End();
+}
+
+/* 帧渲染完后调用: 录制时读回时间轴窗口区域写 PNG, 然后前进一帧 (每个动画帧恰好一张, 与屏幕刷新率无关) */
+static void anim_gui_capture(int fb_w, int fb_h) {
+    if (!g_anim.rec || g_anim.def < 0) return;
+    if (g_anim.rec == 1) { g_anim.rec = 2; return; }   /* 第一帧先让窗口布局稳定 */
+    ImVec2 sc = ImGui::GetIO().DisplayFramebufferScale;
+    int x0 = (int)(g_anim.win_x * sc.x), y0 = (int)(g_anim.win_y * sc.y), w = (int)(g_anim.win_w * sc.x), h = (int)(g_anim.win_h * sc.y);
+    if (x0 < 0) { w += x0; x0 = 0; }
+    if (y0 < 0) { h += y0; y0 = 0; }
+    if (x0 + w > fb_w) w = fb_w - x0;
+    if (y0 + h > fb_h) h = fb_h - y0;
+    w &= ~1; h &= ~1;   /* H.264 要求偶数尺寸 */
+    if (w <= 0 || h <= 0) { g_anim.rec = 0; snprintf(g_anim.msg, sizeof g_anim.msg, "录制失败: 时间轴窗口不在屏幕内"); return; }
+    std::vector<unsigned char> px((size_t)w * h * 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(x0, fb_h - y0 - h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    char path[600]; snprintf(path, sizeof path, "%s/frame_%05ld.png", g_anim.rec_dir, g_anim.tl.cur);
+    if (anim_write_png(path, w, h, px.data(), 1)) { g_anim.rec = 0; snprintf(g_anim.msg, sizeof g_anim.msg, "录制失败: 写 %s", path); return; }
+    g_anim.rec_n++;
+    if (g_anim.tl.cur + 1 >= g_anim.tl.n) {
+        g_anim.rec = 0;
+        snprintf(g_anim.msg, sizeof g_anim.msg, "已录制 %ld 帧到 %s/ ; 合成视频: sh tools/anim_record.sh %s out.mp4", g_anim.rec_n, g_anim.rec_dir, g_anim.rec_dir);
+        if (g_anim.rec_exit) g_anim.rec_exit = 2;   /* 通知入口退出 */
+    } else anim_tl_seek(&g_anim.tl, g_anim.tl.cur + 1);
+}
+
 /* ---------- P7 教学平台: 课程模块 (六段模板) / 排障题 (隐藏故障, 测症状, 提交根因) / 一键评分 ----------
  * 与 CLI "em3d_cli edu ..." 共用 src/core/edu.c; 自测题与排障答案在 GUI 里作答, 评分输出同一份成绩 JSON */
 static void draw_edu_course_lab(void) {
@@ -1180,6 +1395,8 @@ static void draw_edu_course_lab(void) {
         }
         ImGui::PopID();
     }
+    ImGui::Separator();
+    draw_anim_module_section(m->id);
 
     /* 排障题 */
     ImGui::Separator();

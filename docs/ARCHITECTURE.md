@@ -43,8 +43,8 @@
 | 目标 | 内容 |
 |---|---|
 | `make all` | `build/libem3d_core.a` + `build/em3d_cli` |
-| `make test` | 13 个测试程序（`tests/test_*.c`，共 261 个用例）+ `tests/test_cli_repro.sh`（30 项 CLI 可复现性），任一失败即非零退出 |
-| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置）+ `test_chan38901_ref.py`（TR 38.901）+ `test_nr_rx_ref.py`（接收机），需 numpy |
+| `make test` | 14 个测试程序（`tests/test_*.c`，共 307 个用例）+ `tests/test_cli_repro.sh`（35 项 CLI 可复现性），任一失败即非零退出 |
+| `make shared` / `make test-py` | `-fPIC` 共享库 `build/libem3d.so` 与 Python 绑定测试（15 项）+ `test_nr_grid_ref.py` 与独立 Python 参考实现逐比特对比（48 组配置）+ `test_chan38901_ref.py`（TR 38.901）+ `test_nr_rx_ref.py`（接收机）+ `test_nr_rf_ref.py`（射频前端），需 numpy |
 | `make tsan` / `make asan` | 同一套测试在 ThreadSanitizer / ASan+UBSan 下运行（独立构建目录） |
 | `make bench` / `make bench-quick` | `bench/em3d_bench.c` 固定种子基准；校验和不一致时退出码 2 |
 | `make glsl-check` | `tools/extract_gpu_shader.py` 抽取 compute shader，`glslangValidator` 离线编译 |
@@ -82,6 +82,19 @@
 - CE 统计：`nr_ce_stats` 逐 TB 跑 `nr_run`，给出 NMSE 均值/标准差/分位数；CLI `ce-stats`。
 - OLLA：ACK −Δ·T/(1−T)、NACK +Δ；`nr_olla_run_abstract`（抽象 BLER 曲线，60k TB 收敛到目标 ±1%）与 `nr_olla_run_link`（逐 TB 真实链路）；CLI `olla`、GUI 高阶工程图谱页“OLLA 轨迹”。
 - LLR/CSI 归一化：`nr_llr_normalize`（mean|LLR| 定标）。接入定点 LDPC 前的实验显示，对现有定点 OMS 译码器，改变 LLR 标度会改变 offset 的相对大小，结果有好有坏（q4.2 变好、q5.1 变差），因此链路默认不启用，只作为工具函数保留。
+
+## 射频与数字前端 (`nr_rf.h`)
+
+与 `nr_phy.c` 内置的 Rapp PA / 单参数相噪 / IQ 损伤并列，作为独立的发射机评估链（`nr_rf_chain_run`），CLI `rf-chain`、GUI 左栏 “4. 射频损伤” 面板下方、Python `em3d.rf_chain` 共用：
+
+- 发射：16QAM 满 PRB 时隙（DC 子载波置空）→ OFDM（osr 4）→ Kaiser 窗 sinc 信道滤波（半长 = CP/2，接收 FFT 窗提前半长，线性时 EVM 0.01%、ACLR ≈ 79 dB）→ 按回退（相对 DAC 满幅 0.8）缩放 → [ILA DPD] → DAC 限幅 → 记忆多项式 PA（Ding 2004，1/3/5 阶 × 3 抽头）→ 相噪 → IQ/DC。
+- DPD：间接学习结构，后失真器 LS（列均衡 + 对角加载），迭代 n 次后复制为预失真器；输出必须经 DAC 限幅（DPD 的峰值扩张若不限幅会把 PA 推出模型可信区，`test_nr_rf_ref.py` 用 numpy lstsq 复现了这一点）。24 PRB、seed 1：回退 12 dB 时 ACLR 43.6 → 56.3 dB、EVM 1.65% → 0.19%；回退 ≤ 10 dB 时受 PAPR 余量限制改善有限（未做 CFR）。
+- 相噪：多极点/零点 PSD 模板（3.5 GHz LO、28 GHz LO、自由振荡，数值为示意，不对应具体器件），频域整形生成；平均周期图与模板在 3 个频段内差 < 1 dB。可选逐符号 CPE 补偿（理想 PT-RS）。
+- IQ：I/Q 两路不同 FIR + 增益/相位失配，`nr_iq_irr_db` 给出 IRR(f)，与单音 FFT 实测一致到 0.001 dB；链路 EVM ≈ 10^(−IRR/20)。
+- DC：均值估计去除（DC 子载波为空，估计误差 < 1e-4）。
+- SFO：三次 Lagrange 插值重采样；估计为逐子载波相位差 arg(H_l H_0*) 对子载波下标的加权 LS 斜率，再对符号间隔过原点拟合，±200 ppm 内误差 < 0.1%（大带宽、大 SFO 时相位卷绕）；补偿后 20 ppm 的 EVM 4.3% → 0.3%。
+- 指标：逐子载波 ZF 后 EVM（空 RE 不计）、Welch PSD（Hann、50%）、ACLR（同带宽相邻信道，间隔 = 占用带宽 / 0.9）。
+- 未做：CFR、闭环 DPD 自适应跟踪、GMP 等更高阶模型、接收端 IQ 盲校正；方案中“对 MATLAB / 实测 PA 标定”不可做，PA 系数取自文献，PSD/ACLR/EVM/DPD 由 `test_nr_rf_ref.py` 的独立 numpy 实现交叉验证。
 
 ## 线程与 GPU 约定
 

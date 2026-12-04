@@ -18,6 +18,7 @@
 #include "em3d/nr_grid.h"
 #include "em3d/chan38901.h"
 #include "em3d/nr_rx.h"
+#include "em3d/nr_rf.h"
 #include "em3d/npy.h"
 #include "em3d/platform.h"
 #include <stdint.h>
@@ -53,6 +54,9 @@ static void usage(void) {
         "  em3d_cli sync-sweep [--chan awgn|tdl-a..e] [--snr -12:3:9] [--trials 100] [--cfo-max 5000]  冷启动小区搜索捕获率-SNR\n"
         "  em3d_cli ce-stats [--chan ...] [--snr 0:5:20] [--ntb 20]    LS/DFT/LMMSE 信道估计 NMSE 均值/标准差/分位数\n"
         "  em3d_cli olla [--chan ...] [--target 0.1] [--step 0.5] [--bias 3] [--ntb 300]  外环链路自适应逐 TB 轨迹\n"
+        "  em3d_cli rf-chain [--bo 6:2:16] [--dpd off|on|both] [--dpd-iter 2] [--prb 24] [--osr 4] [--pn none|lo-3.5GHz|lo-28GHz|free-running]\n"
+        "                    [--iq-gain dB] [--iq-phase deg] [--dc re,im] [--sfo ppm] [--comp] [--psd 512]\n"
+        "                    发射机 PA(记忆多项式)+ILA DPD / 相噪 / IQ / DC / SFO: EVM、ACLR、限幅率随回退; --psd 改为输出首个回退点的频谱\n"
         "  em3d_cli nr-grid [--l0 2|3] [--add-pos 0..3] [--dmrs-type 1|2] [--slot N] [--dump DIR]\n"
         "                    时隙 PDSCH 资源网格 (DM-RS/PT-RS/数据 RE 统计, 每符号 CP); 使用 NrCfg 的 n_prb/scs_khz/n_sym/n_id/ptrs_en;\n"
         "                    --dump 写 DIR/grid_type.npy (u8 [14,12·n_prb]) 与 DIR/tx_slot.npy (c64 时域样点)\n"
@@ -87,6 +91,10 @@ typedef struct {
     double   fd_hz;           /* chan-model: 最大多普勒频移 */
     double   cfo_max_hz;      /* sync-sweep: 随机 CFO 范围 ±cfo_max_hz */
     double   olla_target, olla_step_db, olla_bias_db;   /* olla: 目标 BLER, 步长, SINR 估计偏置 */
+    double   rf_bo[3];        /* rf-chain: PA 回退扫描 start:step:end (dB, 相对 DAC 满幅) */
+    int      rf_prb, rf_osr, rf_dpd, rf_dpd_iter, rf_pn;     /* rf_dpd: 0 关 / 1 开 / 2 对比; rf_pn: -1 无, 0..2 模板 */
+    double   rf_iq_gain_db, rf_iq_phase_deg, rf_dc_re, rf_dc_im, rf_sfo_ppm;
+    int      rf_comp, rf_psd;     /* rf_comp: 开 SFO+CPE 补偿; rf_psd > 0: 改为输出 rf_bo[0] 处的 PSD (点数) */
     char     out[512];
     char     dump[512];
 } RunCfg;
@@ -100,7 +108,9 @@ static const RunField k_run_fields[] = {
     RS(chan, 1), RD_(freq_ghz), R3(rx), RI_(chan_seed), RI_(scene_seed),
     R3(snr), RI_(ntb), RI_(min_err), RI_(max_tb),
     RI_(grid_l0), RI_(grid_add_pos), RI_(grid_dmrs_type), RI_(grid_slot), RD_(ds_ns), RD_(fd_hz), RD_(cfo_max_hz),
-    RD_(olla_target), RD_(olla_step_db), RD_(olla_bias_db), RS(out, 0), RS(dump, 0),
+    RD_(olla_target), RD_(olla_step_db), RD_(olla_bias_db),
+    R3(rf_bo), RI_(rf_prb), RI_(rf_osr), RI_(rf_dpd), RI_(rf_dpd_iter), RI_(rf_pn), RD_(rf_iq_gain_db), RD_(rf_iq_phase_deg),
+    RD_(rf_dc_re), RD_(rf_dc_im), RD_(rf_sfo_ppm), RI_(rf_comp), RI_(rf_psd), RS(out, 0), RS(dump, 0),
 };
 #define N_RUN_FIELDS ((int)(sizeof(k_run_fields) / sizeof(k_run_fields[0])))
 
@@ -118,6 +128,8 @@ static void run_defaults(const char *cmd) {
     g_run.snr[0] = 0.0; g_run.snr[1] = 2.0; g_run.snr[2] = 14.0;
     g_run.ds_ns = 300.0; g_run.fd_hz = 100.0; g_run.cfo_max_hz = 5000.0;
     g_run.olla_target = 0.1; g_run.olla_step_db = 0.5; g_run.olla_bias_db = 3.0;
+    g_run.rf_bo[0] = 6.0; g_run.rf_bo[1] = 2.0; g_run.rf_bo[2] = 16.0;
+    g_run.rf_prb = 24; g_run.rf_osr = 4; g_run.rf_dpd = 2; g_run.rf_dpd_iter = 2; g_run.rf_pn = -1;
     if (!strcmp(cmd, "sync-sweep")) { g_run.snr[0] = -12.0; g_run.snr[1] = 3.0; g_run.snr[2] = 9.0; g_run.ntb = 100; }
     if (!strcmp(cmd, "ce-stats")) { g_run.snr[0] = 0.0; g_run.snr[1] = 5.0; g_run.snr[2] = 20.0; g_run.ntb = 20; }
     if (!strcmp(cmd, "olla")) { g_run.ntb = 300; }
@@ -880,6 +892,96 @@ static int cmd_olla(int argc, char **argv) {
     return 0;
 }
 
+/* 发射机射频/数字前端: PA 回退扫描 (DPD 对比), 相噪/IQ/DC/SFO 注入; --psd 输出频谱 */
+static int pn_index(const char *s) {
+    for (int i = 0; i < nr_pn_template_count(); i++) if (!strcmp(s, nr_pn_template(i)->name)) return i;
+    if (!strcmp(s, "none")) return -1;
+    char *e; long v = strtol(s, &e, 10);
+    return (*e || v < -1 || v >= nr_pn_template_count()) ? -2 : (int)v;
+}
+
+static int cmd_rf_chain(int argc, char **argv) {
+    if (common_pre(argc, argv, "rf-chain")) return 2;
+    for (int i = 2; i < argc; i++) {
+        int c = common_opt(argc, argv, &i);
+        if (c < 0) return 2;
+        if (c) continue;
+        if (!strcmp(argv[i], "--bo") && i + 1 < argc) {
+            if (sscanf(argv[++i], "%lf:%lf:%lf", &g_run.rf_bo[0], &g_run.rf_bo[1], &g_run.rf_bo[2]) != 3) return 2;
+        }
+        else if (!strcmp(argv[i], "--prb") && i + 1 < argc) g_run.rf_prb = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--osr") && i + 1 < argc) g_run.rf_osr = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--dpd") && i + 1 < argc) {
+            const char *v = argv[++i];
+            g_run.rf_dpd = !strcmp(v, "off") ? 0 : !strcmp(v, "on") ? 1 : !strcmp(v, "both") ? 2 : -1;
+            if (g_run.rf_dpd < 0) { fprintf(stderr, "em3d_cli: --dpd off|on|both\n"); return 2; }
+        }
+        else if (!strcmp(argv[i], "--dpd-iter") && i + 1 < argc) g_run.rf_dpd_iter = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--pn") && i + 1 < argc) {
+            g_run.rf_pn = pn_index(argv[++i]);
+            if (g_run.rf_pn < -1) { fprintf(stderr, "em3d_cli: --pn none|lo-3.5GHz|lo-28GHz|free-running|0..2\n"); return 2; }
+        }
+        else if (!strcmp(argv[i], "--iq-gain") && i + 1 < argc) g_run.rf_iq_gain_db = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--iq-phase") && i + 1 < argc) g_run.rf_iq_phase_deg = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--dc") && i + 1 < argc) {
+            if (sscanf(argv[++i], "%lf,%lf", &g_run.rf_dc_re, &g_run.rf_dc_im) != 2) return 2;
+        }
+        else if (!strcmp(argv[i], "--sfo") && i + 1 < argc) g_run.rf_sfo_ppm = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--comp")) g_run.rf_comp = 1;
+        else if (!strcmp(argv[i], "--psd") && i + 1 < argc) g_run.rf_psd = atoi(argv[++i]);
+        else return bad_option(argv[i]);
+    }
+    if (g_run.rf_prb < 1 || g_run.rf_prb > 273 || g_run.rf_osr < 2 || g_run.rf_bo[1] <= 0 || g_run.rf_dpd < 0 || g_run.rf_dpd > 2 ||
+        g_run.rf_dpd_iter < 1 || g_run.rf_pn < -1 || g_run.rf_pn >= nr_pn_template_count() ||
+        (g_run.rf_psd && (g_run.rf_psd < 64 || (g_run.rf_psd & (g_run.rf_psd - 1))))) {
+        fprintf(stderr, "em3d_cli: rf-chain: need 1 <= prb <= 273, osr >= 2, bo step > 0, dpd-iter >= 1, psd = 0 or power of two >= 64\n");
+        return 2;
+    }
+    if (common_post(argc, argv)) return 2;
+    NrRfChainCfg base; nr_rf_chain_default(&base);
+    base.n_prb = g_run.rf_prb; base.osr = g_run.rf_osr; base.dpd_iter = g_run.rf_dpd_iter; base.pn_template = g_run.rf_pn;
+    base.iq.gain_db = g_run.rf_iq_gain_db; base.iq.phase_deg = g_run.rf_iq_phase_deg;
+    base.iq.dc_re = g_run.rf_dc_re; base.iq.dc_im = g_run.rf_dc_im;
+    base.sfo_ppm = g_run.rf_sfo_ppm; base.sfo_comp = base.cpe_comp = g_run.rf_comp; base.seed = g_nr.seed;
+    const int d_lo = g_run.rf_dpd == 1 ? 1 : 0, d_hi = g_run.rf_dpd == 0 ? 0 : 1;
+    FILE *fp = open_out();
+    if (!fp) return 1;
+    if (g_run.rf_psd) {
+        const int n = g_run.rf_psd;
+        double *ps = (double *)malloc(sizeof(double) * 2 * (size_t)n);
+        if (!ps) { close_out(fp); return 1; }
+        base.backoff_db = g_run.rf_bo[0];
+        NrRfChainResult r;
+        for (int d = d_lo; d <= d_hi; d++) {
+            base.dpd_en = d;
+            if (nr_rf_chain_run(&base, &r, ps + (size_t)d * n, n)) { free(ps); close_out(fp); return 1; }
+        }
+        fprintf(fp, "f_norm,psd_db_nodpd,psd_db_dpd\n");
+        for (int k = 0; k < n; k++) {
+            fprintf(fp, "%.6f", (k - n / 2) / (double)n);
+            for (int d = 0; d <= 1; d++) {
+                if (d >= d_lo && d <= d_hi) fprintf(fp, ",%.3f", ps[(size_t)d * n + k]); else fprintf(fp, ",");
+            }
+            fprintf(fp, "\n");
+        }
+        free(ps);
+        close_out(fp);
+        return 0;
+    }
+    fprintf(fp, "backoff_db,dpd,evm_pct,evm_comp_pct,aclr_lo_db,aclr_hi_db,clip_pct,papr_db,pn_rms_deg,irr_db,dc_re,dc_im,sfo_est_ppm\n");
+    for (double bo = g_run.rf_bo[0]; bo <= g_run.rf_bo[2] + 1e-9; bo += g_run.rf_bo[1])
+        for (int d = d_lo; d <= d_hi; d++) {
+            NrRfChainCfg c = base; c.backoff_db = bo; c.dpd_en = d;
+            NrRfChainResult r;
+            if (nr_rf_chain_run(&c, &r, NULL, 0)) { close_out(fp); return 1; }
+            fprintf(fp, "%.2f,%d,%.4f,%.4f,%.2f,%.2f,%.4f,%.2f,%.3f,%.2f,%.5f,%.5f,%.3f\n", bo, d, r.evm_pct, r.evm_comp_pct,
+                    r.aclr_lo_db, r.aclr_hi_db, r.clip_pct, r.papr_db, r.pn_rms_deg, isfinite(r.irr_db) ? r.irr_db : 999.0,
+                    r.dc_est_re, r.dc_est_im, r.sfo_est_ppm);
+        }
+    close_out(fp);
+    return 0;
+}
+
 static int cmd_config_schema(void) {
     NrCfg d; nr_default_cfg(&d);
     char buf[8192];
@@ -904,6 +1006,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "sync-sweep"))    return cmd_sync_sweep(argc, argv);
     if (!strcmp(argv[1], "ce-stats"))      return cmd_ce_stats(argc, argv);
     if (!strcmp(argv[1], "olla"))          return cmd_olla(argc, argv);
+    if (!strcmp(argv[1], "rf-chain"))      return cmd_rf_chain(argc, argv);
     if (!strcmp(argv[1], "config-schema")) return cmd_config_schema();
     if (!strcmp(argv[1], "--version") || !strcmp(argv[1], "version")) { printf("em3d %s\n", em3d_git_hash()); return 0; }
     usage();

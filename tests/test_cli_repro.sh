@@ -100,5 +100,20 @@ check "olla: offset turns positive under a +3 dB optimistic SINR estimate" \
 "$CLI" olla --target 1.5 --out - >/dev/null 2>&1; rc=$?
 check "olla: invalid target rejected with exit 2" test $rc -eq 2
 
+# P4: 射频与数字前端
+"$CLI" rf-chain --bo 10:2:14 --seed 1 --save-config rf.json --out rf1.csv >/dev/null 2>&1
+"$CLI" rf-chain --config rf.json --out rf2.csv >/dev/null 2>&1
+check "rf-chain: config reproduces output byte-for-byte" cmp rf1.csv rf2.csv
+check "rf-chain: 3 backoffs x (no DPD, DPD); EVM falls with backoff; DPD improves ACLR at 12 and 14 dB" \
+    awk -F, 'NR>2{ e[$1","$2]=$3; a[$1","$2]=$5; n++ } END{ exit !(n==6 && e["10.00,0"] > e["12.00,0"] && e["12.00,0"] > e["14.00,0"] && a["12.00,1"] > a["12.00,0"] + 5 && a["14.00,1"] > a["14.00,0"] + 10) }' rf1.csv
+"$CLI" rf-chain --bo 20:1:20 --dpd off --sfo 20 --comp --iq-gain 0.5 --iq-phase 3 --dc 0.01,0 --out rf3.csv >/dev/null 2>&1
+check "rf-chain: SFO 20 ppm estimated within 0.2 ppm, IRR 28.2 dB, DC 0.01 recovered, compensation lowers EVM" \
+    awk -F, 'NR>2{ d=$13-20; if (d<0) d=-d; ok = (d < 0.2 && $10 > 28.1 && $10 < 28.3 && $11 > 0.0098 && $11 < 0.0102 && $4 < $3) } END{ exit !ok }' rf3.csv
+"$CLI" rf-chain --bo 12:1:12 --psd 256 --out rfp.csv >/dev/null 2>&1
+check "rf-chain: --psd writes 256 bins with both DPD columns, peak in band" \
+    awk -F, 'NR>2{ n++; if ($2 > m) { m=$2; f=$1 } if (NR==3) m=$2 } END{ exit !(n==256 && f > -0.1 && f < 0.1) }' rfp.csv
+"$CLI" rf-chain --pn bogus --out - >/dev/null 2>&1; rc=$?
+check "rf-chain: unknown phase-noise template rejected with exit 2" test $rc -eq 2
+
 echo "[test_cli_repro] $pass passed, $fail failed"
 test "$fail" -eq 0

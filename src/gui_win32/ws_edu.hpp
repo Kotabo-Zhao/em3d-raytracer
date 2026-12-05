@@ -24,6 +24,71 @@ static int edu_mod_primary_quest(int mod_idx) {
 }
 
 /* 考题右侧实时联动图示：为 M01..M14 每个模块提供与其考题直接对应的实时可调图像 + [图意]/[成因] */
+/* 模块专属「一键互动对比实验」按钮组：让学习者点击即见物理现象对比 */
+static void draw_edu_interactive_presets(int mod_idx) {
+    ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.32f, 1.0f), "一键互动对比实验:");
+    ImGui::SameLine();
+    bool trig = false;
+    if (mod_idx == 0) { /* M01 调制与 LLR */
+        if (ImGui::SmallButton("QPSK 强场##ep1")) { g_nrcfg.mcs = 4; g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = 16.0; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("64QAM 门限##ep2")) { g_nrcfg.mcs = 18; g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = 15.0; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("256QAM 高压##ep3")) { g_nrcfg.mcs = 27; g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = 16.0; trig = true; }
+    } else if (mod_idx == 2) { /* M03 LDPC */
+        if (ImGui::SmallButton("高SNR快速收敛##ep1")) { g_nrcfg.mcs = 14; g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = 18.0; g_nrcfg.ldpc_q_bits = 8; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("门限瀑布区##ep2")) { g_nrcfg.mcs = 18; g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = 11.0; g_nrcfg.ldpc_q_bits = 8; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Q4定点截断##ep3")) { g_nrcfg.mcs = 16; g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = 12.0; g_nrcfg.ldpc_q_bits = 4; trig = true; }
+    } else if (mod_idx == 3) { /* M04 HARQ */
+        if (ImGui::SmallButton("高SNR 1次成功##ep1")) { g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = 16.0; g_nrcfg.max_retx = 4; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("低SNR HARQ-IR 4次救活##ep2")) { g_nrcfg.mcs = 10; g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = 3.5; g_nrcfg.max_retx = 4; g_nrcfg.harq_mode = NR_HARQ_IR; trig = true; }
+    } else if (mod_idx == 5) { /* M06 信道 */
+        if (ImGui::SmallButton("3D 射线追踪##ep1")) { g_chan_src = 0; run_probe_at(g_has_probe ? g_probe.rx : g_rb); }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("38.901 TDL-C (NLOS 300ns)##ep2")) { g_chan_src = 3; g_chan_ds_ns = 300.0f; run_probe_at(g_has_probe ? g_probe.rx : g_rb); }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("38.901 TDL-D (LOS 30ns)##ep3")) { g_chan_src = 4; g_chan_ds_ns = 30.0f; run_probe_at(g_has_probe ? g_probe.rx : g_rb); }
+    } else if (mod_idx == 6) { /* M07 同步与 CFO */
+        if (ImGui::SmallButton("正常同步##ep1")) { g_nrcfg.cfo_hz = 0.0; g_nrcfg.cfo_comp_en = 1; g_nrcfg.remove_tau0 = 1; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("注入 +450Hz CFO##ep2")) { g_nrcfg.cfo_hz = 450.0; g_nrcfg.cfo_comp_en = 1; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("关闭CFO补偿看旋转##ep3")) { g_nrcfg.cfo_hz = 450.0; g_nrcfg.cfo_comp_en = 0; trig = true; }
+    } else if (mod_idx == 7) { /* M08 信道估计 */
+        if (ImGui::SmallButton("LS 线性插值##ep1")) { g_nrcfg.ce_mode = NR_CE_LS_LINEAR; g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = 6.0; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("DFT 去噪##ep2")) { g_nrcfg.ce_mode = NR_CE_DFT; g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = 6.0; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("2D-LMMSE 最优##ep3")) { g_nrcfg.ce_mode = NR_CE_LMMSE; g_nrcfg.snr_from_rt3 = 0; g_nrcfg.snr_db = 6.0; trig = true; }
+    } else if (mod_idx == 8) { /* M09 MIMO 与 IRC */
+        if (ImGui::SmallButton("无色噪白噪##ep1")) { g_nrcfg.interf_inr_db = -100.0; g_nrcfg.mrc_en = 0; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("12dB色噪+MRC雪崩##ep2")) { g_nrcfg.interf_inr_db = 12.0; g_nrcfg.mrc_en = 1; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("12dB色噪+IRC救活##ep3")) { g_nrcfg.interf_inr_db = 12.0; g_nrcfg.mrc_en = 0; trig = true; }
+    } else if (mod_idx == 10) { /* M11 射频与 DPD */
+        if (ImGui::SmallButton("线性高IBO##ep1")) { g_nrcfg.pa_ibo_db = 0.0; g_nrcfg.dpd_en = 0; g_nrcfg.oob_interf_dbm = 0.0; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("低IBO 3dB 频谱再生##ep2")) { g_nrcfg.pa_ibo_db = 3.0; g_nrcfg.dpd_en = 0; g_nrcfg.cfr_en = 0; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("开启 CFR+DPD 线性化##ep3")) { g_nrcfg.pa_ibo_db = 3.0; g_nrcfg.dpd_en = 1; g_nrcfg.cfr_en = 1; trig = true; }
+    } else if (mod_idx == 11) { /* M12 定点化 */
+        if (ImGui::SmallButton("12-bit 近似浮点##ep1")) { g_nrcfg.adc_bits = 12; g_nrcfg.ldpc_q_bits = 8; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("6-bit 实用ADC##ep2")) { g_nrcfg.adc_bits = 6; g_nrcfg.ldpc_q_bits = 6; trig = true; }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("4-bit 严重削波##ep3")) { g_nrcfg.adc_bits = 4; g_nrcfg.ldpc_q_bits = 4; trig = true; }
+    } else {
+        if (ImGui::SmallButton("强场 LOS 预设##ep1")) { apply_teaching_preset(1); }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("城市 NLOS 深衰落##ep2")) { apply_teaching_preset(2); }
+    }
+    if (trig) { capture_ghost_h(); start_nr(); }
+}
+
 static void draw_edu_module_live_visual(int mod_idx) {
     ImGui::TextColored(ImVec4(0.35f, 0.90f, 1.0f, 1.0f), "实时联动观察区 (可边调参数边观察图像，再作答左侧考题)");
     /* 顶部快捷微调条：实时驱动主链路 */
@@ -43,6 +108,7 @@ static void draw_edu_module_live_visual(int mod_idx) {
         g_nrcfg.interf_inr_db = (inr > 0.5f) ? (double)inr : -100.0; chg = true;
     }
     if (chg) start_nr();
+    draw_edu_interactive_presets(mod_idx);
     ImGui::Separator();
 
     float ph = S(215.0f);
@@ -259,6 +325,20 @@ static void draw_edu_workspace(void) {
     ImGui::BeginChild("##EduModDir", ImVec2(left_w, avail_h), true);
     ImGui::TextColored(ImVec4(0.45f, 0.88f, 1.0f, 1.0f), "信号流体系课程 (14 课)");
     ImGui::TextDisabled("发端 -> 信道 -> 接收 -> 网规 -> 芯片");
+    {
+        int q_tot = 0, q_ok = 0;
+        for (int i = 0; i < nm; i++) {
+            const EduModule *mi = edu_module(i);
+            for (int q = 0; q < mi->n_quiz; q++) {
+                q_tot++;
+                const EduQuiz *z = &mi->quiz[q];
+                if (z->options) { if (z->answer && z->answer[0] && s_quiz_sel[i][q] == (z->answer[0] - 'A')) q_ok++; }
+                else { if (edu_check_numeric_ans(s_quiz_num[i][q], z->answer) > 0) q_ok++; }
+            }
+        }
+        char mp[48]; snprintf(mp, sizeof mp, "考题掌握: %d / %d", q_ok, q_tot);
+        ImGui::ProgressBar(q_tot > 0 ? ((float)q_ok / (float)q_tot) : 0.0f, ImVec2(-1, S(16.0f)), mp);
+    }
     ImGui::Separator();
     int lesson_no = 0;
     for (int st = 0; st < 5; st++) {
@@ -334,16 +414,21 @@ static void draw_edu_workspace(void) {
             ImGui::TextColored(c_sec, "① 链路位置与承上启下");
             ImGui::TextWrapped("%s", dg.pipeline_link);
             ImGui::Spacing();
-            ImGui::TextColored(c_sec, "② 物理直觉与核心机理");
+            ImGui::TextColored(ImVec4(0.45f, 0.94f, 0.72f, 1.0f), "② 通信原理根基");
+            ImGui::TextWrapped("%s", dg.comm_theory);
+            ImGui::Spacing();
+            ImGui::TextColored(c_sec, "③ 物理直觉与核心机理");
             ImGui::TextWrapped("%s", dg.intuition);
             ImGui::Spacing();
-            ImGui::TextColored(c_sec, "③ 核心数学公式");
+            ImGui::TextColored(c_sec, "④ 核心数学公式与符号释义");
             draw_latex_eq_box(m->id, dg.latex_tex, "");
+            ImGui::TextDisabled("符号释义:");
+            ImGui::SameLine(); ImGui::TextWrapped("%s", dg.symbol_notes);
             ImGui::Spacing();
-            ImGui::TextColored(c_sec, "④ 工程权衡与芯片实现");
+            ImGui::TextColored(c_sec, "⑤ 工程权衡、坑点与芯片实现");
             ImGui::TextWrapped("%s", dg.engineering);
             ImGui::Spacing();
-            draw_colored_wrapped(c_tip, "⑤ 动手观察指引: %s", dg.observe_guide);
+            draw_colored_wrapped(c_tip, "⑥ 动手互动指引: %s", dg.observe_guide);
 
             ImGui::Separator();
             ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f), "本课随堂考题 (%d 题 · 即时判题与逐题解析)", m->n_quiz);

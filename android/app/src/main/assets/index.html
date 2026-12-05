@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>EM3D 5G Studio</title>
+<style>
+:root{--bg:#070c17;--card:#10192b;--bd:#233554;--tx:#e8f0fe;--sub:#8ea4c8;--acc:#22d3ee;--ok:#34d399;--warn:#fbbf24;--err:#f87171}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:-apple-system,"Noto Sans SC",sans-serif;font-size:14px;padding-bottom:68px}
+header{position:sticky;top:0;z-index:10;background:#0b1324ee;backdrop-filter:blur(8px);border-bottom:1px solid var(--bd);padding:10px 14px;display:flex;justify-content:space-between;align-items:center}
+header h1{margin:0;font-size:16px;color:var(--acc);letter-spacing:.3px}
+header span{font-size:11px;color:var(--ok);background:#0c2d26;padding:3px 8px;border-radius:12px;border:1px solid #16654f}
+.page{display:none;padding:10px 12px}.page.active{display:block}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-bottom:10px}
+.card h2{margin:0 0 8px;font-size:14px;color:var(--acc);display:flex;justify-content:space-between;align-items:center}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px}
+.kpi{background:#0a1120;border:1px solid #1c2c47;border-radius:8px;padding:7px 8px}
+.kpi .l{font-size:11px;color:var(--sub)}.kpi .v{font-size:15px;font-weight:700;margin-top:2px;color:var(--tx)}
+.row{display:flex;align-items:center;justify-content:space-between;margin:7px 0;gap:8px}
+.row label{font-size:12px;color:var(--sub);min-width:96px}
+.row input[type=range]{flex:1;accent-color:var(--acc)}
+.row select{flex:1;background:#0a1120;color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:6px 8px;font-size:13px}
+.val{font-size:12px;color:var(--warn);min-width:56px;text-align:right;font-variant-numeric:tabular-nums}
+.pills{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.pill{background:#15223a;color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer}
+.pill.on{background:#0e4f68;border-color:var(--acc);color:#fff}
+.btn{width:100%;background:linear-gradient(135deg,#0891b2,#0284c7);color:#fff;border:none;border-radius:10px;padding:10px;font-size:14px;font-weight:600;margin-top:6px}
+canvas{width:100%;height:190px;background:#060a14;border:1px solid #1b2a44;border-radius:8px;display:block}
+.note{background:#0b1526;border-left:3px solid var(--acc);border-radius:6px;padding:8px 10px;margin-top:7px;font-size:12px;line-height:1.5;color:#cbd8ee}
+.note b{color:var(--acc)}.note .c{color:var(--warn)}
+nav{position:fixed;bottom:0;left:0;right:0;height:58px;background:#0a1222;border-top:1px solid var(--bd);display:grid;grid-template-columns:repeat(5,1fr);z-index:20}
+nav button{background:none;border:none;color:var(--sub);font-size:11px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+nav button.active{color:var(--acc);font-weight:700}
+nav button .ic{font-size:15px}
+.qopt{display:block;width:100%;text-align:left;background:#0b1322;border:1px solid var(--bd);color:var(--tx);border-radius:8px;padding:8px 10px;margin:5px 0;font-size:13px}
+.qopt.sel{border-color:var(--acc);background:#0d2c3d}
+.ok{color:var(--ok);font-weight:600}.err{color:var(--err);font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px}
+th,td{border:1px solid var(--bd);padding:5px 6px;text-align:center}th{background:#0c172a;color:var(--acc)}
+</style>
+</head>
+<body>
+<header>
+  <h1>EM3D 5G Studio</h1>
+  <span id="engTag">ARM64 C11 引擎</span>
+</header>
+
+<!-- 1. 链路仿真 -->
+<section id="p-link" class="page active">
+  <div class="kpis" id="linkKpis"></div>
+  <div class="card">
+    <h2>5G NR 实时链路参数</h2>
+    <div class="row"><label>调制编码 MCS</label><input id="lMcs" type="range" min="0" max="27" value="16"><span class="val" id="lMcsV">16</span></div>
+    <div class="row"><label>信噪比 SNR</label><input id="lSnr" type="range" min="-2" max="28" step="0.5" value="16"><span class="val" id="lSnrV">16.0 dB</span></div>
+    <div class="row"><label>同频色噪 INR</label><input id="lInr" type="range" min="0" max="16" step="0.5" value="10"><span class="val" id="lInrV">10.0 dB</span></div>
+    <div class="row"><label>ADC 位宽</label><input id="lAdc" type="range" min="4" max="16" value="12"><span class="val" id="lAdcV">12 bit</span></div>
+    <div class="row"><label>MIMO / 算法</label>
+      <select id="lMimo"><option value="2,2">2×2 MIMO</option><option value="4,4">4×4 MIMO</option><option value="1,1">1×1 SISO</option></select>
+      <select id="lCe"><option value="2">2D-LMMSE</option><option value="1">DFT-CE</option><option value="0">LS 线性</option></select>
+    </div>
+    <div class="row"><label>信道与接收机</label>
+      <select id="lChan"><option value="0">38.901 TDL-C</option><option value="1">38.901 TDL-A</option><option value="2">38.901 TDL-D (LOS)</option><option value="3">38.901 CDL-C</option></select>
+      <select id="lIrc"><option value="0">IRC 白化</option><option value="1">退化 MRC</option></select>
+    </div>
+    <div class="pills">
+      <button class="pill" onclick="presetLink(27,22,0,0)">强场 256QAM</button>
+      <button class="pill" onclick="presetLink(16,14,12,1)">12dB色噪+MRC雪崩</button>
+      <button class="pill" onclick="presetLink(16,14,12,0)">12dB色噪+IRC救活</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>均衡后星座图 (128 符号)</h2>
+    <canvas id="cConst" width="640" height="360"></canvas>
+    <div class="note"><b>[图意]</b> 展示均衡后复平面 I/Q 星座点分布，点团越紧致 EVM 越低。<br><b class="c">[成因]</b> 强同频色噪下开启 IRC 白化可抑制邻区干扰；退化为 MRC 或低 SNR 时星座发散越界。</div>
+  </div>
+  <div class="card">
+    <h2>信道估计 |H_true(k)| vs |H_est(k)|</h2>
+    <canvas id="cCe" width="640" height="320"></canvas>
+    <div class="note"><b>[图意]</b> 绿线为真实信道幅度，青线为当前 CE 算法估计结果。<br><b class="c">[成因]</b> 多径相消干涉造成频域深凹口；2D-LMMSE 与 DFT-CE 利用信道相关性滤除导频噪声。</div>
+  </div>
+</section>
+
+<!-- 2. 射频频谱 -->
+<section id="p-rf" class="page">
+  <div class="kpis" id="rfKpis"></div>
+  <div class="card">
+    <h2>射频前端 DFE (PA / ILA DPD / 带外干扰)</h2>
+    <div class="row"><label>PA 回退 IBO</label><input id="rIbo" type="range" min="5" max="18" step="0.5" value="10"><span class="val" id="rIboV">10.0 dB</span></div>
+    <div class="row"><label>IQ 幅度失配</label><input id="rIqG" type="range" min="0" max="2" step="0.1" value="0.3"><span class="val" id="rIqGV">0.3 dB</span></div>
+    <div class="row"><label>IQ 相位失配</label><input id="rIqP" type="range" min="0" max="10" step="0.5" value="2"><span class="val" id="rIqPV">2.0°</span></div>
+    <div class="row"><label>带外干扰功率</label><input id="rOob" type="range" min="-130" max="-35" step="5" value="-60"><span class="val" id="rOobV">-60 dBm</span></div>
+    <div class="row"><label>带外频偏</label><input id="rOff" type="range" min="-6" max="6" step="0.4" value="3.2"><span class="val" id="rOffV">+3.2 MHz</span></div>
+  </div>
+  <div class="card">
+    <h2>发射端 Welch PSD (无 DPD vs ILA DPD)</h2>
+    <canvas id="cRfPsd" width="640" height="340"></canvas>
+    <div class="note"><b>[图意]</b> 红线为无 DPD 功放频谱，绿线为 ILA DPD 预失真后频谱，观察邻道“肩膀”压低幅度。<br><b class="c">[成因]</b> OFDM 9~10 dB 高 PAPR 冲入 PA 压缩区产生三/五阶互调频谱再生，DPD 通过逆非线性予以抵消。</div>
+  </div>
+  <div class="card">
+    <h2>主链路 256 点接收实时频谱仪 (含带外干扰)</h2>
+    <canvas id="cRxPsd" width="640" height="340"></canvas>
+    <div class="note"><b>[图意]</b> 呈现占用带宽、保护带滚降、底噪台阶以及偏置频点处的带外邻道干扰峰。<br><b class="c">[成因]</b> 带外强干扰进入接收机前端会抬高邻道泄露比 (ACLR) 并在 ADC 量化时压缩有效动态范围。</div>
+  </div>
+</section>
+
+<!-- 3. 系统网规 -->
+<section id="p-sls" class="page">
+  <div class="kpis" id="slsKpis"></div>
+  <div class="card">
+    <h2>多小区系统级网规 (3GPP 38.901 UMa)</h2>
+    <div class="row"><label>网络规模</label><select id="sRings"><option value="1">7 站 21 扇区</option><option value="2">19 站 57 扇区</option></select></div>
+    <div class="row"><label>站间距 ISD</label><input id="sIsd" type="range" min="200" max="1500" step="50" value="500"><span class="val" id="sIsdV">500 m</span></div>
+    <div class="row"><label>电下倾角</label><input id="sTilt" type="range" min="0" max="20" step="1" value="10"><span class="val" id="sTiltV">10°</span></div>
+    <button class="btn" onclick="handoffEdgeUe()">将 5% 边缘 UE 一键导入链路诊断 →</button>
+  </div>
+  <div class="card">
+    <h2>蜂窝拓扑与 UE 几何 SINR 分布</h2>
+    <canvas id="cSlsMap" width="640" height="380"></canvas>
+    <div class="note"><b>[图意]</b> 三角为基站，圆点颜色由红到绿表示 UE 几何 SINR 由差到强。<br><b class="c">[成因]</b> 小区边缘受服务站路损和第一圈 6 个邻区同频干扰双重夹击，需用合理下倾角平衡覆盖与干扰。</div>
+  </div>
+  <div class="card">
+    <h2>全网几何 SINR 累积分布 (CDF)</h2>
+    <canvas id="cSlsCdf" width="640" height="320"></canvas>
+    <div class="note"><b>[图意]</b> 纵轴 0.05 处即 5% 边缘用户 SINR，0.50 处为全网中位数 SINR。<br><b class="c">[成因]</b> 100% 满负载同频复用下，网络处于干扰受限态，下倾过小引发越区干扰、过大导致覆盖空洞。</div>
+  </div>
+</section>
+
+<!-- 4. 课程考题 -->
+<section id="p-edu" class="page">
+  <div class="card">
+    <h2>信号流 14 课体系学习</h2>
+    <div class="row"><select id="eModSel" onchange="renderEduMod()"></select></div>
+    <div id="eModBody"></div>
+  </div>
+  <div id="eQuizList"></div>
+</section>
+
+<!-- 5. 排障实战 -->
+<section id="p-fault" class="page">
+  <div class="card">
+    <h2>隐藏故障排障实战 (故障 vs 参考实时对比)</h2>
+    <div class="row"><select id="fProbSel" onchange="runFault()"></select></div>
+    <div id="fSymptom" style="font-size:13px;line-height:1.5;color:#fde68a;margin:6px 0"></div>
+    <div id="fTable"></div>
+    <div class="row" style="margin-top:8px"><select id="fCauseSel"></select></div>
+    <button class="btn" onclick="checkFault()">提交根因判定</button>
+    <div id="fVerdict" style="margin-top:8px;font-size:13px;line-height:1.5"></div>
+  </div>
+  <div class="card">
+    <h2>故障 (红) vs 正常参考 (绿) 星座对比</h2>
+    <canvas id="cFConst" width="640" height="360"></canvas>
+    <div class="note"><b>[图意]</b> 红叉为带故障链路，绿点为正常参考链路。<br><b class="c">[成因]</b> 圆环旋转多为 CFO/相噪，方形削平多为 ADC 削波，整体发散多为定时/CE/IRC 失效。</div>
+  </div>
+  <div class="card">
+    <h2>故障 vs 参考信道估计 |H_est(k)| 对比</h2>
+    <canvas id="cFCe" width="640" height="300"></canvas>
+  </div>
+</section>
+
+<nav>
+  <button class="active" onclick="goTab('link',this)"><span class="ic">◉</span>链路仿真</button>
+  <button onclick="goTab('rf',this)"><span class="ic">∿</span>射频频谱</button>
+  <button onclick="goTab('sls',this)"><span class="ic">⬡</span>系统网规</button>
+  <button onclick="goTab('edu',this)"><span class="ic">☰</span>课程考题</button>
+  <button onclick="goTab('fault',this)"><span class="ic">⚑</span>排障实战</button>
+</nav>
+
+<script>
+const hasNative = (typeof window.Em3dNative !== 'undefined');
+if (!hasNative) document.getElementById('engTag').textContent = '浏览器预览';
+let eduData = null, lastSls = null;
+const pathOrder = [1,0,4,10,5,6,7,8,2,3,9,12,11,13];
+const quizExp = {
+  "M01.1":"QPSK LLR = 2√2·Re(r)/σ²，与 σ² 成反比，故 σ² 翻倍时 LLR 减半（选 B）。",
+  "M01.2":"16QAM = 2^4，每符号承载 4 比特（I 轴 2 bit + Q 轴 2 bit）。",
+  "M02.1":"Gold 预跑 Nc=1600 拍用于充分混合状态，使不同 c_init 序列去相关（选 B）。",
+  "M02.2":"CRC24A 生成多项式最高次数为 24 阶，校验位长 24 bit。",
+  "M03.1":"offset β 补偿 min-sum 对精确 tanh 外信息的高估（选 B）。",
+  "M03.2":"分层调度即时回写后验 APP，收敛速度约为泛洪调度的 2 倍。",
+  "M04.1":"3GPP 38.212 推荐 RV 顺序为 0 -> 2 -> 3 -> 1（选 B）。",
+  "M05.1":"T_slot = 1 ms / 2^μ，μ=1 时为 0.5 ms。",
+  "M05.2":"DM-RS Type 1 梳状间隔 2，每 PRB 12 子载波占 6 个 RE。",
+  "M06.1":"UMa 断点距离 d'_BP = 4·h'_BS·h'_UT·f_c / c（本题口径约 1121 m）。",
+  "M07.1":"NR PCI = 3·336 = 1008 个。",
+  "M08.1":"高 SNR 下 σ²->0，LMMSE 退化为无噪插值，与 LS 差距缩小（选 B）。",
+  "M09.1":"IRC 白化核心是噪声加干扰协方差矩阵 R_nn（选 B）。",
+  "M10.1":"稳态 Δ_down/Δ_up = 0.1 / 0.9 ≈ 0.111。",
+  "M11.1":"回退低于 PAPR 时受限于 DAC 满幅硬限幅（选 B）。",
+  "M12.1":"满幅正弦 SQNR = 6.02×16 + 1.76 ≈ 98.1 dB。",
+  "M13.1":"所有用户吞吐相等时 Jain 公平指数取得最大值 1。",
+  "M14.1":"n ≈ 1.96²×0.9 / (0.1×0.01) ≈ 3457 块。"
+};
+
+function goTab(id, btn){
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));
+  document.getElementById('p-'+id).classList.add('active');
+  btn.classList.add('active');
+  if(id==='link') runLink();
+  else if(id==='rf') runRf();
+  else if(id==='sls') runSls();
+  else if(id==='edu') initEdu();
+  else if(id==='fault'){ initEdu(); runFault(); }
+}
+
+function clearCanvas(c){
+  const ctx=c.getContext('2d');
+  ctx.fillStyle='#060a14'; ctx.fillRect(0,0,c.width,c.height);
+  ctx.strokeStyle='#16243d'; ctx.lineWidth=1;
+  for(let i=1;i<4;i++){
+    ctx.beginPath(); ctx.moveTo(0,c.height*i/4); ctx.lineTo(c.width,c.height*i/4); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(c.width*i/4,0); ctx.lineTo(c.width*i/4,c.height); ctx.stroke();
+  }
+  return ctx;
+}
+
+function plotLine(ctx, arr, w, h, ymin, ymax, col){
+  if(!arr||arr.length<2) return;
+  ctx.strokeStyle=col; ctx.lineWidth=2.2; ctx.beginPath();
+  for(let i=0;i<arr.length;i++){
+    const x = 16 + (w-32)*i/(arr.length-1);
+    const y = h-16 - (h-32)*Math.max(0,Math.min(1,(arr[i]-ymin)/(ymax-ymin+1e-9)));
+    if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+  }
+  ctx.stroke();
+}
+
+function plotConst(c, ci, cq, col, ci2, cq2, col2){
+  const ctx=clearCanvas(c), w=c.width, h=c.height, cx=w/2, cy=h/2, sc=Math.min(w,h)*0.27;
+  ctx.strokeStyle='#263b5e'; ctx.beginPath(); ctx.moveTo(0,cy); ctx.lineTo(w,cy); ctx.moveTo(cx,0); ctx.lineTo(cx,h); ctx.stroke();
+  const drawPts=(xs,ys,cl)=>{
+    if(!xs) return; ctx.fillStyle=cl;
+    for(let i=0;i<xs.length;i++){
+      ctx.beginPath(); ctx.arc(cx+xs[i]*sc, cy-ys[i]*sc, 3.2, 0, 6.283); ctx.fill();
+    }
+  };
+  drawPts(ci,cq,col);
+  if(ci2) drawPts(ci2,cq2,col2);
+}
+
+function presetLink(mcs,snr,inr,mrc){
+  document.getElementById('lMcs').value=mcs;
+  document.getElementById('lSnr').value=snr;
+  document.getElementById('lInr').value=inr;
+  document.getElementById('lIrc').value=mrc;
+  runLink();
+}
+
+function runLink(){
+  const mcs=+lMcs.value, snr=+lSnr.value, inr=+lInr.value, adc=+lAdc.value;
+  lMcsV.textContent=mcs; lSnrV.textContent=snr.toFixed(1)+' dB';
+  lInrV.textContent=inr.toFixed(1)+' dB'; lAdcV.textContent=adc+' bit';
+  const [nrx,nlay]=lMimo.value.split(',').map(Number);
+  const ce=+lCe.value, chan=+lChan.value, mrc=+lIrc.value;
+  if(!hasNative) return;
+  const r = JSON.parse(Em3dNative.jsRunLink(mcs,snr,inr,nrx,nlay,ce,mrc,chan,0,0,0,3.2,adc,2026));
+  linkKpis.innerHTML = [
+    ['后均衡 SINR', r.sinr.toFixed(1)+' dB'], ['星座 EVM', r.evm.toFixed(1)+'%'],
+    ['CE NMSE', r.ceNmse.toFixed(1)+' dB'], ['BLER', r.bler.toFixed(2)],
+    ['吞吐量', r.tput.toFixed(2)+' Mbps'], ['CSI', `CQI${r.cqi} RI${r.ri}`]
+  ].map(k=>`<div class="kpi"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('');
+  plotConst(cConst, r.constI, r.constQ, '#22d3ee');
+  const ctx=clearCanvas(cCe);
+  const mx=Math.max(1.5, ...r.hTrue, ...r.hEst);
+  plotLine(ctx, r.hTrue, cCe.width, cCe.height, 0, mx, '#34d399');
+  plotLine(ctx, r.hEst, cCe.width, cCe.height, 0, mx, '#22d3ee');
+}
+
+function runRf(){
+  const ibo=+rIbo.value, g=+rIqG.value, ph=+rIqP.value, oob=+rOob.value, off=+rOff.value;
+  rIboV.textContent=ibo.toFixed(1)+' dB'; rIqGV.textContent=g.toFixed(1)+' dB';
+  rIqPV.textContent=ph.toFixed(1)+'°'; rOobV.textContent=oob+' dBm'; rOffV.textContent=(off>=0?'+':'')+off.toFixed(1)+' MHz';
+  if(!hasNative) return;
+  const rf = JSON.parse(Em3dNative.jsRunRf(ibo,1,g,ph,20));
+  rfKpis.innerHTML = [
+    ['EVM 无DPD', rf.evm0.toFixed(2)+'%'], ['EVM 开DPD', rf.evm1.toFixed(2)+'%'],
+    ['ACLR 改善', `${rf.aclr0.toFixed(0)}→${rf.aclr1.toFixed(0)} dB`],
+    ['PAPR', rf.papr.toFixed(1)+' dB'], ['镜像 IRR', rf.irr.toFixed(1)+' dB'], ['相噪 RMS', rf.pnRms.toFixed(2)+'°']
+  ].map(k=>`<div class="kpi"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('');
+  const c1=clearCanvas(cRfPsd);
+  plotLine(c1, rf.psd0, cRfPsd.width, cRfPsd.height, -85, 5, '#f87171');
+  plotLine(c1, rf.psd1, cRfPsd.width, cRfPsd.height, -85, 5, '#34d399');
+  const lk = JSON.parse(Em3dNative.jsRunLink(16,18,0,2,2,2,0,0,ibo<17?ibo:0,1,oob,off,12,2026));
+  const c2=clearCanvas(cRxPsd);
+  plotLine(c2, lk.psd, cRxPsd.width, cRxPsd.height, -135, -35, '#22d3ee');
+}
+
+function runSls(){
+  const rings=+sRings.value, isd=+sIsd.value, tilt=+sTilt.value;
+  sIsdV.textContent=isd+' m'; sTiltV.textContent=tilt+'°';
+  if(!hasNative) return;
+  const s = JSON.parse(Em3dNative.jsRunSls(rings,isd,tilt));
+  lastSls = s;
+  slsKpis.innerHTML = [
+    ['5% 边缘 SINR', s.p5.toFixed(1)+' dB'], ['50% 中位 SINR', s.p50.toFixed(1)+' dB'],
+    ['95% 峰值 SINR', s.p95.toFixed(1)+' dB']
+  ].map(k=>`<div class="kpi"><div class="l">${k[0]}</div><div class="v">${k[1]}</div></div>`).join('');
+  const ctx=clearCanvas(cSlsMap), w=cSlsMap.width, h=cSlsMap.height;
+  const lim = isd*(rings+0.9), sx=x=>w/2+x/(2*lim)*(w-40), sy=y=>h/2-y/(2*lim)*(h-40);
+  for(let i=0;i<s.ueSinr.length;i++){
+    const t=Math.max(0,Math.min(1,(s.ueSinr[i]+6)/24));
+    ctx.fillStyle=`rgb(${Math.round(240*(1-t))},${Math.round(220*t+30)},100)`;
+    ctx.beginPath(); ctx.arc(sx(s.ues[2*i]), sy(s.ues[2*i+1]), 4.2, 0, 6.283); ctx.fill();
+  }
+  ctx.fillStyle='#fff';
+  for(let i=0;i<s.nSite;i++){
+    const x=sx(s.sites[2*i]), y=sy(s.sites[2*i+1]);
+    ctx.beginPath(); ctx.moveTo(x,y-8); ctx.lineTo(x-7,y+6); ctx.lineTo(x+7,y+6); ctx.closePath(); ctx.fill();
+  }
+  const c2=clearCanvas(cSlsCdf);
+  ctx2=c2;
+  ctx2.strokeStyle='#22d3ee'; ctx2.lineWidth=2.5; ctx2.beginPath();
+  for(let i=0;i<s.cdfX.length;i++){
+    const x=16+(cSlsCdf.width-32)*Math.max(0,Math.min(1,(s.cdfX[i]+10)/35));
+    const y=cSlsCdf.height-16-(cSlsCdf.height-32)*s.cdfY[i];
+    if(i===0) ctx2.moveTo(x,y); else ctx2.lineTo(x,y);
+  }
+  ctx2.stroke();
+}
+
+function handoffEdgeUe(){
+  if(!lastSls) return;
+  lSnr.value = Math.max(-2, Math.min(26, lastSls.p5));
+  lInr.value = 10; lIrc.value = 0; lMcs.value = lastSls.p5<2?4:10;
+  goTab('link', document.querySelectorAll('nav button')[0]);
+}
+
+function initEdu(){
+  if(eduData || !hasNative) return;
+  eduData = JSON.parse(Em3dNative.jsGetEdu());
+  eModSel.innerHTML = pathOrder.map((idx,no)=>{
+    const m = eduData.modules[idx];
+    return `<option value="${idx}">第${String(no+1).padStart(2,'0')}课 · ${m.id} ${m.title}</option>`;
+  }).join('');
+  fProbSel.innerHTML = eduData.problems.map((p,i)=>`<option value="${i}">${p.id} [${p.level}] ${p.title}</option>`).join('');
+  fCauseSel.innerHTML = `<option value="">-- 请选择故障根因 --</option>` + eduData.faultNames.map(n=>`<option value="${n}">${n}</option>`).join('');
+  renderEduMod();
+}
+
+function renderEduMod(){
+  if(!eduData) return;
+  const m = eduData.modules[+eModSel.value];
+  eModBody.innerHTML = `<div class="note"><b>[通信原理与规范]</b> ${m.principle}<br><b class="c">[核心公式]</b> ${m.formula}</div>`;
+  eQuizList.innerHTML = m.quiz.map((z,qi)=>{
+    const opts = z.opts ? z.opts.split('|').map((o,oi)=>`<button class="qopt" onclick="ansChoice('${z.id}',${oi},'${z.ans}',this)">${o}</button>`).join('')
+      : `<div class="row"><input id="qn_${z.id}" type="number" step="any" placeholder="输入数值..." style="flex:1;background:#0a1120;color:#fff;border:1px solid var(--bd);border-radius:8px;padding:8px"><button class="pill on" onclick="ansNum('${z.id}','${z.ans}')">判题</button></div>`;
+    return `<div class="card"><h2>考题 ${z.id}</h2><div style="margin-bottom:6px;line-height:1.5">${z.q}</div>${opts}<div id="qe_${z.id}" style="margin-top:6px;font-size:12px;line-height:1.5"></div></div>`;
+  }).join('');
+}
+
+function ansChoice(qid, oi, ans, el){
+  el.parentElement.querySelectorAll('.qopt').forEach(b=>b.classList.remove('sel'));
+  el.classList.add('sel');
+  const ok = (String.fromCharCode(65+oi) === ans[0]);
+  document.getElementById('qe_'+qid).innerHTML = `<div class="${ok?'ok':'err'}">${ok?'✓ 回答正确！':'✗ 答案有误（正确：'+ans+'）'}</div><div>${quizExp[qid]||''}</div>`;
+}
+function ansNum(qid, ans){
+  const v = parseFloat(document.getElementById('qn_'+qid).value);
+  const parts = ans.split('±'), tgt=parseFloat(parts[0]), tol=parts[1]?parseFloat(parts[1]):0;
+  const ok = !isNaN(v) && Math.abs(v-tgt)<=tol+1e-9;
+  document.getElementById('qe_'+qid).innerHTML = `<div class="${ok?'ok':'err'}">${ok?'✓ 数值正确！':'✗ 偏差（参考：'+ans+'）'}</div><div>${quizExp[qid]||''}</div>`;
+}
+
+function runFault(){
+  if(!eduData || !hasNative) return;
+  const idx = +fProbSel.value, p = eduData.problems[idx];
+  fSymptom.textContent = '现象：' + p.symptom;
+  fVerdict.innerHTML = '';
+  const d = JSON.parse(Em3dNative.jsRunFault(idx));
+  fTable.innerHTML = `<table><tr><th>指标</th><th>带故障</th><th>正常参考</th></tr>
+    <tr><td>SINR (dB)</td><td>${d.fSinr.toFixed(1)}</td><td>${d.rSinr.toFixed(1)}</td></tr>
+    <tr><td>EVM (%)</td><td>${d.fEvm.toFixed(1)}</td><td>${d.rEvm.toFixed(1)}</td></tr>
+    <tr><td>CE MSE (dB)</td><td>${d.fCe.toFixed(1)}</td><td>${d.rCe.toFixed(1)}</td></tr>
+    <tr><td>BLER</td><td>${d.fBler.toFixed(2)}</td><td>${d.rBler.toFixed(2)}</td></tr></table>`;
+  plotConst(cFConst, d.rCI, d.rCQ, '#34d399', d.fCI, d.fCQ, '#f87171');
+  const ctx=clearCanvas(cFCe), mx=Math.max(1.5,...d.hTrue,...d.rHEst,...d.fHEst);
+  plotLine(ctx, d.hTrue, cFCe.width, cFCe.height, 0, mx, '#94a3b8');
+  plotLine(ctx, d.rHEst, cFCe.width, cFCe.height, 0, mx, '#34d399');
+  plotLine(ctx, d.fHEst, cFCe.width, cFCe.height, 0, mx, '#f87171');
+}
+
+function checkFault(){
+  const p = eduData.problems[+fProbSel.value], v = fCauseSel.value;
+  if(!v) return;
+  const ok = (v === p.fault);
+  fVerdict.innerHTML = ok
+    ? `<span class="ok">✓ 诊断正确！</span> ${p.fix}`
+    : `<span class="err">✗ 根因不匹配。</span> 提示：${p.hint}`;
+}
+
+['lMcs','lSnr','lInr','lAdc','lMimo','lCe','lChan','lIrc'].forEach(id=>document.getElementById(id).addEventListener('input',runLink));
+['rIbo','rIqG','rIqP','rOob','rOff'].forEach(id=>document.getElementById(id).addEventListener('input',runRf));
+['sRings','sIsd','sTilt'].forEach(id=>document.getElementById(id).addEventListener('input',runSls));
+runLink();
+</script>
+</body>
+</html>

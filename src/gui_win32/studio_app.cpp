@@ -719,7 +719,7 @@ static void draw_latex_eq_box(const char *eq_no, const char *tex, const char *li
     /* 若公式过宽，先自动微缩字号以防溢出，再决定 live_val 放同行右侧还是自动折到第二行 */
     float avail_eq_w = box_w - S(26.0f) - eq_no_w;
     if (m.w > avail_eq_w && m.w > 1.0f) {
-        float ratio = std::max(0.72f, avail_eq_w / m.w);
+        float ratio = std::max(0.60f, avail_eq_w / m.w);
         fsz *= ratio;
         m = latex_math::measure_tex(tex, fsz, false);
     }
@@ -740,7 +740,9 @@ static void draw_latex_eq_box(const char *eq_no, const char *tex, const char *li
 
     float cx = p0.x + S(16.0f);
     float axis_y = p0.y + pad_y + m.asc;
+    dl->PushClipRect(ImVec2(p0.x + S(8.0f), p0.y + S(2.0f)), ImVec2(p0.x + box_w - eq_no_w, p0.y + eq_h), true);
     latex_math::draw_tex_at(dl, cx, axis_y, fsz, c_math, tex, false);
+    dl->PopClipRect();
 
     if (has_live) {
         float vx = live_inline ? (cx + m.w + S(14.0f)) : (p0.x + S(18.0f));

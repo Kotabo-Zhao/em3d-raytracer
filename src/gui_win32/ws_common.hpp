@@ -423,9 +423,31 @@ static void draw_anim_module_section(const char *module_id) {
     }
     int seed = (int)g_anim.args.seed;
     if (ImGui::InputInt("seed##animseed", &seed)) g_anim.args.seed = (uint64_t)(seed < 0 ? 0 : seed);
-    if (ImGui::Button("运行动画##animrun")) anim_gui_run(ids[s_pick]);
+    if (ImGui::Button("▶ 运行并播放动画##animrun")) {
+        if (anim_gui_run(ids[s_pick])) g_anim.tl.playing = 1;
+    }
     ImGui::SameLine();
-    if (ImGui::Button("打开时间轴##animopen")) g_anim.open = true;
+    if (ImGui::Button("打开大屏时间轴##animopen")) g_anim.open = true;
+    if (g_anim.def >= 0 && g_anim.bus) {
+        const AnimDef *ad_cur = anim_get(g_anim.def);
+        if (ad_cur && ad_cur->module && !strcmp(ad_cur->module, module_id)) {
+            AnimTimeline *tl = &g_anim.tl;
+            ImGui::SameLine();
+            if (ImGui::SmallButton(tl->playing ? "|| 暂停##anmin" : "▶ 继续##anmin")) tl->playing = !tl->playing;
+            ImGui::SameLine();
+            if (ImGui::SmallButton("<##anmp")) { tl->playing = 0; anim_tl_step(tl, -1); }
+            ImGui::SameLine();
+            if (ImGui::SmallButton(">##anmn")) { tl->playing = 0; anim_tl_step(tl,  1); }
+            float frac = (tl->n > 1) ? ((float)tl->cur / (float)(tl->n - 1)) : 1.0f;
+            char ptxt[64]; snprintf(ptxt, sizeof ptxt, "帧 %ld / %ld (%.0f%%)", tl->cur + 1, tl->n, frac * 100.0f);
+            ImGui::ProgressBar(frac, ImVec2(-1, S(16.0f)), ptxt);
+            const char *cap_in = anim_bus_caption(g_anim.bus, tl->cur);
+            if (cap_in && cap_in[0]) {
+                draw_colored_wrapped(g_dark_theme ? ImVec4(0.98f, 0.84f, 0.38f, 1.0f) : ImVec4(0.68f, 0.36f, 0.02f, 1.0f),
+                                     "[当前步解说] %s", cap_in);
+            }
+        }
+    }
     if (g_anim.msg[0]) ImGui::TextWrapped("%s", g_anim.msg);
 }
 
@@ -487,30 +509,56 @@ static void draw_anim_timeline_window(void) {
     if (!ImGui::Begin(wt, &g_anim.open)) { ImGui::End(); return; }
     ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
     g_anim.win_x = wp.x; g_anim.win_y = wp.y; g_anim.win_w = ws.x; g_anim.win_h = ws.y;
-    ImGui::TextDisabled("%s · 模块 %s · seed %llu · %s", d->id, d->module, (unsigned long long)g_anim.args.seed, anim_bus_unit(g_anim.bus));
-    if (ImGui::Button("|<")) anim_tl_step(t, -t->n);
-    ImGui::SameLine(); if (ImGui::Button("< 回退")) anim_tl_step(t, -1);
-    ImGui::SameLine(); if (ImGui::Button(t->playing ? "暂停" : "播放")) { if (!t->playing && t->cur >= t->n - 1) anim_tl_seek(t, 0); t->playing = !t->playing; }
-    ImGui::SameLine(); if (ImGui::Button("单步 >")) anim_tl_step(t, 1);
-    ImGui::SameLine(); if (ImGui::Button(">|")) anim_tl_step(t, t->n);
+    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Space)) {
+            if (!t->playing && t->cur >= t->n - 1) anim_tl_seek(t, 0);
+            t->playing = !t->playing;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow))  { t->playing = 0; anim_tl_step(t, -1); }
+        if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) { t->playing = 0; anim_tl_step(t,  1); }
+        if (ImGui::IsKeyPressed(ImGuiKey_Home))       { t->playing = 0; anim_tl_seek(t,  0); }
+        if (ImGui::IsKeyPressed(ImGuiKey_End))        { t->playing = 0; anim_tl_seek(t, t->n - 1); }
+    }
+    ImGui::TextDisabled("%s · 模块 %s · seed %llu · 快捷键: Space 播放/暂停 | ←/→ 单步 | Home/End 首尾",
+                        d->id, d->module, (unsigned long long)g_anim.args.seed);
+    if (ImGui::Button("|<")) { t->playing = 0; anim_tl_step(t, -t->n); }
+    ImGui::SameLine(); if (ImGui::Button("< 回退")) { t->playing = 0; anim_tl_step(t, -1); }
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, t->playing ? ImVec4(0.82f, 0.30f, 0.22f, 1.0f) : ImVec4(0.08f, 0.58f, 0.40f, 1.0f));
+    if (ImGui::Button(t->playing ? "|| 暂停" : "▶ 播放")) { if (!t->playing && t->cur >= t->n - 1) anim_tl_seek(t, 0); t->playing = !t->playing; }
+    ImGui::PopStyleColor();
+    ImGui::SameLine(); if (ImGui::Button("单步 >")) { t->playing = 0; anim_tl_step(t, 1); }
+    ImGui::SameLine(); if (ImGui::Button(">|")) { t->playing = 0; anim_tl_step(t, t->n); }
     ImGui::SameLine();
     static const float speeds[] = { 0.25f, 0.5f, 1, 2, 4, 8, 16 };
     static int s_sp = 2;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.2f);
     if (ImGui::Combo("倍速", &s_sp, "0.25x\0" "0.5x\0" "1x\0" "2x\0" "4x\0" "8x\0" "16x\0")) t->speed = speeds[s_sp];
     ImGui::SameLine(); bool lp = t->loop != 0; if (ImGui::Checkbox("循环", &lp)) t->loop = lp;
+
+    float frac = (t->n > 1) ? ((float)t->cur / (float)(t->n - 1)) : 1.0f;
+    char pbuf[96];
+    snprintf(pbuf, sizeof pbuf, "帧 %ld / %ld  (%.0f%%)  |  %s = %.6g",
+             t->cur + 1, t->n, frac * 100.0f, anim_bus_unit(g_anim.bus), anim_bus_time(g_anim.bus, t->cur));
+    ImGui::ProgressBar(frac, ImVec2(-1, S(18.0f)), pbuf);
+
     int cur = (int)t->cur;
-    if (ImGui::SliderInt("帧", &cur, 0, (int)(t->n - 1))) { t->playing = 0; anim_tl_seek(t, cur); }
+    ImGui::SetNextItemWidth(std::max(S(180.0f), ImGui::GetContentRegionAvail().x - S(110.0f)));
+    if (ImGui::SliderInt("##animscrub", &cur, 0, (int)(t->n - 1), "拖动定位: 第 %d 帧")) { t->playing = 0; anim_tl_seek(t, cur); }
     bool is_bp = false;
     for (int i = 0; i < t->n_bp; i++) is_bp |= t->bp[i] == t->cur;
     ImGui::SameLine(); if (ImGui::Button(is_bp ? "取消断点" : "设断点")) anim_tl_toggle_bp(t, t->cur);
     if (t->n_bp) {
-        ImGui::TextDisabled("断点:"); 
+        ImGui::TextDisabled("断点:");
         for (int i = 0; i < t->n_bp; i++) { ImGui::SameLine(); char b[24]; snprintf(b, sizeof b, "%ld##bp%d", t->bp[i], i); if (ImGui::SmallButton(b)) anim_tl_seek(t, t->bp[i]); }
     }
-    ImGui::Text("%s = %.6g", anim_bus_unit(g_anim.bus), anim_bus_time(g_anim.bus, t->cur));
     const char *cap = anim_bus_caption(g_anim.bus, t->cur);
-    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.4f, 1.0f), "%s", cap[0] ? cap : " ");
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, g_dark_theme ? ImVec4(0.08f, 0.12f, 0.20f, 0.94f) : ImVec4(0.94f, 0.97f, 1.0f, 0.98f));
+    ImGui::BeginChild("##AnimCapBox", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    draw_colored_wrapped(g_dark_theme ? ImVec4(1.0f, 0.86f, 0.42f, 1.0f) : ImVec4(0.68f, 0.36f, 0.02f, 1.0f),
+                         "[当前步讲解] %s", (cap && cap[0]) ? cap : "点击播放或按 → 键单步查看算法内部状态演化");
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
     if (ImGui::Button("导出 HTML")) {
         char hdr[2048]; anim_header_json(d, &g_anim.args, g_anim.bus, hdr, sizeof hdr);
         char path[300]; snprintf(path, sizeof path, "%s.html", d->id);

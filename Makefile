@@ -8,7 +8,10 @@ CFLAGS  += $(EXTRA_CFLAGS)
 LDFLAGS += $(EXTRA_LDFLAGS)
 
 UNAME_S := $(shell uname -s 2>/dev/null || echo Windows)
-ifneq ($(UNAME_S),Windows)
+# MSYS2/MinGW 下 uname -s 返回 MINGW64_NT-*/MSYS_NT-*/CYGWIN_NT-*, 但目标仍是 Windows:
+# 没有 libdl.a (dlopen 等在 ucrt 里), 追加 -ldl 会让所有测试链接失败。
+IS_WINDOWS := $(if $(filter Windows MINGW% MSYS% CYGWIN% %_NT-%,$(UNAME_S)),1,)
+ifeq ($(IS_WINDOWS),)
     LDFLAGS += -lpthread -ldl
 endif
 

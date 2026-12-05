@@ -89,6 +89,9 @@ void  rt3_probe(const Scene *sc, const Rt3Cfg *cfg, V3 rx, PathList *out);
 /* 3GPP TR 38.901 Table 7.3-1 扇区定向天线相对增益 (dB, <= 0) */
 float rt3_ant_gain_38901_db(float aod_az_rad, float aod_el_rad, float boresight_az_deg, float downtilt_deg);
 
+/* Kouyoumjian-Pathak UTD 楔形极化绕射损耗 (dB): pol=0 软边界(TE), pol=1 硬边界(TM); wedge_n=2.0 为半平面, 1.5 为 90° 建筑直角 */
+double rt3_utd_wedge_db(double d1, double d2, double lambda, double phi_in_rad, double phi_out_rad, double wedge_n, int pol);
+
 #ifdef __cplusplus
 }
 #endif

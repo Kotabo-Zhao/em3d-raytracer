@@ -295,7 +295,7 @@ static void draw_ic_fxp_unified_body() {
 static void draw_ic_ppa_vec_body() {
     NrHwPpa ppa;
     nr_estimate_hw_ppa(&g_nrcfg, &g_nr, &ppa);
-    ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f), "1) 实时基带 ASIC PPA 硬件开销评估:");
+    ImGui::TextColored(ImVec4(0.32f, 0.94f, 0.72f, 1.0f), "1) 实时基带 ASIC PPA 架构级估算 (详细门级面积/时序见 Yosys/OpenSTA 综合报告):");
     ImGui::TextWrapped("%s", ppa.summary);
     ImGui::TextDisabled("每时隙 MAC=%lld | 比较器=%lld | SRAM明细: HARQ=%.1f KB, 译码=%.1f KB, FFT/CE=%.1f KB",
                         ppa.mac_per_slot, ppa.cmp_per_slot,

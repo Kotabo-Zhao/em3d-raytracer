@@ -416,6 +416,29 @@ int main(void) {
               r_pa.aclr_left_db < r_clean.aclr_left_db - 3.0f);
     }
 
+    /* T24. Real Ding 2004 Memory-Polynomial PA + ILA DPD cascade inside nr_phy */
+    {
+        NrCfg c0; nr_default_cfg(&c0);
+        c0.mcs = 20; c0.n_prb = 12; c0.snr_from_rt3 = 0; c0.snr_db = 24.0;
+        c0.n_rx = 2; c0.n_layers = 2; c0.pa_ibo_db = 9.0; c0.dpd_en = 0; c0.seed = 2401;
+        NrResult r_nodpd, r_dpd;
+        nr_run(&c0, NULL, &r_nodpd);
+        c0.dpd_en = 1;
+        nr_run(&c0, NULL, &r_dpd);
+        CHECK("T24. Real Ding 2004 PA + ILA DPD cascade inside nr_phy lowers EVM & raises SINR",
+              r_dpd.evm_pct < r_nodpd.evm_pct && r_dpd.post_sinr_db > r_nodpd.post_sinr_db);
+    }
+
+    /* T25. Kouyoumjian-Pathak UTD half-plane diffraction: exact -6.02 dB at shadow boundary & TM > TE in deep shadow */
+    {
+        double lam = 0.0857;
+        double loss_sb_te = rt3_utd_wedge_db(50.0, 50.0, lam, 0.25 * 3.141592653589793, 1.25 * 3.141592653589793, 2.0, 0);
+        double loss_sh_te = rt3_utd_wedge_db(50.0, 50.0, lam, 0.25 * 3.141592653589793, 1.55 * 3.141592653589793, 2.0, 0);
+        double loss_sh_tm = rt3_utd_wedge_db(50.0, 50.0, lam, 0.25 * 3.141592653589793, 1.55 * 3.141592653589793, 2.0, 1);
+        CHECK("T25. Kouyoumjian-Pathak UTD diffraction: shadow boundary ~6.02 dB & TM(hard) < TE(soft) loss in shadow",
+              fabs(loss_sb_te - 6.02) < 0.35 && loss_sh_tm < loss_sh_te && loss_sh_te > 12.0);
+    }
+
     printf("[test_full_pipeline_coverage] %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

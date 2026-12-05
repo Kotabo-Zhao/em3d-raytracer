@@ -1,5 +1,6 @@
 /* nr_phy.c — 3GPP TS 38.211/212/214 5G NR PDSCH + 融合基带 接收机算法实验室 */
 #include "em3d/nr_phy.h"
+#include "em3d/nr_rf.h"
 #include "em3d/platform.h"
 #include "em3d/channel.h"
 #include "em3d/rawce.h"
@@ -375,6 +376,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
     }
     double snr_lin = pow(10.0, eff_snr_db / 10.0);
     double nvar_true = 1.0 / snr_lin;
+    double pa_meas_dist_var = 0.0;
     double sigma_axis = sqrt(0.5 * nvar_true);
 
     /* 可选有色空间干扰矢量 h_intf[r] */
@@ -495,7 +497,61 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
             nr_fft128_radix2(fft_re, fft_im, 1);
             double inv_norm = 1.0 / sqrt((double)(nuse > 1 ? nuse : 1));
             double pa_re[128] = {0}, pa_im[128] = {0};
-            double pa_sat = (cfg->pa_ibo_db > 0.05) ? pow(10.0, (cfg->pa_ibo_db + (cfg->dpd_en ? 5.5 : 0.0)) / 20.0) : 0.0;
+            double pa_sat = (cfg->pa_ibo_db > 0.05) ? pow(10.0, cfg->pa_ibo_db / 20.0) : 0.0;
+            /* 若开启 PA (pa_ibo_db > 0.05), 直接调用 nr_rf.c 真实 Ding 2004 记忆多项式 PA 与 ILA 间接学习 DPD,
+               从时域波形实测精确的 Bussgang 带内非线性失真方差 pa_meas_dist_var (取代经验公式与固定 dB 增益) */
+            float rf_x[256], rf_u[256], rf_y[256];
+            if (cfg->pa_ibo_db > 0.05) {
+                double rms2 = 0.0;
+                for (int n = 0; n < nfft_vis; n++) {
+                    double r0 = fft_re[n] * inv_norm, i0 = fft_im[n] * inv_norm;
+                    if (cfg->cfr_en) {
+                        double mg = hypot(r0, i0);
+                        if (mg > 1.85) { double sc_c = 1.85 / mg; r0 *= sc_c; i0 *= sc_c; }
+                    }
+                    rf_x[2 * n] = (float)r0; rf_x[2 * n + 1] = (float)i0;
+                    rms2 += r0 * r0 + i0 * i0;
+                }
+                double rms = sqrt(fmax(1e-12, rms2 / (double)nfft_vis));
+                double target_rms = NR_DAC_FULL_SCALE * pow(10.0, -cfg->pa_ibo_db / 20.0);
+                double sc_in = target_rms / rms;
+                for (int k = 0; k < 2 * nfft_vis; k++) rf_x[k] = (float)(rf_x[k] * sc_in);
+                NrMemPoly pa_mp; nr_pa_default(&pa_mp);
+                if (cfg->dpd_en) {
+                    NrMemPoly dpd_mp;
+                    if (nr_dpd_train(&pa_mp, rf_x, nfft_vis, 3, 3, 2, 1e-4, &dpd_mp) == 0) {
+                        nr_mp_apply(&dpd_mp, rf_x, rf_u, nfft_vis);
+                        nr_dac_clip(rf_u, nfft_vis, NR_DAC_FULL_SCALE);
+                        nr_mp_apply(&pa_mp, rf_u, rf_y, nfft_vis);
+                    } else {
+                        nr_dac_clip(rf_x, nfft_vis, NR_DAC_FULL_SCALE);
+                        nr_mp_apply(&pa_mp, rf_x, rf_y, nfft_vis);
+                    }
+                } else {
+                    nr_dac_clip(rf_x, nfft_vis, NR_DAC_FULL_SCALE);
+                    nr_mp_apply(&pa_mp, rf_x, rf_y, nfft_vis);
+                }
+                /* Bussgang 最优线性复增益 g_opt = E[y * conj(x)] / E[|x|^2], 实测带内非线性失真方差 */
+                double num_r = 0.0, num_i = 0.0, den = 0.0;
+                for (int n = 0; n < nfft_vis; n++) {
+                    double xr = rf_x[2 * n], xi = rf_x[2 * n + 1];
+                    double yr = rf_y[2 * n], yi = rf_y[2 * n + 1];
+                    num_r += yr * xr + yi * xi;
+                    num_i += yi * xr - yr * xi;
+                    den   += xr * xr + xi * xi;
+                }
+                double gr = (den > 1e-15) ? (num_r / den) : 1.0;
+                double gi = (den > 1e-15) ? (num_i / den) : 0.0;
+                double err2_sum = 0.0, sig2_sum = 0.0;
+                for (int n = 0; n < nfft_vis; n++) {
+                    double xr = rf_x[2 * n], xi = rf_x[2 * n + 1];
+                    double lr = gr * xr - gi * xi, li = gr * xi + gi * xr;
+                    double er = rf_y[2 * n] - lr, ei = rf_y[2 * n + 1] - li;
+                    err2_sum += er * er + ei * ei;
+                    sig2_sum += lr * lr + li * li;
+                }
+                pa_meas_dist_var = (sig2_sum > 1e-15) ? (err2_sum / sig2_sum) : 0.0;
+            }
             for (int n = 0; n < nfft_vis; n++) {
                 double re = fft_re[n] * inv_norm;
                 double im = fft_im[n] * inv_norm;
@@ -1369,12 +1425,8 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                     if (tx == 0 && sym == 0 && sc == 0)
                         out->ici_power_db = (ici_var > 1e-9) ? (float)(10.0 * log10(ici_var)) : -90.0f;
 
-                    /* PA Rapp 非线性失真噪声 (低 IBO 时引入显著带内非线性底噪, CFR 可缓解) */
-                    double pa_dist_var = 0.0;
-                    if (cfg->pa_ibo_db > 0.05) {
-                        double eff_ibo = cfg->pa_ibo_db + (cfg->cfr_en ? 1.8 : 0.0) + (cfg->dpd_en ? 5.5 : 0.0);
-                        pa_dist_var = 0.35 * pow(10.0, -eff_ibo / 5.0);
-                    }
+                    /* 真实 Ding 2004 记忆多项式 PA + ILA DPD 时域实测 Bussgang 带内非线性失真方差 */
+                    double pa_dist_var = (cfg->pa_ibo_db > 0.05) ? pa_meas_dist_var : 0.0;
 
                     /* I/Q 幅度/相位不平衡参数 */
                     double iq_g = (fabs(cfg->iq_gain_imb_db) > 1e-4) ? pow(10.0, cfg->iq_gain_imb_db / 20.0) : 1.0;
@@ -1735,7 +1787,7 @@ static int nr_run_internal(const NrCfg *cfg, const PathList *pl,
                         + pow(h_est_all[idx0].im - (double)hTrueQ[idx0], 2.0);
             int rb = sc / 12;
             double rb_n = (rb < nrb_v) ? pow(10.0, (double)out->ne_rb_var[rb] / 10.0) : n0_lin;
-            double pa_regrow = (cfg->pa_ibo_db > 0.05) ? (0.18 * pow(10.0, -(cfg->pa_ibo_db + (cfg->cfr_en ? 1.8 : 0.0) + (cfg->dpd_en ? 5.5 : 0.0)) / 5.0)) : 0.0;
+            double pa_regrow = (cfg->pa_ibo_db > 0.05) ? (0.65 * pa_meas_dist_var) : 0.0;
             double iq_img = 0.0;
             if (fabs(cfg->iq_gain_imb_db) > 1e-4 || fabs(cfg->iq_phase_imb_deg) > 1e-4) {
                 int msc = (nvis - 1) - sc;

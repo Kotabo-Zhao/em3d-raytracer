@@ -1549,3 +1549,86 @@ void rt3_probe(const Scene *sc, const Rt3Cfg *cfg, V3 rx, PathList *out) {
     }
     rt3_destroy(r);
 }
+
+/* Kouyoumjian-Pathak UTD 菲涅尔过渡函数 F(X) = 2j*sqrt(X)*exp(jX) * integral_{sqrt(X)}^inf exp(-j t^2) dt */
+static C2 utd_fresnel_F(double X) {
+    if (X < 1e-12) return c2(0.0, 0.0);
+    if (X > 10.0) {
+        /* 大自变量渐近展开: F(X) ~ 1 + j/(2X) - 3/(4X^2) */
+        double inv = 1.0 / X;
+        return c2(1.0 - 0.75 * inv * inv, 0.5 * inv);
+    }
+    /* Boersma / Abramowitz-Stegun 高精度有理逼近 Fresnel C(u), S(u), u = sqrt(2*X/pi) */
+    double u = sqrt(2.0 * X / PI3);
+    /* 高斯-勒让德 16 点积分直接求 C(u), S(u) 于 [0, u] (精度 < 1e-7) */
+    static const double gx[8] = {
+        0.0950125098, 0.2816035508, 0.4580167777, 0.6178762444,
+        0.7554044084, 0.8656312024, 0.9445750231, 0.9894009350
+    };
+    static const double gw[8] = {
+        0.1894506105, 0.1826034150, 0.1691565194, 0.1495959888,
+        0.1246289713, 0.0951585117, 0.0622535239, 0.0271524594
+    };
+    double mid = 0.5 * u, half = 0.5 * u;
+    double C_u = 0.0, S_u = 0.0;
+    for (int i = 0; i < 8; i++) {
+        double t1 = mid - half * gx[i], t2 = mid + half * gx[i];
+        double a1 = 0.5 * PI3 * t1 * t1, a2 = 0.5 * PI3 * t2 * t2;
+        C_u += gw[i] * (cos(a1) + cos(a2));
+        S_u += gw[i] * (sin(a1) + sin(a2));
+    }
+    C_u *= half; S_u *= half;
+    /* integral_{sqrt(X)}^inf exp(-j t^2) dt = sqrt(pi/2) * [(0.5 - C(u)) - j*(0.5 - S(u))] */
+    double ir = sqrt(0.5 * PI3) * (0.5 - C_u);
+    double ii = -sqrt(0.5 * PI3) * (0.5 - S_u);
+    double cX = cos(X), sX = sin(X);
+    double pr = cX * ir - sX * ii;
+    double pi_ = sX * ir + cX * ii;
+    double fac = 2.0 * sqrt(X);
+    /* multiply by j * fac */
+    return c2(-fac * pi_, fac * pr);
+}
+
+static C2 utd_cot_term(double beta, double n, double kL, int sign_pm) {
+    double a_arg = (PI3 + (double)sign_pm * beta) / (2.0 * n);
+    double s_a = sin(a_arg), c_a = cos(a_arg);
+    int N_int = (int)llround(((double)sign_pm * PI3 - beta) / (2.0 * n * PI3));
+    double b2 = 2.0 * n * PI3 * (double)N_int - beta;
+    double a_pm = 2.0 * cos(0.5 * b2) * cos(0.5 * b2);
+    double X = kL * a_pm;
+    /* Kouyoumjian-Pathak (1974) Eq. (27): 精确阴影/反射边界极限 (a_pm -> 0), 消除 0 * inf 奇点 */
+    if (fabs(s_a) < 1e-6) {
+        double eps = remainder(a_arg, PI3);
+        double sgn = (eps >= 0.0) ? 1.0 : -1.0;
+        double mag = n * sqrt(2.0 * PI3 * kL);
+        /* e^(j*pi/4) = (1 + j) / sqrt(2) */
+        double c45 = 0.7071067811865475;
+        return c2(sgn * mag * c45, sgn * mag * c45);
+    }
+    double cot_v = c_a / s_a;
+    C2 F = utd_fresnel_F(X);
+    return c2(cot_v * F.re, cot_v * F.im);
+}
+
+double rt3_utd_wedge_db(double d1, double d2, double lambda, double phi_in_rad, double phi_out_rad, double wedge_n, int pol) {
+    if (d1 <= 0.0 || d2 <= 0.0 || lambda <= 0.0 || wedge_n < 1.0) return 0.0;
+    double k = 2.0 * PI3 / lambda;
+    double L_eff = (d1 * d2) / (d1 + d2);
+    double kL = k * L_eff;
+    double beta_m = phi_out_rad - phi_in_rad;
+    double beta_p = phi_out_rad + phi_in_rad;
+    C2 t1 = utd_cot_term(beta_m, wedge_n, kL, +1);
+    C2 t2 = utd_cot_term(beta_m, wedge_n, kL, -1);
+    C2 t3 = utd_cot_term(beta_p, wedge_n, kL, +1);
+    C2 t4 = utd_cot_term(beta_p, wedge_n, kL, -1);
+    C2 Di = c2(t1.re + t2.re, t1.im + t2.im);
+    C2 Dr = c2(t3.re + t4.re, t3.im + t4.im);
+    double sgn = (pol == 1) ? +1.0 : -1.0; /* TM (hard) = +1, TE (soft) = -1 */
+    C2 Dsum = c2(Di.re + sgn * Dr.re, Di.im + sgn * Dr.im);
+    double scale = 1.0 / (2.0 * wedge_n * sqrt(2.0 * PI3 * k));
+    double D_mag = hypot(Dsum.re, Dsum.im) * scale;
+    /* 相对自由空间球面波的绕射幅度比 A_rel = |D| * sqrt((d1+d2)/(d1*d2)) */
+    double A_rel = D_mag * sqrt((d1 + d2) / (d1 * d2));
+    double loss_db = -20.0 * log10(fmax(1e-6, A_rel));
+    return fmax(0.0, loss_db);
+}

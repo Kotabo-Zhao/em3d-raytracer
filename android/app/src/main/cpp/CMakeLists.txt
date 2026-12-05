@@ -17,4 +17,4 @@ target_include_directories(em3d_jni PRIVATE
 
 target_compile_options(em3d_jni PRIVATE -O3 -std=c11 -Wno-unused-parameter)
 target_compile_definitions(em3d_jni PRIVATE EM3D_GIT_HASH="android")
-target_link_libraries(em3d_jni m log)
+target_link_libraries(em3d_jni m log dl)

@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.em3d.studio"
     compileSdk = 34
+    ndkVersion = "26.1.10909125"
 
     defaultConfig {
         applicationId = "com.em3d.studio"
@@ -16,11 +17,6 @@ android {
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-        }
-        externalNativeBuild {
-            cmake {
-                cFlags("-O3", "-std=c11", "-DEM3D_GIT_HASH=\"android\"")
-            }
         }
     }
 
@@ -41,6 +37,7 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
         }
     }
 }

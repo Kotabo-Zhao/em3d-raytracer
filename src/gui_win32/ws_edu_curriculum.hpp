@@ -187,7 +187,7 @@ static const char *edu_quiz_explain(const char *qid) {
     if (!strcmp(qid, "M04.1")) return "解析：3GPP 38.212 推荐的 HARQ-IR 冗余版本顺序为 0 -> 2 -> 3 -> 1（选 B），确保初传 RV0 自译码、首次重传 RV2 提供最大新增校验比特、第二次重传 RV3 再次补充完整系统比特。";
     if (!strcmp(qid, "M05.1")) return "解析：NR 时隙长度 T_slot = 1 ms / 2^μ。当 μ = 1（30 kHz 子载波间隔）时，1 ms 子帧包含 2 个时隙，每时隙长度为 0.5 ms。";
     if (!strcmp(qid, "M05.2")) return "解析：DM-RS Type 1 采用频域梳状间隔 2（偶数或奇数子载波），每个 PRB 共 12 个子载波，因此单个 DM-RS 符号每 PRB 占用 12 / 2 = 6 个 RE。";
-    if (!strcmp(qid, "M06.1")) return "解析：3GPP TR 38.901 UMa 断点距离公式为 d'_BP = 4·h'_BS·h'_UT·f_c / c（本题参考口径取约 1121 m，±30 m 内均判正确）；超过断点后地面反射与直视径发生相消干涉，路损斜率由 22 陡增至 40 dB/十倍频。";
+    if (!strcmp(qid, "M06.1")) return "解析：3GPP TR 38.901 UMa 有效高度扣除环境高度 h_E=1 m 后 h'_BS=24 m、h'_UT=0.5 m，故 d'_BP = 4 × 24 × 0.5 × 3.5×10^9 / (3×10^8) ≈ 560 m；超过断点后地面反射相消干涉使路损斜率由 22 陡增至 40 dB/十倍频。";
     if (!strcmp(qid, "M07.1")) return "解析：5G NR 物理小区 ID N_ID^cell = 3·N_ID^(1) + N_ID^(2)，其中 SSS 承载 336 组 (0..335)，PSS 承载 3 组 (0..2)，共计 336 × 3 = 1008 个唯一 PCI。";
     if (!strcmp(qid, "M08.1")) return "解析：由 H_LMMSE = R_hp (R_pp + σ²I)^(-1) H_LS 可见，当 SNR 很高（σ² -> 0）时，维纳滤波退化为无噪声插值，因此 LMMSE 与 LS 的 NMSE 差距会不断缩小（选 B）。";
     if (!strcmp(qid, "M09.1")) return "解析：IRC 干扰抑制合并的核心是利用噪声加干扰协方差矩阵 R_nn 的 Cholesky 因子做空间白化，从而在定向干扰方向形成零陷（选 B）。";

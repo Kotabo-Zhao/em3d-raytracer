@@ -322,7 +322,7 @@ static void draw_map_editor_workspace() {
     ImGui::BeginChild("##MapEdInspector", ImVec2(-1, avail_h), true);
     {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.60f, 0.42f, 1.0f));
-        if (ImGui::Button("✓ 应用地图并运行 3D 电磁仿真 →", ImVec2(-1, ImGui::GetFrameHeight() + S(6.0f)))) {
+        if (ImGui::Button("√ 应用地图并运行 3D 电磁仿真 →", ImVec2(-1, ImGui::GetFrameHeight() + S(6.0f)))) {
             ed_apply_to_scene(true);
             g_active_workspace = 0;
         }

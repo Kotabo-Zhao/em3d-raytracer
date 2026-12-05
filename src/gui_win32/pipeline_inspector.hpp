@@ -743,7 +743,7 @@ static void pi_anim_lte_q3_zc_pss() {
     ImGui::SameLine();
     bool isi_safe = (g_pi_fft_win_off >= -10 && g_pi_fft_win_off <= 0);
     ImGui::TextColored(isi_safe ? ImVec4(0.30f, 0.96f, 0.62f, 1.0f) : ImVec4(0.98f, 0.42f, 0.42f, 1.0f),
-        isi_safe ? "✓ 4.69μs Normal CP 无ISI" : "✗ 踩入ISI!");
+        isi_safe ? "√ 4.69μs Normal CP 无ISI" : "× 踩入ISI!");
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x, h = S(116.0f);
@@ -1079,7 +1079,7 @@ static void draw_stage_anim_embed(int q) {
         ImGui::SameLine();
         bool isi_safe = (g_pi_fft_win_off >= -10 && g_pi_fft_win_off <= 0);
         ImGui::TextColored(isi_safe ? ImVec4(0.30f, 0.96f, 0.62f, 1.0f) : ImVec4(0.98f, 0.42f, 0.42f, 1.0f),
-            isi_safe ? "✓ 无ISI保护区" : "✗ 踩入ISI!");
+            isi_safe ? "√ 无ISI保护区" : "× 踩入ISI!");
         {
             ImDrawList *dl = ImGui::GetWindowDrawList();
             ImVec2 p0 = ImGui::GetCursorScreenPos();

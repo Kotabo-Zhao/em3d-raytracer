@@ -324,7 +324,7 @@ static void draw_edu_workspace(void) {
     /* 左栏: 按信号流连贯编排的 5 阶段 × 14 模块学习路线 */
     ImGui::BeginChild("##EduModDir", ImVec2(left_w, avail_h), true);
     ImGui::TextColored(ImVec4(0.45f, 0.88f, 1.0f, 1.0f), "信号流体系课程 (14 课)");
-    ImGui::TextDisabled("发端 -> 信道 -> 接收 -> 网规 -> 芯片");
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); ImGui::TextWrapped("发端 -> 信道 -> 接收 -> 网规 -> 芯片"); ImGui::PopStyleColor();
     {
         int q_tot = 0, q_ok = 0;
         for (int i = 0; i < nm; i++) {
@@ -454,7 +454,7 @@ static void draw_edu_workspace(void) {
                         int want = z->answer[0] - 'A';
                         bool ok = (s_quiz_sel[g_edu_sel_mod][q] == want);
                         draw_colored_wrapped(ok ? ImVec4(0.30f, 0.95f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
-                            ok ? "✓ 回答正确！" : "✗ 答案有误（正确选项: %s）", z->answer);
+                            ok ? "√ 回答正确！" : "× 答案有误（正确选项: %s）", z->answer);
                         ImGui::TextWrapped("%s", edu_quiz_explain(z->id));
                     }
                 } else {
@@ -464,7 +464,7 @@ static void draw_edu_workspace(void) {
                     if (chk != 0) {
                         ImGui::SameLine();
                         ImGui::TextColored(chk > 0 ? ImVec4(0.30f, 0.95f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
-                            chk > 0 ? "✓ 正确" : "✗ 偏差 (参考: %s)", z->answer);
+                            chk > 0 ? "√ 正确" : "× 偏差 (参考: %s)", z->answer);
                         ImGui::TextWrapped("%s", edu_quiz_explain(z->id));
                     }
                 }
@@ -488,7 +488,7 @@ static void draw_edu_workspace(void) {
         if (ImGui::BeginTabItem("排障实战 (带实时故障对比图)")) {
             float tw = ImGui::GetContentRegionAvail().x;
             float th = std::max(S(380.0f), ImGui::GetContentRegionAvail().y - S(4.0f));
-            float p_w = clampf(tw * 0.37f, S(290.0f), S(430.0f));
+            float p_w = clampf(tw * 0.34f, S(275.0f), S(385.0f));
 
             const EduProblem *p = edu_problem(s_prob);
             /* 切换题目时自动跑一次快速 1-slot 故障 vs 参考快照，确保立刻看到实时诊断图 */
@@ -521,7 +521,7 @@ static void draw_edu_workspace(void) {
             p = edu_problem(s_prob);
             ImGui::Separator();
             draw_colored_wrapped(ImVec4(0.95f, 0.88f, 0.65f, 1.0f), "故障现象: %s", p->symptom);
-            ImGui::TextDisabled("测试配置: %s", p->setup);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); ImGui::TextWrapped("测试配置: %s", p->setup); ImGui::PopStyleColor();
             ImGui::Spacing();
             ImGui::SliderInt("统计 TB 数##eduntb", &s_ntb, 4, 60);
             if (ImGui::Button("多帧统计测量 (故障 vs 参考)##edumeas", ImVec2(-1, 0))) {
@@ -552,8 +552,8 @@ static void draw_edu_workspace(void) {
             ImGui::SetNextItemWidth(-1);
             if (ImGui::Combo("##educause", &s_cause, causes, NR_FAULT_COUNT)) s_fault_ans[s_prob] = s_cause;
             if (s_cause > 0) {
-                if (s_cause == p->fault) draw_colored_wrapped(ImVec4(0.32f, 0.96f, 0.62f, 1.0f), "✓ 诊断正确！%s", p->fix);
-                else draw_colored_wrapped(ImVec4(0.98f, 0.45f, 0.45f, 1.0f), "✗ 根因不匹配，请结合右侧星座图、信道估计与相位斜坡对比继续排查。");
+                if (s_cause == p->fault) draw_colored_wrapped(ImVec4(0.32f, 0.96f, 0.62f, 1.0f), "√ 诊断正确！%s", p->fix);
+                else draw_colored_wrapped(ImVec4(0.98f, 0.45f, 0.45f, 1.0f), "× 根因不匹配，请结合右侧星座图、信道估计与相位斜坡对比继续排查。");
             }
             ImGui::EndChild();
 
@@ -563,22 +563,25 @@ static void draw_edu_workspace(void) {
             ImGui::BeginChild("##EduFaultPlots", ImVec2(0, th), true);
             ImGui::TextColored(ImVec4(0.35f, 0.90f, 1.0f, 1.0f), "实时排障诊断对比图 (红 = 带故障 | 绿 = 正常参考)");
             if (s_have_diag) {
-                if (ImGui::BeginTable("##FaultPlot2", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+                int fp_cols = (ImGui::GetContentRegionAvail().x >= S(640.0f)) ? 2 : 1;
+                if (ImGui::BeginTable("##FaultPlot2", fp_cols, ImGuiTableFlags_SizingStretchSame)) {
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
                     if (ImPlot::BeginPlot("1. 均衡后星座图对比##fconst", ImVec2(-1, S(210.0f)), ImPlotFlags_Equal)) {
                         ImPlot::SetupAxes("I", "Q");
                         ImPlot::SetupAxisLimits(ImAxis_X1, -1.8, 1.8, ImGuiCond_Always);
                         ImPlot::SetupAxisLimits(ImAxis_Y1, -1.8, 1.8, ImGuiCond_Always);
-                        ImPlot::PlotScatter("正常参考", s_diag_ref.const_i, s_diag_ref.const_q, 256);
-                        ImPlot::PlotScatter("带故障", s_diag_fault.const_i, s_diag_fault.const_q, 256);
+                        ImPlotSpec sp_r; sp_r.LineColor = ImVec4(0.18f, 0.90f, 0.56f, 0.95f); sp_r.FillColor = ImVec4(0.18f, 0.90f, 0.56f, 0.80f); sp_r.Marker = ImPlotMarker_Circle; sp_r.MarkerSize = 3.2f;
+                        ImPlotSpec sp_f; sp_f.LineColor = ImVec4(0.98f, 0.32f, 0.34f, 1.00f); sp_f.FillColor = ImVec4(0.98f, 0.32f, 0.34f, 0.85f); sp_f.Marker = ImPlotMarker_Cross;  sp_f.MarkerSize = 3.8f;
+                        ImPlot::PlotScatter("正常参考 (绿)", s_diag_ref.const_i, s_diag_ref.const_q, 256, sp_r);
+                        ImPlot::PlotScatter("带故障 (红)", s_diag_fault.const_i, s_diag_fault.const_q, 256, sp_f);
                         ImPlot::EndPlot();
                     }
                     draw_chart_note(
                         "对比故障链路（红叉）与正常参考（绿点）的均衡输出星座分布。",
                         "若红点呈圆环旋转多为 CFO/相噪未补偿；若呈方形边界压扁多为 ADC 削波；若整体发散混叠多为定时/CE/IRC 失效。");
 
-                    ImGui::TableSetColumnIndex(1);
+                    if (fp_cols == 2) ImGui::TableSetColumnIndex(1); else { ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); }
                     int nsc = std::min(128, std::max(0, s_diag_ref.n_sc_vis));
                     if (ImPlot::BeginPlot("2. 信道估计 |H_est(k)| 对比##fce", ImVec2(-1, S(210.0f)))) {
                         ImPlot::SetupAxes("子载波索引 k", "|H(k)|");
@@ -596,21 +599,72 @@ static void draw_edu_workspace(void) {
                 }
 
                 ImGui::Separator();
-                if (ImGui::BeginTable("##FaultPlotBot", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_PadOuterX)) {
+                if (ImGui::BeginTable("##FaultPlotBot", fp_cols, ImGuiTableFlags_SizingStretchSame)) {
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
-                    int np_s = std::min(64, std::max(2, s_diag_fault.sto_phase_n));
-                    if (ImPlot::BeginPlot("3. 频域导频相位斜坡 (定时/STO 诊断)##fsto", ImVec2(-1, S(175.0f)))) {
-                        ImPlot::SetupAxes("导频索引", "相位 (rad)");
-                        ImPlot::PlotLine("故障相位", s_diag_fault.sto_phase_comp, np_s);
-                        ImPlot::PlotLine("参考相位", s_diag_ref.sto_phase_comp, np_s);
-                        ImPlot::EndPlot();
+                    ImPlotSpec ln_f; ln_f.LineColor = ImVec4(0.98f, 0.34f, 0.36f, 1.0f); ln_f.LineWeight = 2.0f;
+                    ImPlotSpec ln_r; ln_r.LineColor = ImVec4(0.18f, 0.90f, 0.56f, 1.0f); ln_r.LineWeight = 2.0f;
+                    if (p->fault == NR_FAULT_TIMING_OFF) {
+                        int np_s = std::min(64, std::max(2, s_diag_fault.sto_phase_n));
+                        if (ImPlot::BeginPlot("3. 均衡前导频解卷绕相位 (首径定时诊断)##fsto", ImVec2(-1, S(175.0f)))) {
+                            ImPlot::SetupAxes("导频索引", "解卷绕相位 (rad)");
+                            ImPlot::PlotLine("故障相位 (未去首径时延)", s_diag_fault.sto_phase_raw, np_s, 1.0, 0.0, ln_f);
+                            ImPlot::PlotLine("正常参考 (已去首径定时)", s_diag_ref.sto_phase_raw, np_s, 1.0, 0.0, ln_r);
+                            ImPlot::EndPlot();
+                        }
+                        draw_chart_note(
+                            "红线（未去首径定时）沿导频呈现陡峭线性相位斜坡（可达数十 rad），绿线（已同步）保持接近 0 rad。",
+                            "未消除的传播时延 τ0 在频域表现为 exp(-j2πkΔfτ0)，导致相邻导频相位高速卷绕、CE 插值严重失真。");
+                    } else if (p->fault == NR_FAULT_CFO_COMP_OFF) {
+                        float sx14[14]; for (int i = 0; i < 14; i++) sx14[i] = (float)i;
+                        if (ImPlot::BeginPlot("3. 14 符号时域相位漂移 (CFO 诊断)##fcfo", ImVec2(-1, S(175.0f)))) {
+                            ImPlot::SetupAxes("OFDM 符号 l", "残余相位 (rad)");
+                            ImPlot::PlotLine("带故障 (CFO 未补偿)", sx14, s_diag_fault.cfo_sym_phase_comp, 14, ln_f);
+                            ImPlot::PlotLine("正常参考 (CFO 已补偿)", sx14, s_diag_ref.cfo_sym_phase_comp, 14, ln_r);
+                            ImPlot::EndPlot();
+                        }
+                        draw_chart_note(
+                            "对比 14 个 OFDM 符号的时域相位漂移轨迹；红线呈线性陡升说明载波频偏 CFO 未被补偿。",
+                            "残余载波频偏 Δf 会使每个 OFDM 符号累积 2πΔfT_sym 相偏，导致星座呈弧形/圆环拖尾并破坏正交性。");
+                    } else if (p->fault == NR_FAULT_STO_COMP_OFF) {
+                        int np_s = std::min(64, std::max(2, s_diag_fault.sto_phase_n));
+                        if (ImPlot::BeginPlot("3. 去旋转后导频相位斜坡 (STO 补偿诊断)##fsto", ImVec2(-1, S(175.0f)))) {
+                            ImPlot::SetupAxes("导频索引", "相位 (rad)");
+                            ImPlot::PlotLine("故障相位 (STO 未补偿)", s_diag_fault.sto_phase_comp, np_s, 1.0, 0.0, ln_f);
+                            ImPlot::PlotLine("参考相位 (STO 已补偿)", s_diag_ref.sto_phase_comp, np_s, 1.0, 0.0, ln_r);
+                            ImPlot::EndPlot();
+                        }
+                        draw_chart_note(
+                            "红线保持陡峭斜坡说明 STO 补偿失效，绿线被成功拉平至 0 rad 附近。",
+                            "时域采样偏移 Δn 对应频域线性相位斜率 -2π·k·Δn/N，未补偿时各子载波星座按频率系统性旋转。");
+                    } else if (p->fault == NR_FAULT_RV_ORDER || p->fault == NR_FAULT_HARQ_NO_COMBINE) {
+                        float hx1[4] = { 0.82f, 1.82f, 2.82f, 3.82f }, hx2[4] = { 1.18f, 2.18f, 3.18f, 4.18f };
+                        ImPlotSpec br_r; br_r.FillColor = ImVec4(0.18f, 0.90f, 0.56f, 0.85f); br_r.LineColor = ImVec4(0.18f, 0.90f, 0.56f, 1.0f);
+                        ImPlotSpec br_f; br_f.FillColor = ImVec4(0.98f, 0.34f, 0.36f, 0.85f); br_f.LineColor = ImVec4(0.98f, 0.34f, 0.36f, 1.0f);
+                        if (ImPlot::BeginPlot("3. HARQ 1~4 次重传合并 |LLR| 对比##fharq", ImVec2(-1, S(175.0f)))) {
+                            ImPlot::SetupAxes("传输次数", "合并平均 |LLR|");
+                            ImPlot::PlotBars("正常参考", hx1, s_diag_ref.harq_tx_llr_abs, 4, 0.34, br_r);
+                            ImPlot::PlotBars("带故障", hx2, s_diag_fault.harq_tx_llr_abs, 4, 0.34, br_f);
+                            ImPlot::EndPlot();
+                        }
+                        draw_chart_note(
+                            "对比 1~4 次 HARQ 重传后的平均 |LLR|；正常参考随重传递增并救活 TB，故障链路无法有效累积合并增益。",
+                            "RV 顺序错误或未执行软缓存累加会导致每次重传等同于独立首传，低 SNR 下始终无法跨过译码门限。");
+                    } else {
+                        float ly_f[24], ly_r[24];
+                        for (int i = 0; i < 24; i++) { ly_f[i] = (float)s_diag_fault.llr_hist_y[i]; ly_r[i] = (float)s_diag_ref.llr_hist_y[i]; }
+                        if (ImPlot::BeginPlot("3. 译码输入 LLR 软信息分布对比##fllr", ImVec2(-1, S(175.0f)))) {
+                            ImPlot::SetupAxes("LLR 值", "比特计数");
+                            ImPlot::PlotLine("正常参考 LLR", s_diag_ref.llr_hist_x, ly_r, 24, ln_r);
+                            ImPlot::PlotLine("带故障 LLR", s_diag_fault.llr_hist_x, ly_f, 24, ln_f);
+                            ImPlot::EndPlot();
+                        }
+                        draw_chart_note(
+                            "对比送入译码器的软信息 LLR 分布；红线向零点塌缩、两端截断尖峰或符号反转可迅速定位故障。",
+                            "IRC 失效/相噪/削波会压缩双峰间距，LLR 缩放过大会在两端严重饱和截断，解扰或符号反接会导致星座干净但 CRC 全错。");
                     }
-                    draw_chart_note(
-                        "观察去旋转后的频域导频相位是否平直；出现明显斜坡说明残余时偏 STO 未消除。",
-                        "时域采样偏移 Δn 对应频域线性相位斜率 -2π·k·Δn/N，若定时补偿关闭则各子载波相位发生系统性倾斜。");
 
-                    ImGui::TableSetColumnIndex(1);
+                    if (fp_cols == 2) ImGui::TableSetColumnIndex(1); else { ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); }
                     static const char *mlbl[3] = { "SINR (dB)", "EVM (%)", "CE MSE (dB)" };
                     double m_ref[3] = { s_diag_ref.post_sinr_db, s_diag_ref.evm_pct, s_diag_ref.ce_mse_db };
                     double m_flt[3] = { s_diag_fault.post_sinr_db, s_diag_fault.evm_pct, s_diag_fault.ce_mse_db };

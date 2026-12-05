@@ -795,7 +795,7 @@ static void draw_quest_body_embedded(int q) {
                     "● 真实 LTE PDCCH (TS 36.212 §5.1.3.1): TBCC K=7 (64状态环绕维特比) + CRC16-RNTI");
                 ImGui::TextColored(g_nr.pdcch_crc_ok ? ImVec4(0.32f, 0.96f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
                     "   实测 DCI 译码结果: CRC16-RNTI %s | 误比特=%d | 码长=144 bit (3×48)",
-                    g_nr.pdcch_crc_ok ? "通过 ✓" : "失败 ✗", g_nr.pdcch_bit_errors);
+                    g_nr.pdcch_crc_ok ? "通过 √" : "失败 ×", g_nr.pdcch_bit_errors);
             }
         } else {
             ImGui::SliderFloat("天线间信道相位差 φ (°)", &g_sb_pmi_phi, -180.0f, 180.0f, "%+.0f°");
@@ -1569,7 +1569,7 @@ static void draw_quest_body_embedded(int q) {
             const TeachInsight &ins = is_lte_r ? g_teach_insights_lte[g_quest_idx] : g_teach_insights[g_quest_idx];
             char qhdr[96];
             snprintf(qhdr, sizeof(qhdr), " %s 第 %d 关随堂自测 (%s)##Quiz%d_%d",
-                     is_lte_r ? "[LTE]" : "[NR]", g_quest_idx + 1, qdone_arr[g_quest_idx] ? "已掌握 ✓" : "点击作答", is_lte_r ? 1 : 0, g_quest_idx);
+                     is_lte_r ? "[LTE]" : "[NR]", g_quest_idx + 1, qdone_arr[g_quest_idx] ? "已掌握 √" : "点击作答", is_lte_r ? 1 : 0, g_quest_idx);
             if (ImGui::CollapsingHeader(qhdr, ImGuiTreeNodeFlags_DefaultOpen)) {
                 ImGui::TextWrapped("题目: %s", ins.q_text);
                 for (int oi = 0; oi < 3; oi++) {
@@ -1584,7 +1584,7 @@ static void draw_quest_body_embedded(int q) {
                 if (qsel_arr[g_quest_idx] >= 0) {
                     bool ok = (qsel_arr[g_quest_idx] == ins.ans);
                     ImGui::TextColored(ok ? ImVec4(0.32f, 0.96f, 0.62f, 1.0f) : ImVec4(0.98f, 0.45f, 0.45f, 1.0f),
-                                       ok ? "✓ 回答正确！解析：" : "✗ 再想一下~ 解析：");
+                                       ok ? "√ 回答正确！解析：" : "× 再想一下~ 解析：");
                     ImGui::TextWrapped("%s", ins.q_exp);
                 }
             }
@@ -1610,7 +1610,7 @@ static void draw_quest_body_embedded(int q) {
             snprintf(vals[3], 64, "%+.2f%+.2fj", sp.y_dfe_re[0], sp.y_dfe_im[0]);
             snprintf(vals[4], 64, "%+.2f%+.2fj", sp.s_hat_re[0], sp.s_hat_im[0]);
             snprintf(vals[5], 64, "%+.2f", sp.llr_descr[0]);
-            snprintf(vals[6], 64, "b=%d (%s)", sp.hard_bits[0], (sp.hard_bits[0] == sp.tx_coded_bits[0]) ? "✓正确" : "✗翻转");
+            snprintf(vals[6], 64, "b=%d (%s)", sp.hard_bits[0], (sp.hard_bits[0] == sp.tx_coded_bits[0]) ? "√正确" : "×翻转");
             for (int i = 0; i < 7; i++) ImGui::TableSetupColumn(hdrs[i]);
             ImGui::TableHeadersRow();
             ImGui::TableNextRow();

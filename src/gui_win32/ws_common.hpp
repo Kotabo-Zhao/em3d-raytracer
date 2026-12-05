@@ -400,55 +400,108 @@ static bool anim_gui_run(int def) {
 }
 
 /* 课程模块面板里的动画区: 列出本模块的动画, 调参数, 运行 */
+static void anim_plot_track(int k, long fi);
+
+/* 简洁内嵌式动画播放器：直接嵌入当前页面，无需弹窗或复杂调试选项 */
 static void draw_anim_module_section(const char *module_id) {
-    int ids[32], n = 0;
-    for (int i = 0; i < anim_count() && n < 32; i++) if (!strcmp(anim_get(i)->module, module_id)) ids[n++] = i;
-    ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.6f, 1.0f), "动画 (%d 个, 由 em3d 引擎实时数据驱动)", n);
-    if (!n) { ImGui::TextDisabled("本模块的动画在 P11 算法步进动画中补齐"); return; }
+    int ids[48];
+    int n = 0, total = anim_count();
+    for (int i = 0; i < total && n < 48; i++) {
+        const AnimDef *d = anim_get(i);
+        if (d && !strcmp(d->module, module_id)) ids[n++] = i;
+    }
+    if (!n) return;
+
+    static char s_last_mod[16] = "";
     static int s_pick = 0;
+    if (strcmp(s_last_mod, module_id) != 0) {
+        snprintf(s_last_mod, sizeof s_last_mod, "%s", module_id);
+        s_pick = 0;
+    }
     if (s_pick >= n) s_pick = 0;
-    const AnimDef *d = anim_get(ids[s_pick]);
-    if (ImGui::BeginCombo("动画##animpick", d->title)) {
-        for (int i = 0; i < n; i++) if (ImGui::Selectable(anim_get(ids[i])->title, i == s_pick)) s_pick = i;
-        ImGui::EndCombo();
-    }
-    d = anim_get(ids[s_pick]);
-    if (g_anim.args_def != ids[s_pick]) { anim_args_default(d, &g_anim.args, g_anim.args.seed ? g_anim.args.seed : 1); g_anim.args_def = ids[s_pick]; }
-    ImGui::TextDisabled("%s  ·  驱动: %s", d->id, d->source);
-    for (int k = 0; k < d->n_params; k++) {
-        double v = g_anim.args.p[k];
-        ImGui::PushID(k);
-        if (ImGui::InputDouble(d->params[k].desc, &v, 0, 0, "%.4g")) g_anim.args.p[k] = std::min(d->params[k].hi, std::max(d->params[k].lo, v));
-        ImGui::PopID();
-    }
-    int seed = (int)g_anim.args.seed;
-    if (ImGui::InputInt("seed##animseed", &seed)) g_anim.args.seed = (uint64_t)(seed < 0 ? 0 : seed);
-    if (ImGui::Button("▶ 运行并播放动画##animrun")) {
-        if (anim_gui_run(ids[s_pick])) g_anim.tl.playing = 1;
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("打开大屏时间轴##animopen")) g_anim.open = true;
-    if (g_anim.def >= 0 && g_anim.bus) {
-        const AnimDef *ad_cur = anim_get(g_anim.def);
-        if (ad_cur && ad_cur->module && !strcmp(ad_cur->module, module_id)) {
-            AnimTimeline *tl = &g_anim.tl;
-            ImGui::SameLine();
-            if (ImGui::SmallButton(tl->playing ? "|| 暂停##anmin" : "▶ 继续##anmin")) tl->playing = !tl->playing;
-            ImGui::SameLine();
-            if (ImGui::SmallButton("<##anmp")) { tl->playing = 0; anim_tl_step(tl, -1); }
-            ImGui::SameLine();
-            if (ImGui::SmallButton(">##anmn")) { tl->playing = 0; anim_tl_step(tl,  1); }
-            float frac = (tl->n > 1) ? ((float)tl->cur / (float)(tl->n - 1)) : 1.0f;
-            char ptxt[64]; snprintf(ptxt, sizeof ptxt, "帧 %ld / %ld (%.0f%%)", tl->cur + 1, tl->n, frac * 100.0f);
-            ImGui::ProgressBar(frac, ImVec2(-1, S(16.0f)), ptxt);
-            const char *cap_in = anim_bus_caption(g_anim.bus, tl->cur);
-            if (cap_in && cap_in[0]) {
-                draw_colored_wrapped(g_dark_theme ? ImVec4(0.98f, 0.84f, 0.38f, 1.0f) : ImVec4(0.68f, 0.36f, 0.02f, 1.0f),
-                                     "[当前步解说] %s", cap_in);
+
+    ImGui::PushID(module_id);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, g_dark_theme ? ImVec4(0.06f, 0.09f, 0.16f, 0.94f) : ImVec4(0.94f, 0.97f, 1.0f, 0.98f));
+    ImGui::BeginChild("##InlineAnimCard", ImVec2(-1, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+
+    ImGui::TextColored(ImVec4(0.35f, 0.90f, 1.0f, 1.0f), "原理动态演示 (%d 个动画)", n);
+    if (n > 1) {
+        ImGui::SameLine();
+        const AnimDef *dc = anim_get(ids[s_pick]);
+        ImGui::SetNextItemWidth(std::min(S(280.0f), std::max(S(150.0f), ImGui::GetContentRegionAvail().x - S(10.0f))));
+        if (ImGui::BeginCombo("##animpick", dc->title)) {
+            for (int k = 0; k < n; k++) {
+                const AnimDef *dk = anim_get(ids[k]);
+                if (ImGui::Selectable(dk->title, k == s_pick)) {
+                    s_pick = k;
+                    anim_gui_run(ids[s_pick]);
+                    g_anim.open = false;
+                    g_anim.tl.playing = 1;
+                }
             }
+            ImGui::EndCombo();
         }
     }
-    if (g_anim.msg[0]) ImGui::TextWrapped("%s", g_anim.msg);
+
+    /* 若当前加载的不是本模块选中动画，则自动静默加载并就绪 (不弹独立浮窗) */
+    if (g_anim.def != ids[s_pick] || !g_anim.bus) {
+        anim_gui_run(ids[s_pick]);
+        g_anim.open = false;
+        g_anim.tl.playing = 0;
+    }
+
+    if (g_anim.def == ids[s_pick] && g_anim.bus) {
+        AnimTimeline *tl = &g_anim.tl;
+        /* 极简播放控制条 */
+        ImGui::PushStyleColor(ImGuiCol_Button, tl->playing ? ImVec4(0.82f, 0.30f, 0.22f, 1.0f) : ImVec4(0.08f, 0.58f, 0.40f, 1.0f));
+        if (ImGui::SmallButton(tl->playing ? "|| 暂停##ap" : "▶ 播放##ap")) {
+            if (!tl->playing && tl->cur >= tl->n - 1) anim_tl_seek(tl, 0);
+            tl->playing = !tl->playing;
+        }
+        ImGui::PopStyleColor();
+        ImGui::SameLine();
+        if (ImGui::SmallButton("< 上一步##ab")) { tl->playing = 0; anim_tl_step(tl, -1); }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("下一步 >##af")) { tl->playing = 0; anim_tl_step(tl,  1); }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("重置##ar")) { tl->playing = 0; anim_tl_seek(tl, 0); }
+        ImGui::SameLine();
+        static const float sp_vals[4] = { 0.5f, 1.0f, 2.0f, 4.0f };
+        static int s_spi = 1;
+        ImGui::SetNextItemWidth(S(68.0f));
+        if (ImGui::Combo("##asp", &s_spi, "0.5x\0" "1x\0" "2x\0" "4x\0")) tl->speed = sp_vals[s_spi];
+        ImGui::SameLine();
+        bool lp = tl->loop != 0;
+        if (ImGui::Checkbox("循环##alp", &lp)) tl->loop = lp ? 1 : 0;
+
+        int cur = (int)tl->cur;
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::SliderInt("##ascrub", &cur, 0, std::max(0, (int)(tl->n - 1)), "进度: 第 %d 步")) {
+            tl->playing = 0;
+            anim_tl_seek(tl, cur);
+        }
+        const char *cap = anim_bus_caption(g_anim.bus, tl->cur);
+        if (cap && cap[0]) {
+            draw_colored_wrapped(g_dark_theme ? ImVec4(1.0f, 0.86f, 0.42f, 1.0f) : ImVec4(0.68f, 0.36f, 0.02f, 1.0f),
+                                 "[步骤说明] %s", cap);
+        }
+        /* 直接在页面内渲染核心动画轨道 (最多显示前 2 条主视觉轨道，保持清爽不冗长) */
+        int nt = anim_bus_ntracks(g_anim.bus);
+        int shown = 0;
+        for (int k = 0; k < nt && shown < 2; k++) {
+            const char *tname = anim_bus_track_name(g_anim.bus, k);
+            if (tname && strncmp(tname, "step.", 5) == 0) continue;
+            AnimKind kd; int tn = 0, tr = 0; AnimView vw; const char *tu = nullptr;
+            anim_bus_track_info(g_anim.bus, k, &kd, &tn, &vw, &tr, &tu);
+            if (tn <= 1 && nt > 2) continue; /* 优先展示向量/星座/网格主视觉轨道，跳过辅助标量 */
+            anim_plot_track(k, tl->cur);
+            shown++;
+        }
+        if (shown == 0 && nt > 0) anim_plot_track(0, tl->cur);
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+    ImGui::PopID();
 }
 
 static void anim_plot_track(int k, long fi) {

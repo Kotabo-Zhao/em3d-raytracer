@@ -315,9 +315,9 @@ static void draw_ic_ppa_vec_body() {
     ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.32f, 1.0f), "2) Verilog / SystemVerilog RTL 黄金测试向量导出 (.hex)");
     if (ImGui::Button("导出 Verilog/SV 测试向量 (.hex)")) {
         if (nr_export_rtl_vectors(&g_nrcfg, &g_nr, ".") == 0)
-            snprintf(g_rtl_msg, sizeof(g_rtl_msg), "✓ 已导出 rtl_adc_in.hex / rtl_dmrs_est.hex / rtl_llr_out.hex / rtl_manifest.txt");
+            snprintf(g_rtl_msg, sizeof(g_rtl_msg), "√ 已导出 rtl_adc_in.hex / rtl_dmrs_est.hex / rtl_llr_out.hex / rtl_manifest.txt");
         else
-            snprintf(g_rtl_msg, sizeof(g_rtl_msg), "✗ 导出失败");
+            snprintf(g_rtl_msg, sizeof(g_rtl_msg), "× 导出失败");
     }
     if (g_rtl_msg[0]) ImGui::TextColored(ImVec4(0.35f, 0.95f, 0.72f, 1.0f), "%s", g_rtl_msg);
     ImGui::Separator();

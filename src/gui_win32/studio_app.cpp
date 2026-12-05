@@ -2703,7 +2703,7 @@ static void studio_init_imgui_fonts() {
         0x2190, 0x22FF, /* Arrows & Mathematical Operators (→ ← ⇒ ∑ ∏ √ ∞ ∠ ≈ ≠ ≤ ≥ ∈ ⊕) */
         0x2460, 0x2473, /* Circled numbers (①..⑤) */
         0x25A0, 0x25CF, /* Geometric Markers (● ■ ▶) */
-        0x2713, 0x2717, /* Check/Cross (✓ ✗) */
+        0x2713, 0x2717, /* Check/Cross (√ ×) */
         0
     };
     builder.AddRanges(math_ranges);

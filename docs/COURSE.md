@@ -317,7 +317,7 @@
 
 ### F03 定时偏移下高 SNR 仍有误块（L1）
 
-- **现象**: STO 8 个样点, 16QAM 高 SNR 下 BLER = 1, EVM 约 60%, 星座沿频率旋转
+- **现象**: STO 8 个样点, 64QAM 高 SNR 下 BLER = 1, EVM 约 60%, 星座沿频率旋转
 - **场景**: chan=awgn;mcs=20;n_prb=12;snr_db=25;sto_samples=8;sto_comp_en=1;ce_mode=3
 - **提示**: 看均衡前星座相位随子载波的斜率
 

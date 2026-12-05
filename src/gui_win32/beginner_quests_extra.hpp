@@ -500,7 +500,7 @@ static void draw_deriv_q7_mimo(int st, const MimoTeachCalc &m) {
                      sp.s_hat4_re[0], sp.s_hat4_im[0], sp.s_hat4_re[1], sp.s_hat4_im[1],
                      sp.s_hat4_re[2], sp.s_hat4_im[2], sp.s_hat4_re[3], sp.s_hat4_im[3]);
             snprintf(tk4, sizeof(tk4), "4×4 实测误比特=%d, BER=%.2e, CRC=%s (对比穷举 MLD 256^4=42.9亿次，RML 仅需固定百级候选!)",
-                     g_nr.bit_errors, g_nr.ber, g_nr.crc_ok ? "PASS ✓" : "FAIL ✗");
+                     g_nr.bit_errors, g_nr.ber, g_nr.crc_ok ? "PASS √" : "FAIL ×");
             draw_deriv_step_card(4, "4 层 RML / K-Best 球形树搜索（Root → s3 → s2 → s1 → s0）",
                 "【4 层逐级剥离递推】利用上三角 R_{4×4}，4 维联合最大似然搜索拆解为 4 级串行递推：\n① L3 层枚举候选 s3，算 d3 = |z3 - R33·s3|²；\n② L2 层减去 R23·s3，枚举候选 s2 累加 d2；\n③ L1 层减去 R12·s2+R13·s3，枚举候选 s1 累加 d1；\n④ L0 顶层减去前 3 层全部干扰后直接就近切片得 s0*！每层只保留部分距离最小的前 K 条路径（K-Best）并配合超球半径剪枝。",
                 R"(d_{\mathrm{tot}}(\mathbf{s}) = \sum_{l=0}^{3} \left| z_l - \sum_{j=l}^{3} R_{lj}\,s_j \right|^2, \quad \mathrm{LLR}(b) = \frac{d_{\min,b=1} - d_{\min,b=0}}{2})",
